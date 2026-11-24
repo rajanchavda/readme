@@ -45,6 +45,7 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
             else if (mode == "bundles") await BundlesAsync(rest[1]);
             else if (mode == "instance") await InstanceAsync(rest[1]);
             else if (mode == "curl") await CurlAsync(rest[1]);
+            else if (mode == "finishing") await FinishingAsync(rest[1]);
             else await ReadAsync(rest.ElementAtOrDefault(1) ?? throw new ArgumentException("read needs a book"));
         }
         catch (Exception error)
@@ -997,6 +998,67 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
     {
         var vk = key == "ArrowRight" ? 39 : 37;
         await reader.Book.DevToolsAsync("Input.dispatchKeyEvent", new { type = "rawKeyDown", key, code = key, windowsVirtualKeyCode = vk, nativeVirtualKeyCode = vk, autoRepeat = true });
+    }
+
+    /// <summary>
+    /// Finishing by turning pages (reading progress): Go to Page near the end, then turning across 95%
+    /// finishes the book; Home and End are jumps, so they never do; and a turn back pressed while End is
+    /// landing doesn't make the jump count as a turn.
+    /// </summary>
+    async Task FinishingAsync(string book)
+    {
+        reader.Change(new ReaderSettings { Theme = ThemeChoice.Paper });
+        await app.ImportAndOpenAsync([book]);
+        await Task.Delay(1000);
+        var id = reader.BookId!;
+        Book? Stored() => library.Book(id);
+
+        // Go to Page to 90%, then turn until past 95%.
+        await Key("g", ctrl: true, delay: 500);
+        var count = reader.Location?.PageCount ?? 0;
+        reader.PageField.Enter(((int)(count * 0.9)).ToString());
+        await Task.Delay(1500);
+        var afterJump = new { fraction = reader.Location?.Fraction, finished = Stored()?.FinishedAt != null };
+        var turns = 0;
+        while ((reader.Location?.Fraction ?? 1) < 0.955 && reader.Location?.IsAtEnd != true && turns < 80)
+        {
+            await Key("ArrowRight", delay: 700);
+            turns++;
+        }
+        await reader.TurnsForChecks.LandedAsync();
+        await Task.Delay(500);
+        Record("turningAcross", new
+        {
+            afterJump,
+            turns,
+            fraction = reader.Location?.Fraction,
+            finished = Stored()?.FinishedAt != null,
+            progress = Stored()?.Progress,
+        });
+
+        // Home and End are jumps.
+        library.SetFinished([id], false);
+        await Key("Home", ctrl: true, delay: 1500);
+        var atStart = reader.Location?.Fraction;
+        await Key("End", ctrl: true, delay: 1500);
+        await reader.TurnsForChecks.LandedAsync();
+        Record("homeAndEnd", new { atStart, atEnd = reader.Location?.IsAtEnd, finished = Stored()?.FinishedAt != null, progress = Stored()?.Progress });
+
+        // End, with a turn back pressed straight after, while the jump is landing.
+        library.SetFinished([id], false);
+        await Key("Home", ctrl: true, delay: 1500);
+        await Key("End", ctrl: true, delay: 0);
+        await Key("ArrowLeft", delay: 0);
+        await reader.TurnsForChecks.LandedAsync();
+        await Task.Delay(1500);
+        Record("endThenTurnBack", new { fraction = reader.Location?.Fraction, atEnd = reader.Location?.IsAtEnd, finished = Stored()?.FinishedAt != null });
+
+        // And reading on from above the line after Mark as Not Finished doesn't finish it again.
+        library.SetFinished([id], false);
+        await Key("ArrowLeft", delay: 900);
+        await Key("ArrowRight", delay: 900);
+        await reader.TurnsForChecks.LandedAsync();
+        Record("turningAboveTheLine", new { fraction = reader.Location?.Fraction, finished = Stored()?.FinishedAt != null });
     }
 
     object? Where() => reader.Location is { } l

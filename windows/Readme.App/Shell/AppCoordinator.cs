@@ -78,7 +78,7 @@ sealed class AppCoordinator
             // The book open can't stay open once it's off the shelf.
             if (_reader.Record?.Id == id) _reader.CloseBook();
         };
-        _reader.Read += (id, location) => _library.MarkRead(id, location);
+        _reader.Read += (id, location, finishing) => _library.MarkRead(id, location, finishing);
         _reader.OpenFailed += (book, _) =>
         {
             ShowLibrary();
