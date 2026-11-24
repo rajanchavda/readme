@@ -386,7 +386,7 @@ public sealed class LibraryStore
     /// Finder's order, as Swift's localizedStandardCompare: case ignored, and numbers by their value,
     /// so "Book 2" comes before "Book 10".
     /// </summary>
-    static readonly IComparer<string> ByName = Comparer<string>.Create((a, b) =>
+    public static readonly IComparer<string> ByName = Comparer<string>.Create((a, b) =>
         CultureInfo.CurrentCulture.CompareInfo.Compare(a, b, CompareOptions.IgnoreCase | CompareOptions.NumericOrdering));
 
     /// <summary>The collections, and whether the file could be read: a missing one can, as there are none yet.</summary>

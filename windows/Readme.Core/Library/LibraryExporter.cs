@@ -49,6 +49,8 @@ public sealed class LibraryExporter(LibraryStore store)
                         AddedAt = book.AddedAt,
                         LastReadAt = book.LastReadAt,
                         PinnedAt = book.PinnedAt,
+                        Collections = CollectionNames(book),
+                        FinishedAt = book.FinishedAt,
                     },
                     file,
                     store.Highlights.Highlights(book.Id),
@@ -60,5 +62,13 @@ public sealed class LibraryExporter(LibraryStore store)
         if (items.Count == 0) throw new BundleException(BundleError.Unwritable);
         await Task.Run(() => LibraryBundle.Write(items, path, exportedAt));
         return new ExportSummary(items.Count, missing);
+    }
+
+    /// <summary>The names of the book's collections in the shelf's order, or null when it's in none, so the key is left out.</summary>
+    IReadOnlyList<string>? CollectionNames(Book book)
+    {
+        var names = book.CollectionIds.Select(store.Collection).OfType<BookCollection>().Select(c => c.Name)
+            .Order(LibraryStore.ByName).ToList();
+        return names.Count == 0 ? null : names;
     }
 }
