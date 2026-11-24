@@ -31,6 +31,8 @@ public sealed class GoldenFilesTests
     {
         using var folder = new TempFolder();
         File.Copy(Fixtures.Golden("library.json"), folder["library.json"]);
+        // With its collections, or the store would let go of a collection it doesn't know.
+        File.Copy(Fixtures.Golden("collections.json"), folder["collections.json"]);
         var books = new LibraryStore(folder.Path).Books;
         Assert.AreEqual(2, books.Count);
         var longBook = books[0];

@@ -27,6 +27,8 @@ private func fixtureURL(_ name: String) throws -> URL {
         let folder = try libraryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         try FileManager.default.copyItem(at: golden("library.json"), to: folder.appendingPathComponent("library.json"))
+        // With its collections, or the store would let go of a collection it doesn't know.
+        try FileManager.default.copyItem(at: golden("collections.json"), to: folder.appendingPathComponent("collections.json"))
         let books = LibraryStore(directory: folder).books
         #expect(books.count == 2)
         let long = try #require(books.first)

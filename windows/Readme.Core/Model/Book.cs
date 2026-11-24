@@ -22,8 +22,27 @@ public sealed record Book
     public double? ChapterMinutesLeft { get; init; }
     /// <summary>When the reader pinned it to the front of the shelf, or null if it isn't pinned.</summary>
     public DateTimeOffset? PinnedAt { get; init; }
+    /// <summary>
+    /// The collections it's in. Always written, even empty, as Swift writes it; a file from before
+    /// collections has none, which reads as empty.
+    /// </summary>
+    [JsonPropertyName("collectionIDs")]
+    public IReadOnlyList<Guid> CollectionIds { get; init; } = [];
+    /// <summary>How far through the book the reader is, 0 to 1, or null if it's never been opened.</summary>
+    public double? Progress { get; init; }
+    /// <summary>When it was finished, by turning past the end or by hand, or null if it isn't.</summary>
+    public DateTimeOffset? FinishedAt { get; init; }
 
     /// <summary>A book never read counts from when it was added.</summary>
     [JsonIgnore]
     public DateTimeOffset Recency => LastReadAt ?? AddedAt;
+
+    /// <summary>Equal field by field, the collections by their contents, as Swift's Equatable compares them.</summary>
+    public bool Equals(Book? other) =>
+        other is not null && Id == other.Id && Title == other.Title && Author == other.Author && FileName == other.FileName
+        && HasCover == other.HasCover && AddedAt == other.AddedAt && LastReadAt == other.LastReadAt
+        && ChapterTitle == other.ChapterTitle && ChapterMinutesLeft == other.ChapterMinutesLeft && PinnedAt == other.PinnedAt
+        && CollectionIds.SequenceEqual(other.CollectionIds) && Progress == other.Progress && FinishedAt == other.FinishedAt;
+
+    public override int GetHashCode() => HashCode.Combine(Id, Title, AddedAt, LastReadAt, PinnedAt, CollectionIds.Count, Progress, FinishedAt);
 }
