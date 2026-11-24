@@ -37,6 +37,15 @@ public sealed record Book
     [JsonIgnore]
     public DateTimeOffset Recency => LastReadAt ?? AddedAt;
 
+    [JsonIgnore]
+    public bool IsStarted => Progress != null;
+
+    [JsonIgnore]
+    public bool IsFinished => FinishedAt != null;
+
+    /// <summary>How far through the book a place is: all the way on the last spread, as its fraction stays below 1.</summary>
+    public static double ProgressOf(ReaderLocation location) => location.IsAtEnd ? 1 : Math.Clamp(location.Fraction, 0, 1);
+
     /// <summary>Equal field by field, the collections by their contents, as Swift's Equatable compares them.</summary>
     public bool Equals(Book? other) =>
         other is not null && Id == other.Id && Title == other.Title && Author == other.Author && FileName == other.FileName

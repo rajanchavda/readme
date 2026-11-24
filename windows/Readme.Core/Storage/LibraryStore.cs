@@ -58,6 +58,25 @@ public sealed class LibraryStore
             _books = _books.Select(b => b.CollectionIds.All(known.Contains) ? b
                 : b with { CollectionIds = b.CollectionIds.Where(known.Contains).ToList() }).ToList();
         }
+        FillProgress();
+    }
+
+    /// <summary>
+    /// Books from before reading progress take it from their saved places, so their bars show at once.
+    /// Nothing is finished by it: a book left at 98% long ago may not have been.
+    /// </summary>
+    void FillProgress()
+    {
+        var changed = false;
+        for (var i = 0; i < _books.Count; i++)
+        {
+            if (_books[i].Progress != null || Positions.Location(_books[i].Id) is not { } place) continue;
+            _books[i] = _books[i] with { Progress = Model.Book.ProgressOf(place) };
+            changed = true;
+        }
+        if (!changed) return;
+        try { Files.WriteJson(LibraryFile, _books, Json.Library); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { LastSaveError = error; }
     }
 
     public string LibraryFile => Path.Combine(Directory, "library.json");
@@ -143,7 +162,11 @@ public sealed class LibraryStore
     public void RestorePin(string id, DateTimeOffset date) =>
         Update(id, b => b with { PinnedAt = ReferenceDateConverter.Normalize(date) });
 
-    public void MarkRead(string id, ReaderLocation location)
+    /// <summary>
+    /// The reader is at <paramref name="location"/> in the book now. With <paramref name="finishing"/>,
+    /// it's finished, once: reading it again never takes that back.
+    /// </summary>
+    public void MarkRead(string id, ReaderLocation location, bool finishing = false)
     {
         var moment = _now();
         Update(id, b => b with
@@ -151,8 +174,45 @@ public sealed class LibraryStore
             LastReadAt = moment,
             ChapterTitle = location.ChapterTitle,
             ChapterMinutesLeft = location.ChapterMinutesLeft,
+            Progress = Model.Book.ProgressOf(location),
+            FinishedAt = finishing && b.FinishedAt == null ? moment : b.FinishedAt,
         });
     }
+
+    /// <summary>
+    /// Marks the books finished now, leaving the dates of those finished already, or not finished.
+    /// Their places stay where they are. IDs not in the library are passed over.
+    /// </summary>
+    public void SetFinished(IEnumerable<string> ids, bool finished)
+    {
+        var moment = _now();
+        var wanted = ids.ToHashSet();
+        Change(books =>
+        {
+            var changed = false;
+            for (var i = 0; i < books.Count; i++)
+            {
+                if (!wanted.Contains(books[i].Id)) continue;
+                DateTimeOffset? value = finished ? books[i].FinishedAt ?? moment : null;
+                if (books[i].FinishedAt == value) continue;
+                books[i] = books[i] with { FinishedAt = value };
+                changed = true;
+            }
+            return changed;
+        });
+    }
+
+    /// <summary>
+    /// The date a bundle says the book was finished, if it isn't finished here. An import never
+    /// unfinishes a book, or moves the date it has.
+    /// </summary>
+    public void RestoreFinished(string id, DateTimeOffset date) => Change(books =>
+    {
+        var index = books.FindIndex(b => b.Id == id);
+        if (index < 0 || books[index].FinishedAt != null) return false;
+        books[index] = books[index] with { FinishedAt = ReferenceDateConverter.Normalize(date) };
+        return true;
+    });
 
     /// <summary>
     /// What an imported bundle says about a book: when it was added, if given; the later of the two
@@ -164,7 +224,8 @@ public sealed class LibraryStore
             if (addedAt != null) b = b with { AddedAt = ReferenceDateConverter.Normalize(addedAt.Value) };
             if (lastReadAt != null && (b.LastReadAt == null || lastReadAt > b.LastReadAt))
                 b = b with { LastReadAt = ReferenceDateConverter.Normalize(lastReadAt.Value) };
-            if (location != null) b = b with { ChapterTitle = location.ChapterTitle, ChapterMinutesLeft = location.ChapterMinutesLeft };
+            if (location != null)
+                b = b with { ChapterTitle = location.ChapterTitle, ChapterMinutesLeft = location.ChapterMinutesLeft, Progress = Model.Book.ProgressOf(location) };
             return b;
         });
 
