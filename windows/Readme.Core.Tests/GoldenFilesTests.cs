@@ -44,11 +44,36 @@ public sealed class GoldenFilesTests
         Assert.AreEqual("Chapter 3", longBook.ChapterTitle);
         Assert.AreEqual(7.25, longBook.ChapterMinutesLeft);
         Assert.IsNull(longBook.PinnedAt);
+        CollectionAssert.AreEqual(new[] { Guid.Parse("4F2B6C1E-8C1A-4D2B-9E57-0C7A1B3D5E9F") }, longBook.CollectionIds.ToArray());
+        Assert.AreEqual(0.42, longBook.Progress);
+        Assert.AreEqual(Reference(784_700_000), longBook.FinishedAt);
         var pinned = books[1];
         Assert.AreEqual("Les Misérables", pinned.Title);
         Assert.IsNull(pinned.Author);
         Assert.IsNull(pinned.LastReadAt);
         Assert.AreEqual(Reference(784_600_000), pinned.PinnedAt);
+        Assert.AreEqual(0, pinned.CollectionIds.Count);
+        Assert.IsNull(pinned.Progress);
+    }
+
+    [TestMethod]
+    public void CollectionsFileLoads()
+    {
+        using var folder = new TempFolder();
+        File.Copy(Fixtures.Golden("library.json"), folder["library.json"]);
+        File.Copy(Fixtures.Golden("collections.json"), folder["collections.json"]);
+        var store = new LibraryStore(folder.Path);
+        CollectionAssert.AreEqual(new[] { "Self-Help" }, store.Collections.Select(c => c.Name).ToArray());
+        Assert.AreEqual(Reference(784_050_000), store.Collections[0].CreatedAt);
+        // The long book's collection is known, so it isn't dropped.
+        CollectionAssert.AreEqual(store.Collections.Select(c => c.Id).ToArray(), store.Books[0].CollectionIds.ToArray());
+    }
+
+    [TestMethod]
+    public void CollectionsFileIsWrittenAsTheMacWritesIt()
+    {
+        var collections = JsonSerializer.Deserialize<List<BookCollection>>(File.ReadAllBytes(Fixtures.Golden("collections.json")), Json.Library);
+        AssertSameJson("collections.json", JsonSerializer.Serialize(collections, Json.Library));
     }
 
     [TestMethod]
