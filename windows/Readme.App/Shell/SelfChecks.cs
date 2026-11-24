@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
@@ -46,6 +47,7 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
             else if (mode == "instance") await InstanceAsync(rest[1]);
             else if (mode == "curl") await CurlAsync(rest[1]);
             else if (mode == "finishing") await FinishingAsync(rest[1]);
+            else if (mode == "collections") await CollectionsAsync(rest[1]);
             else await ReadAsync(rest.ElementAtOrDefault(1) ?? throw new ArgumentException("read needs a book"));
         }
         catch (Exception error)
@@ -1059,6 +1061,152 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
         await Key("ArrowRight", delay: 900);
         await reader.TurnsForChecks.LandedAsync();
         Record("turningAboveTheLine", new { fraction = reader.Location?.Fraction, finished = Stored()?.FinishedAt != null });
+    }
+
+    /// <summary>
+    /// Collections and reading progress on the shelf: the chip row with a collection on, the More chip
+    /// with the search open, part-read and finished books, Reading emptying back to All, an empty
+    /// collection, the book's menu, the naming and delete dialogs, Esc's order, and a book added while a
+    /// collection shows.
+    /// </summary>
+    async Task CollectionsAsync(string fixtures)
+    {
+        string Fixture(string name) => Path.Combine(fixtures, name);
+        var shelf = app.Shelf;
+        app.ShowLibrary(animated: false);
+        await Task.Delay(600);
+        var results = await shelf.AddAsync(new[] { "long.epub", "search.epub", "spreads.epub", "no-cover.epub" }.Select(Fixture).ToList());
+        string Id(string file) => results.First(r => Path.GetFileName(r.Path) == file).Book!.Id;
+        var (longId, searchId, spreadsId, noCoverId) = (Id("long.epub"), Id("search.epub"), Id("spreads.epub"), Id("no-cover.epub"));
+        ReaderLocation Place(double fraction, string chapter) => new()
+        {
+            Cfi = "epubcfi(/6/4!/4/2/1:0)", Fraction = fraction, ChapterTitle = chapter, ChapterMinutesLeft = 12,
+            IsAtStart = false, IsAtEnd = false, Page = 10, PageCount = 100,
+        };
+        library.MarkRead(spreadsId, Place(0.64, "Chapter 12"));
+        library.MarkRead(searchId, Place(0.97, "Notes"), finishing: true);
+        library.MarkRead(longId, Place(0.42, "Chapter 7"));
+        await Task.Delay(800);
+        Record("chipRowWithProgress", new { shows = shelf.ShowsChipRow, row = shelf.ChipRow().Row });
+        await Shot("k1-all-with-marks");
+        var spreadsCover = shelf.CoverOf(spreadsId);
+        var searchCover = shelf.CoverOf(searchId);
+        Record("marks", new
+        {
+            spreadsTooltip = spreadsCover == null ? null : ToolTipService.GetToolTip(spreadsCover) as string,
+            spreadsName = spreadsCover == null ? null : AutomationProperties.GetName(spreadsCover),
+            searchTooltip = searchCover == null ? null : ToolTipService.GetToolTip(searchCover) as string,
+            searchName = searchCover == null ? null : AutomationProperties.GetName(searchCover),
+            ledgeHasTooltip = shelf.CoverOf(longId) is { } ledge && ToolTipService.GetToolTip(ledge) != null,
+        });
+
+        // The + chip's New Collection, with every suggestion, before there are any collections.
+        shelf.Collections.Sheet = new CollectionSheet.Create([]);
+        await Task.Delay(900);
+        await Shot("k0-new-collection-suggestions");
+        shelf.NameDialog?.Dialog.Hide();
+        await Task.Delay(500);
+
+        // Collections, more than fit.
+        var selfHelp = library.CreateCollection("Self-Help")!;
+        library.SetCollection(selfHelp.Id, true, [longId, noCoverId]);
+        foreach (var name in new[] { "Investing", "Business", "Biography", "History", "Philosophy", "Spirituality", "Science", "Fiction", "Travel Writing" })
+            library.CreateCollection(name);
+        await Task.Delay(600);
+        object Row() { var (row, more) = shelf.ChipRow(); return new { row, more }; }
+        Record("rowAll", Row());
+        shelf.Collections.ActiveId = selfHelp.Id;
+        await Task.Delay(800);
+        Record("selfHelp", new { row = shelf.ChipRow().Row, shown = shelf.ShownTitles() });
+        await Shot("k2-self-help");
+        var last = library.Collection("Travel Writing")!;
+        shelf.Collections.ActiveId = last.Id;
+        await Task.Delay(500);
+        var closed = Row();
+        shelf.OpenSearch();
+        await Task.Delay(800);
+        var open = Row();
+        Record("moreWithSearch", new { closed, open });
+        if (shelf.MoreChip is { } more) more.Flyout.ShowAt(more);
+        await Task.Delay(600);
+        await Shot("k3-search-open-more");
+        if (shelf.MoreChip is { } shown) shown.Flyout.Hide();
+        shelf.CloseSearch();
+        await Task.Delay(400);
+        Record("emptyCollection", shelf.QuietLine);
+
+        // Reading and Finished; finishing the last book being read sends the shelf to All for good.
+        shelf.Collections.Filter = ShelfFilter.Reading;
+        await Task.Delay(500);
+        var reading = shelf.ShownTitles();
+        shelf.Collections.Filter = ShelfFilter.Finished;
+        await Task.Delay(500);
+        var finished = shelf.ShownTitles();
+        shelf.Collections.Filter = ShelfFilter.Reading;
+        await Task.Delay(300);
+        library.SetFinished([spreadsId, longId], true);
+        await Task.Delay(600);
+        var afterFinishing = shelf.Collections.Filter;
+        library.SetFinished([spreadsId], false);
+        await Task.Delay(600);
+        Record("builtIns", new { reading, finished, afterFinishing = afterFinishing.ToString(), afterUnfinishing = shelf.Collections.Filter.ToString(), row = shelf.ChipRow().Row });
+        library.SetFinished([longId], false);
+
+        // The book's menu, with a collection on.
+        shelf.Collections.ActiveId = selfHelp.Id;
+        await Task.Delay(500);
+        Record("bookMenu", shelf.MenuFor(longId, show: false));
+
+        // New Collection from a book, with suggestions and what it adds.
+        shelf.Collections.Sheet = new CollectionSheet.Create([longId]);
+        await Task.Delay(900);
+        await Shot("k4-new-collection");
+        var created = shelf.NameDialog;
+        var emptyCanCreate = created?.CanSave;
+        created?.Type("  fiction ");
+        await Task.Delay(200);
+        var canCreate = created?.CanSave;
+        created?.Dialog.Hide();
+        await Task.Delay(500);
+        // Rename to another's name says so and can't be saved.
+        var history = library.Collection("History")!;
+        shelf.Collections.Sheet = new CollectionSheet.Rename(history.Id);
+        await Task.Delay(900);
+        var renaming = shelf.NameDialog;
+        renaming?.Type("fiction");
+        await Task.Delay(200);
+        await Shot("k5-rename-conflict");
+        var conflict = new { line = renaming?.ConflictLine, canSave = renaming?.CanSave };
+        renaming?.Dialog.Hide();
+        await Task.Delay(500);
+        // Deleting one with books asks first.
+        shelf.Collections.ConfirmingDelete = selfHelp.Id;
+        await Task.Delay(900);
+        var asked = shelf.DeleteDialog is { } question ? new { title = question.Title as string, message = question.Content as string } : null;
+        await Shot("k6-delete-question");
+        shelf.DeleteDialog?.Hide();
+        await Task.Delay(500);
+        Record("dialogs", new { emptyCanCreate, canCreate, conflict, asked, stillThere = library.Collection(selfHelp.Id) != null });
+
+        // A book dropped while a collection shows joins it.
+        await shelf.AddAsync([Fixture("wide-content.epub")]);
+        await Task.Delay(600);
+        var wide = library.Books.FirstOrDefault(b => b.Title.Contains("Wide", StringComparison.OrdinalIgnoreCase));
+        Record("dropJoins", new { joined = wide?.CollectionIds.Contains(selfHelp.Id), shown = shelf.ShownTitles() });
+
+        // Esc: the search, then the selection, then back to All.
+        shelf.OpenSearch();
+        shelf.Type("long");
+        shelf.Click(longId, Core.Reader.Modifiers.Ctrl);
+        var steps = new List<string>();
+        for (var i = 0; i < 3; i++)
+        {
+            shelf.Escape(() => steps.Add("book"));
+            await Task.Delay(300);
+            steps.Add($"searching={shelf.IsSearching} picked={shelf.PickedTitles().Count} filter={shelf.Collections.Filter}");
+        }
+        Record("escape", steps);
+        await Shot("k7-back-to-all");
     }
 
     object? Where() => reader.Location is { } l

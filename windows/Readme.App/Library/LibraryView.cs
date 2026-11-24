@@ -21,7 +21,8 @@ namespace Readme.App.Library;
 /// <summary>
 /// The bookshelf (LibraryView.swift, CurrentBookShelf.swift, ShelfRow.swift): the current book on
 /// its own ledge, the rest on shelves below, books pinned to the front first, empty shelves filling the
-/// window, a search that filters the shelves in place, and a drop target for new books.
+/// window, a search that filters the shelves in place, and a drop target for new books. A row of chips
+/// on the search's line shows every book, those being read, those finished, or one collection.
 /// </summary>
 sealed class LibraryView
 {
@@ -36,6 +37,11 @@ sealed class LibraryView
     readonly Func<bool> _animations;
     readonly ShelfSelection _selection = new();
     readonly ShelfSearch _search = new();
+    readonly ShelfCollections _collections = new();
+    readonly CollectionChips _chips;
+    StackPanel _searchPanel = null!;
+    CollectionNameDialog? _nameDialog;
+    ContentDialog? _deleteDialog;
     readonly Grid _root = new() { AllowDrop = true };
     readonly ScrollViewer _scroller = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     readonly StackPanel _shelves = new() { Spacing = ShelfLayout.ShelfGap, Padding = new Thickness(0, 0, 0, 26) };
@@ -45,7 +51,7 @@ sealed class LibraryView
     readonly StackPanel _noticeLines = new() { Spacing = 4 };
     readonly Button _moreButton = new() { Content = new FontIcon { Glyph = "", FontSize = 14 }, Padding = new Thickness(8), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
     readonly Button _searchButton = new() { Content = new FontIcon { Glyph = "", FontSize = 14 }, Padding = new Thickness(8), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
-    readonly TextBox _searchBox = new() { Width = 220, PlaceholderText = "Search the library", Visibility = Visibility.Collapsed };
+    readonly TextBox _searchBox = new() { Width = 220, PlaceholderText = "Search the library", Visibility = Visibility.Collapsed, Background = ShelfStyle.Brush(ShelfStyle.Field) };
     readonly List<string> _noticeTexts = [];
     readonly Dictionary<string, BookCoverView> _covers = [];
     CancellationTokenSource? _noticeFading;
@@ -56,6 +62,8 @@ sealed class LibraryView
 
     public UIElement Root => _root;
     public event Action? FocusLeft;
+    /// <summary>Which chip is on, kept for as long as the app runs: books a bundle adds join a collection showing.</summary>
+    public ShelfCollections Collections => _collections;
 
     /// <summary>Exports these books, asking where (the menu's Export…).</summary>
     public Func<IReadOnlyList<Book>, Task>? Export { get; set; }
@@ -86,6 +94,14 @@ sealed class LibraryView
         _notice.Child = _noticeLines;
         _root.Children.Add(_notice);
         _root.Children.Add(SearchField());
+        _chips = new CollectionChips(library, _collections);
+        _chips.Root.HorizontalAlignment = HorizontalAlignment.Left;
+        _chips.Root.VerticalAlignment = VerticalAlignment.Top;
+        _chips.Root.Margin = new Thickness(ShelfMargin, 12, 0, 0);
+        _root.Children.Add(_chips.Root);
+        _collections.Changed += () => _root.DispatcherQueue.TryEnqueue(CollectionsChanged);
+        // Opening the search takes room from the row; closing it gives it back.
+        _searchPanel.SizeChanged += (_, _) => PlaceChips();
 
         _root.SizeChanged += (_, e) =>
         {
@@ -107,8 +123,19 @@ sealed class LibraryView
 
     // MARK: Shelves
 
-    /// <summary>The books as the shelf shows them, the current one first.</summary>
-    IReadOnlyList<Book> Order() => new[] { _library.Current }.OfType<Book>().Concat(_library.Others).ToList();
+    /// <summary>Where the shelves, and the chip row, start from the window's left.</summary>
+    const double ShelfMargin = 54;
+    /// <summary>The shelf's room under the chip row while it shows.</summary>
+    const double ChipRowPadding = 36;
+
+    ShelfFilter Filter => _collections.FilterIn(_library);
+
+    /// <summary>The books as the shelf shows them, the current one first: only those the chip that's on shows.</summary>
+    IReadOnlyList<Book> Order()
+    {
+        var books = _library.Books.ToDictionary(b => b.Id);
+        return ShelfCollections.ShelfOrder(_library, Filter).Select(id => books[id]).ToList();
+    }
 
     /// <summary>The books a search finds, the current one first, in the shelf's order.</summary>
     IReadOnlyList<Book> Found() => ShelfSearch.Filter(Order(), _search.Query);
@@ -118,12 +145,17 @@ sealed class LibraryView
         var width = _root.ActualWidth > 0 ? _root.ActualWidth : 1048;
         var height = _root.ActualHeight > 0 ? _root.ActualHeight : 620;
         _builtWidth = width;
+        // A chip that's gone is let go of, so it doesn't come back on by itself.
+        _collections.Settle(_library);
+        var filter = Filter;
         _shelves.Children.Clear();
         _covers.Clear();
         var current = _library.Current;
-        var others = ShelfSearch.Filter(_library.Others, _search.Query);
-        // While searching, the current book's shelf stays only if that book is one it finds.
-        var showsCurrent = current != null ? ShelfSearch.Matches(current, _search.Query) : !_search.IsActive;
+        var others = ShelfSearch.Filter(ShelfCollections.Shown(_library.Others, filter), _search.Query);
+        // While searching, or with a chip on, the current book's shelf stays only if that book is one they show.
+        var showsCurrent = current != null
+            ? ShelfSearch.Matches(current, _search.Query) && ShelfCollections.Shown([current], filter).Count > 0
+            : !_search.IsActive && filter == ShelfFilter.All;
         if (showsCurrent) _shelves.Children.Add(Ledge(current));
         var rows = ShelfLayout.Rows(others, width);
         foreach (var row in rows)
@@ -134,9 +166,78 @@ sealed class LibraryView
         }
         var empties = Math.Max(0, ShelfLayout.EmptyRowCount(height) - rows.Count);
         for (var i = 0; i < empties; i++) _shelves.Children.Add(Shelf(null, ShelfLayout.ShelfHeight));
-        _noMatch.Text = ShelfText.NoMatch(_search.Query);
-        _noMatch.Visibility = _search.IsActive && Found().Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        var emptyCollection = filter is ShelfFilter.Collection c && ShelfCollections.Shown(_library.Books, filter).Count == 0
+            ? _library.Collection(c.Id)?.Name : null;
+        _noMatch.Text = emptyCollection != null && !_search.IsActive ? ShelfCollections.EmptyLine(emptyCollection) : ShelfText.NoMatch(_search.Query);
+        _noMatch.Visibility = (_search.IsActive && Found().Count == 0) || (emptyCollection != null && !_search.IsActive)
+            ? Visibility.Visible : Visibility.Collapsed;
+        var showsChips = ShelfCollections.ShowsChipRow(_library);
+        _chips.Root.Visibility = showsChips ? Visibility.Visible : Visibility.Collapsed;
+        _shelves.Margin = new Thickness(0, showsChips ? ChipRowPadding : 0, 0, 0);
+        _noMatch.Margin = new Thickness(ShelfMargin, 80 + (showsChips ? ChipRowPadding : 0), ShelfMargin, 0);
+        PlaceChips();
         ShowSelection();
+    }
+
+    /// <summary>The chips fit between the shelf's margin and the search, with a gap before it.</summary>
+    void PlaceChips()
+    {
+        if (_chips == null || _chips.Root.Visibility != Visibility.Visible) return;
+        var width = _root.ActualWidth > 0 ? _root.ActualWidth : 1048;
+        var search = _searchPanel.ActualWidth > 0 ? _searchPanel.ActualWidth + _searchPanel.Margin.Right : 100;
+        _chips.Show(Math.Max(0, width - ShelfMargin - search - ChipRowLayout.SearchGap));
+    }
+
+    /// <summary>The chip that's on, the naming dialog or the delete question changed.</summary>
+    void CollectionsChanged()
+    {
+        if (_collections.Sheet is { } sheet && _nameDialog == null && _root.XamlRoot != null) _ = NameAsync(sheet);
+        if (_collections.ConfirmingDelete is { } id && _deleteDialog == null && _root.XamlRoot != null) _ = ConfirmDeleteAsync(id);
+        _selection.Clear();
+        Rebuild();
+    }
+
+    async Task NameAsync(CollectionSheet sheet)
+    {
+        _nameDialog = new CollectionNameDialog(_library, sheet, _root.XamlRoot);
+        try { await _nameDialog.ShowAsync(); }
+        catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+        finally
+        {
+            _nameDialog = null;
+            _collections.Sheet = null;
+        }
+    }
+
+    /// <summary>"Delete Self-Help? The 12 books in it stay in your library."</summary>
+    async Task ConfirmDeleteAsync(Guid id)
+    {
+        if (_library.Collection(id) is not { } collection)
+        {
+            _collections.ConfirmingDelete = null;
+            return;
+        }
+        var (title, message) = ShelfCollections.DeleteText(collection.Name, ShelfCollections.Shown(_library.Books, id).Count);
+        _deleteDialog = new ContentDialog
+        {
+            Title = title,
+            Content = message,
+            PrimaryButtonText = "Delete",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = _root.XamlRoot,
+            RequestedTheme = ElementTheme.Dark,
+        };
+        try
+        {
+            if (await _deleteDialog.ShowAsync() == ContentDialogResult.Primary) _collections.Delete(id, _library);
+        }
+        catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+        finally
+        {
+            _deleteDialog = null;
+            _collections.ConfirmingDelete = null;
+        }
     }
 
     /// <summary>One shelf: books standing on a wooden rail that runs the width of the window.</summary>
@@ -168,7 +269,7 @@ sealed class LibraryView
         var info = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 20), MaxWidth = Math.Max(200, _builtWidth - 54 * 2 - CurrentCoverWidth - 28) };
         if (book != null)
         {
-            row.Children.Add(Cover(book, CurrentCoverWidth, extraShadow: true));
+            row.Children.Add(Cover(book, CurrentCoverWidth, extraShadow: true, showsTooltip: false));
             var label = ShelfStyle.Line("CONTINUE READING", 12, ShelfStyle.Muted);
             label.CharacterSpacing = 180;
             info.Children.Add(label);
@@ -179,13 +280,13 @@ sealed class LibraryView
             title.Margin = new Thickness(0, 6, 0, 4);
             info.Children.Add(title);
             if (book.Author is { } author) info.Children.Add(ShelfStyle.Line(author, 17, ShelfStyle.Soft, italic: true));
-            if (ShelfText.ProgressLine(book) is { } progress)
+            if (ReadingMarks.LedgeLine(book) is { } progress)
             {
                 var line = ShelfStyle.Line(progress, 15, ShelfStyle.Soft);
                 line.Margin = new Thickness(0, 10, 0, 0);
                 info.Children.Add(line);
             }
-            AutomationProperties.SetName(info, string.Join(", ", new[] { "Continue reading", book.Title, book.Author, ShelfText.ProgressLine(book) }.OfType<string>()));
+            AutomationProperties.SetName(info, string.Join(", ", new[] { "Continue reading", book.Title, book.Author, ReadingMarks.LedgeLine(book) }.OfType<string>()));
         }
         else
         {
@@ -208,9 +309,9 @@ sealed class LibraryView
         return Shelf(row, ShelfLayout.LedgeHeight);
     }
 
-    BookCoverView Cover(Book book, double width, bool extraShadow)
+    BookCoverView Cover(Book book, double width, bool extraShadow, bool showsTooltip = true)
     {
-        var cover = new BookCoverView(book, width, _library, extraShadow, _animations()) { DataContext = book };
+        var cover = new BookCoverView(book, width, _library, extraShadow, _animations(), showsTooltip) { DataContext = book };
         cover.Click += async (_, _) =>
         {
             var modifiers = Keys.CurrentModifiers();
@@ -224,15 +325,24 @@ sealed class LibraryView
         return cover;
     }
 
-    /// <summary>Pin and Remove act on the selection if the book right-clicked is in it, else on that book.</summary>
+    /// <summary>
+    /// The book's menu, as on Mac: Remove from the collection showing and a separator, Add to
+    /// Collection, Export, Pin to Front, Mark as Finished, a separator and Remove. Each acts on the
+    /// selection if the book right-clicked is in it, else on that book.
+    /// </summary>
     void FillMenu(MenuFlyout menu, Book book)
     {
         menu.Items.Clear();
         var targets = _selection.Targets(book.Id, Order().Select(b => b.Id).ToList()).Select(_library.Book).OfType<Book>().ToList();
-        var allPinned = targets.All(b => b.PinnedAt != null);
-        var pin = new MenuFlyoutItem { Text = ShelfSelection.PinMenuTitle(targets.Count, allPinned) };
-        pin.Click += (_, _) => _library.SetPinned(targets.Select(b => b.Id), !allPinned);
-        menu.Items.Add(pin);
+        var ids = targets.Select(b => b.Id).ToList();
+        if (_collections.Active(_library) is { } active)
+        {
+            var removeFrom = new MenuFlyoutItem { Text = ShelfSelection.RemoveFromTitle(active.Name) };
+            removeFrom.Click += (_, _) => _library.SetCollection(active.Id, false, ids);
+            menu.Items.Add(removeFrom);
+            menu.Items.Add(new MenuFlyoutSeparator());
+        }
+        menu.Items.Add(CollectionMenu(targets));
         var export = new MenuFlyoutItem { Text = _selection.ExportTitle(book.Id) };
         export.Click += async (_, _) =>
         {
@@ -240,6 +350,15 @@ sealed class LibraryView
             _selection.Clear();
         };
         menu.Items.Add(export);
+        var allPinned = targets.All(b => b.PinnedAt != null);
+        var pin = new MenuFlyoutItem { Text = ShelfSelection.PinMenuTitle(targets.Count, allPinned) };
+        pin.Click += (_, _) => _library.SetPinned(ids, !allPinned);
+        menu.Items.Add(pin);
+        // A mix is marked finished, and the books finished already keep their dates.
+        var allFinished = targets.Count > 0 && targets.All(b => b.IsFinished);
+        var finish = new MenuFlyoutItem { Text = ShelfSelection.FinishMenuTitle(targets.Count, allFinished) };
+        finish.Click += (_, _) => _library.SetFinished(ids, !allFinished);
+        menu.Items.Add(finish);
         menu.Items.Add(new MenuFlyoutSeparator());
         var remove = new MenuFlyoutItem { Text = targets.Count > 1 ? $"Remove {targets.Count} Books" : "Remove" };
         remove.Click += (_, _) =>
@@ -248,6 +367,29 @@ sealed class LibraryView
             _selection.Clear();
         };
         menu.Items.Add(remove);
+    }
+
+    /// <summary>
+    /// Every collection, ticked when all the books acted on are in it. Choosing one puts them all in,
+    /// unless they're all in already, when it takes them all out, as Pin does.
+    /// </summary>
+    MenuFlyoutSubItem CollectionMenu(IReadOnlyList<Book> targets)
+    {
+        var sub = new MenuFlyoutSubItem { Text = "Add to Collection" };
+        var ids = targets.Select(b => b.Id).ToList();
+        var collections = _library.Collections;
+        foreach (var collection in collections)
+        {
+            var allIn = ShelfSelection.IsEveryBook(targets, collection.Id);
+            var item = new ToggleMenuFlyoutItem { Text = collection.Name, IsChecked = allIn };
+            item.Click += (_, _) => _library.SetCollection(collection.Id, !allIn, ids);
+            sub.Items.Add(item);
+        }
+        if (collections.Count > 0) sub.Items.Add(new MenuFlyoutSeparator());
+        var create = new MenuFlyoutItem { Text = "New Collection…" };
+        create.Click += (_, _) => _collections.Sheet = new CollectionSheet.Create(ids);
+        sub.Items.Add(create);
+        return sub;
     }
 
     void ShowSelection()
@@ -271,6 +413,7 @@ sealed class LibraryView
         ToolTipService.SetToolTip(_searchButton, "Search the library (Ctrl+F)");
         AutomationProperties.SetName(close, "Clear the search");
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 12, 20, 0) };
+        _searchPanel = panel;
         panel.Children.Add(_searchButton);
         panel.Children.Add(_searchBox);
         panel.Children.Add(close);
@@ -351,8 +494,27 @@ sealed class LibraryView
         var menu = (MenuFlyout)cover.ContextFlyout;
         FillMenu(menu, cover.Book);
         if (show) menu.ShowAt(cover, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = new Windows.Foundation.Point(40, 60) });
-        return menu.Items.OfType<MenuFlyoutItem>().Select(i => i.Text).ToList();
+        return menu.Items.Select(i => i switch
+        {
+            MenuFlyoutSubItem sub => sub.Text + " ▸ " + string.Join(" | ", sub.Items.Select(s => s switch
+            {
+                ToggleMenuFlyoutItem toggle => (toggle.IsChecked ? "✓" : "") + toggle.Text,
+                MenuFlyoutItem item => item.Text,
+                _ => "—",
+            })),
+            MenuFlyoutItem item => item.Text,
+            _ => "—",
+        }).ToList();
     }
+
+    /// <summary>For the self-checks: the chip row and its More menu, the active chip in brackets.</summary>
+    internal (IReadOnlyList<string> Row, IReadOnlyList<string> More) ChipRow() => _chips.Shown();
+    internal bool ShowsChipRow => _chips.Root.Visibility == Visibility.Visible;
+    internal DropDownButton? MoreChip => _chips.MoreButton;
+    internal CollectionNameDialog? NameDialog => _nameDialog;
+    internal ContentDialog? DeleteDialog => _deleteDialog;
+    internal string? QuietLine => _noMatch.Visibility == Visibility.Visible ? _noMatch.Text : null;
+    internal BookCoverView? CoverOf(string id) => _covers.GetValueOrDefault(id);
 
     internal void HideMenus()
     {
@@ -384,11 +546,15 @@ sealed class LibraryView
         FocusLeft?.Invoke();
     }
 
-    /// <summary>Esc over the shelf clears a search, then puts the selection down; otherwise does <paramref name="fallback"/>.</summary>
+    /// <summary>
+    /// Esc over the shelf clears a search, then puts the selection down, then goes back to All, as on
+    /// Mac; with nothing left to clear it does <paramref name="fallback"/>, back to the book.
+    /// </summary>
     public void Escape(Action fallback)
     {
         if (IsSearching) CloseSearch();
         else if (_selection.Ids.Count > 0) _selection.Clear();
+        else if (_collections.Filter != ShelfFilter.All) _collections.ShowAll();
         else fallback();
     }
 
@@ -452,6 +618,8 @@ sealed class LibraryView
         var waiting = new CancellationTokenSource();
         _ = ShowProgressLater(waiting.Token);
         var results = await _importAll(files);
+        // Books added while a collection shows go into it, or they'd vanish as they were added.
+        _collections.AddImported(results.Where(r => r.Book != null).Select(r => r.Book!.Id).ToList(), _library);
         waiting.Cancel();
         _pending -= files.Count;
         if (_progress != null) _progress = _pending > 0 ? ShelfText.Adding(_pending) : null;

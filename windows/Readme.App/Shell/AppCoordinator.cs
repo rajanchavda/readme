@@ -490,7 +490,12 @@ sealed class AppCoordinator
             }
             _shelf.SetWorking(LibraryView.WorkingLine("Importing", prepared.Bundle.Manifest.BookIds.Count));
             ImportSummary summary;
-            try { summary = await _libraryImporter.RunAsync(prepared, choice); }
+            try
+            {
+                summary = await _libraryImporter.RunAsync(prepared, choice);
+                // Books new here join the collection showing, or they'd seem not to have arrived.
+                _shelf.Collections.AddImported(prepared.NewIds, _library);
+            }
             finally
             {
                 _combining.Clear();
