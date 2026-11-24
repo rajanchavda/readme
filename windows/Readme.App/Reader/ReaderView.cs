@@ -567,7 +567,9 @@ public sealed partial class ReaderView
     {
         if (_isCovered || !_book.IsOpen) return;
         _places.Turned();
-        HideBar();
+        // Words selected aren't carried to another page: the page puts them away too, not only the
+        // bar, or it would report them again and bring the bar back.
+        DropSelection();
         _turns.Turn(direction, isRepeat);
     }
 
@@ -581,7 +583,7 @@ public sealed partial class ReaderView
         if (_isCovered || !_book.IsOpen) return;
         CancelEdgeTurn();
         ClosePanelsForJump();
-        HideBar();
+        DropSelection();
         _places.Turned();
         if (_turnsInFlight++ == 0) TurnBegan();
         _ = Land();

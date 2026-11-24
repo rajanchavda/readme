@@ -108,7 +108,7 @@ public sealed partial class ReaderView
             // The swipe turns the page, so an edge click's turn still waiting would be one too many.
             CancelEdgeTurn();
             _places.Turned();
-            HideBar();
+            DropSelection();
         }
         _turns.Follow(signal);
     }

@@ -48,6 +48,7 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
             else if (mode == "curl") await CurlAsync(rest[1]);
             else if (mode == "finishing") await FinishingAsync(rest[1]);
             else if (mode == "collections") await CollectionsAsync(rest[1]);
+            else if (mode == "edges") await EdgesAsync(rest[1]);
             else await ReadAsync(rest.ElementAtOrDefault(1) ?? throw new ArgumentException("read needs a book"));
         }
         catch (Exception error)
@@ -1207,6 +1208,132 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
         }
         Record("escape", steps);
         await Shot("k7-back-to-all");
+    }
+
+    /// <summary>
+    /// Clicks near a page's edges, sent into the page as mouse events (the edge-click fix): a plain
+    /// click on a blank margin turns at once, quick clicks there each turn, a click on text turns after
+    /// the double-click time, double and triple clicks and a drag on text select and never turn, and a
+    /// key turn with text selected puts the selection away and turns.
+    /// </summary>
+    async Task EdgesAsync(string book)
+    {
+        reader.Change(new ReaderSettings { Theme = ThemeChoice.Paper });
+        await app.ImportAndOpenAsync([book]);
+        await Task.Delay(1000);
+        for (var i = 0; i < 3; i++) await Key("ArrowRight", delay: 700);
+        var moves = 0;
+        reader.TurnsForChecks.Moving += _ => moves++;
+        var width = reader.Book.Control.Width;
+        var height = reader.Book.Control.Height;
+
+        // A blank point and a point on text in the right-hand edge strip, found with the page's own test.
+        async Task<(double X, double Y)?> Find(string wanted)
+        {
+            for (var y = height * 0.12; y < height * 0.9; y += 9)
+                for (var x = width * 0.985; x > width * 0.82; x -= 7)
+                {
+                    var spot = (await reader.Book.EvaluateAsync($"readmeBridge.spotAt({x.ToString(System.Globalization.CultureInfo.InvariantCulture)}, {y.ToString(System.Globalization.CultureInfo.InvariantCulture)})")).ToString();
+                    if (spot == wanted) return (x, y);
+                }
+            return null;
+        }
+        var blank = await Find("blank");
+        var text = await Find("text");
+        Record("spots", new { width, height, blank = blank is { } bl ? new { bl.X, bl.Y } : null, text = text is { } tx ? new { tx.X, tx.Y } : null });
+
+        async Task Mouse(string type, double x, double y, int count, int buttons = 1) =>
+            await reader.Book.DevToolsAsync("Input.dispatchMouseEvent", new { type, x, y, button = "left", buttons, clickCount = count });
+        async Task Click(double x, double y, int count = 1)
+        {
+            await Mouse("mousePressed", x, y, count);
+            await Mouse("mouseReleased", x, y, count, 0);
+        }
+        async Task<object> After(string what, int wait)
+        {
+            await Task.Delay(wait);
+            await reader.TurnsForChecks.LandedAsync();
+            var turned = moves;
+            moves = 0;
+            var selected = (await reader.Book.EvaluateAsync(
+                "(document.querySelector('foliate-view')?.renderer?.getContents?.() ?? []).map(c => c.doc.getSelection().toString()).join('').length")).ToString();
+            return new { what, turned, selectedChars = selected, bar = reader.Bar.IsShown };
+        }
+        var results = new List<object>();
+        // A drag that starts on text near each edge, before any other click.
+        if (text is { } first)
+        {
+            await Mouse("mousePressed", first.X, first.Y, 1);
+            for (var step = 1; step <= 8; step++) await Mouse("mouseMoved", first.X - step * 25, first.Y + step * 3, 0);
+            await Mouse("mouseReleased", first.X - 200, first.Y + 24, 1, 0);
+            results.Add(await After("first: drag from text near the right edge", 900));
+            await Click(width * 0.5, height * 0.5);
+            await Task.Delay(300);
+            var leftX = width - first.X;
+            var leftSpot = (await reader.Book.EvaluateAsync($"readmeBridge.spotAt({leftX.ToString(System.Globalization.CultureInfo.InvariantCulture)}, {first.Y.ToString(System.Globalization.CultureInfo.InvariantCulture)})")).ToString();
+            await Mouse("mousePressed", leftX, first.Y, 1);
+            for (var step = 1; step <= 8; step++) await Mouse("mouseMoved", leftX + step * 25, first.Y + step * 3, 0);
+            await Mouse("mouseReleased", leftX + 200, first.Y + 24, 1, 0);
+            results.Add(new { leftSpot, result = await After("first: drag from near the left edge", 900) });
+            await Click(width * 0.5, height * 0.5);
+            await Task.Delay(300);
+            moves = 0;
+        }
+        if (blank is { } b)
+        {
+            await Click(b.X, b.Y);
+            results.Add(await After("plain click on a blank margin", 250));
+            await Click(b.X, b.Y);
+            await Task.Delay(120);
+            await Click(b.X, b.Y);
+            results.Add(await After("two quick clicks on a blank margin", 600));
+        }
+        if (text is { } t)
+        {
+            await Click(t.X, t.Y);
+            results.Add(await After("plain click on text, at once", 60));
+            results.Add(await After("plain click on text, after the double-click time", 900));
+            await Click(t.X, t.Y, 1);
+            await Click(t.X, t.Y, 2);
+            results.Add(await After("double click on text", 900));
+            await Click(width * 0.5, height * 0.5);
+            await Task.Delay(300);
+            moves = 0;
+            await Click(t.X, t.Y, 1);
+            await Click(t.X, t.Y, 2);
+            await Click(t.X, t.Y, 3);
+            results.Add(await After("triple click on text", 900));
+            await Click(width * 0.5, height * 0.5);
+            await Task.Delay(300);
+            moves = 0;
+            // Whether a DevTools drag selects at all, in the middle of the left page.
+            await Click(width * 0.5, height * 0.5);
+            await Task.Delay(300);
+            await Mouse("mousePressed", width * 0.12, height * 0.3, 1);
+            for (var step = 1; step <= 10; step++) await Mouse("mouseMoved", width * 0.12 + step * 20, height * 0.3 + step * 4, 0);
+            await Mouse("mouseReleased", width * 0.12 + 200, height * 0.3 + 40, 1, 0);
+            results.Add(await After("drag in the middle of a page (does a DevTools drag select?)", 900));
+            // Text selected by a double click, then a key turn: the selection goes and the page turns.
+            await Click(width * 0.5, height * 0.5);
+            await Task.Delay(300);
+            moves = 0;
+            await Click(t.X, t.Y, 1);
+            await Click(t.X, t.Y, 2);
+            await Task.Delay(700);
+            moves = 0;
+            await Key("ArrowRight", delay: 0);
+            results.Add(await After("key turn with text selected", 1200));
+            // Text selected, then a click on a blank margin: it only puts the selection away.
+            await Click(t.X, t.Y, 1);
+            await Click(t.X, t.Y, 2);
+            await Task.Delay(700);
+            moves = 0;
+            var selectedBefore = (await reader.Book.EvaluateAsync(
+                "(document.querySelector('foliate-view')?.renderer?.getContents?.() ?? []).map(c => c.doc.getSelection().toString()).join('').length")).ToString();
+            if (blank is { } b2) await Click(b2.X, b2.Y);
+            results.Add(new { selectedBefore, after = await After("click near the edge with text selected", 900) });
+        }
+        Record("clicks", results);
     }
 
     object? Where() => reader.Location is { } l
