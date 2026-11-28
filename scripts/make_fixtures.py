@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Writes the EPUB test fixtures into ReadmeTests/Fixtures.
+"""Writes the EPUB and PDF test fixtures into ReadmeTests/Fixtures.
 
 The output is deterministic (fixed seed, fixed zip timestamps), so running this
 again only changes the files if this script changed.
 
 Usage: scripts/make_fixtures.py
+       scripts/make_fixtures.py --measure DIR   (big PDFs for timing, not committed)
 """
 import random
 import struct
@@ -602,7 +603,196 @@ def wide_content_book():
     write_epub("wide-content.epub", "Wide Content Book", chapters)
 
 
+def write_pdf(path, objects, info=None):
+    """Writes a PDF whose objects are numbered from 1 in order. Object 1 must be the catalog.
+
+    Each object is bytes: the object's body, without `n 0 obj` and `endobj`.
+    """
+    out = bytearray(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % number + body + b"\nendobj\n"
+    trailer = b"/Size %d /Root 1 0 R" % (len(objects) + 1)
+    if info is not None:
+        offsets.append(len(out))
+        info_number = len(objects) + 1
+        out += b"%d 0 obj\n" % info_number + info + b"\nendobj\n"
+        trailer = b"/Size %d /Root 1 0 R /Info %d 0 R" % (info_number + 1, info_number)
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(offsets) + 1)
+    for offset in offsets:
+        out += b"%010d 00000 n \n" % offset
+    out += b"trailer\n<< " + trailer + b" >>\nstartxref\n%d\n%%%%EOF\n" % xref
+    path.write_bytes(bytes(out))
+
+
+def pdf_stream(data, extra=b""):
+    return b"<< /Length %d %s>>\nstream\n" % (len(data), extra) + data + b"\nendstream"
+
+
+def pdf_pages(page_contents, resources):
+    """Catalog, page tree and one page per content stream, on US Letter pages.
+
+    Objects: 1 catalog, 2 pages, then for each page its page object and its content stream. The
+    caller appends the shared resources after them, from number `first_after_pages(count)`.
+    """
+    count = len(page_contents)
+    if isinstance(resources, bytes):
+        resources = [resources] * count
+    kids = b" ".join(b"%d 0 R" % (3 + 2 * i) for i in range(count))
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [%s] /Count %d >>" % (kids, count),
+    ]
+    for i, content in enumerate(page_contents):
+        objects.append(
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources %s /Contents %d 0 R >>"
+            % (resources[i], 4 + 2 * i)
+        )
+        objects.append(pdf_stream(content))
+    return objects
+
+
+def first_after_pages(count):
+    return 3 + 2 * count
+
+
+def text_pdf(name, pages):
+    """Pages of Helvetica and Times, which the PDF doesn't embed, so PDF.js draws them from standard_fonts/."""
+    contents = [
+        b"BT /F1 28 Tf 72 700 Td (Page %d of the spike) Tj ET\n"
+        b"BT /F2 14 Tf 72 660 Td (The sea was calm that morning and every sail hung still.) Tj ET"
+        % (n + 1)
+        for n in range(pages)
+    ]
+    font = first_after_pages(pages)
+    objects = pdf_pages(contents, b"<< /Font << /F1 %d 0 R /F2 %d 0 R >> >>" % (font, font + 1))
+    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
+    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>")
+    write_pdf(OUT / name, objects, b"<< /Title (Spike Text) /Author (Readme Fixtures) >>")
+
+
+def cjk_pdf():
+    """Japanese in a font the PDF doesn't embed, encoded UniJIS-UCS2-H, so PDF.js needs cmaps/."""
+    hex_text = "日本語のテキスト".encode("utf-16-be").hex().upper().encode()
+    font = first_after_pages(1)
+    objects = pdf_pages([b"BT /F1 36 Tf 72 680 Td <%s> Tj ET" % hex_text], b"<< /Font << /F1 %d 0 R >> >>" % font)
+    objects.append(
+        b"<< /Type /Font /Subtype /Type0 /BaseFont /KozMinPr6N-Regular /Encoding /UniJIS-UCS2-H "
+        b"/DescendantFonts [%d 0 R] >>" % (font + 1)
+    )
+    objects.append(
+        b"<< /Type /Font /Subtype /CIDFontType0 /BaseFont /KozMinPr6N-Regular "
+        b"/CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 6 >> "
+        b"/FontDescriptor %d 0 R /DW 1000 >>" % (font + 2)
+    )
+    objects.append(
+        b"<< /Type /FontDescriptor /FontName /KozMinPr6N-Regular /Flags 4 "
+        b"/FontBBox [0 -200 1000 900] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>"
+    )
+    write_pdf(OUT / "spike-cjk.pdf", objects, b"<< /Title (Spike CJK) >>")
+
+
+def halves_png(width, height):
+    """Red on the left half, blue on the right, so a decoded image can be checked by its pixels."""
+    rows = b""
+    for _ in range(height):
+        rows += b"\x00" + (b"\xd0\x20\x20" * (width // 2)) + (b"\x20\x30\xd0" * (width - width // 2))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b"")
+
+
+def jpx_pdf():
+    """One JPEG 2000 image, which PDF.js decodes with wasm/openjpeg.wasm.
+
+    sips makes the JPEG 2000 file, so this only runs on a Mac; the PDF is committed.
+    """
+    import shutil
+    import subprocess
+    import tempfile
+
+    if shutil.which("sips") is None:
+        print("skipping spike-jpx.pdf: needs sips")
+        return
+    with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent.parent / "scratchpad") as work:
+        source, target = Path(work) / "halves.png", Path(work) / "halves.jp2"
+        source.write_bytes(halves_png(200, 200))
+        subprocess.run(["sips", "-s", "format", "jp2", str(source), "--out", str(target)], check=True, capture_output=True)
+        jpx = target.read_bytes()
+    image = first_after_pages(1)
+    objects = pdf_pages([b"q 400 0 0 400 106 196 cm /Im0 Do Q"], b"<< /XObject << /Im0 %d 0 R >> >>" % image)
+    objects.append(pdf_stream(jpx, b"/Type /XObject /Subtype /Image /Width 200 /Height 200 /Filter /JPXDecode "))
+    write_pdf(OUT / "spike-jpx.pdf", objects, b"<< /Title (Spike JPX) >>")
+
+
+def measure_text_pdf(path, pages, rng):
+    """A long text PDF: 40 lines of Times on each page."""
+    contents = []
+    for n in range(pages):
+        lines = [b"BT /F1 18 Tf 72 740 Td (Page %d) Tj ET" % (n + 1)]
+        for row in range(40):
+            words = " ".join(rng.choice(WORDS) for _ in range(12)).encode()
+            lines.append(b"BT /F2 11 Tf 72 %d Td (%s) Tj ET" % (710 - 16 * row, words))
+        contents.append(b"\n".join(lines))
+    font = first_after_pages(pages)
+    objects = pdf_pages(contents, b"<< /Font << /F1 %d 0 R /F2 %d 0 R >> >>" % (font, font + 1))
+    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
+    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>")
+    write_pdf(path, objects, b"<< /Title (Measure Text) >>")
+
+
+def measure_scan_pdf(path, target_bytes, rng, work):
+    """Full-page JPEG scans of noise, which JPEG can't shrink, until the file is about target_bytes.
+
+    Each page has its own copy of the image, as a real scan would. sips makes the JPEG.
+    """
+    import subprocess
+
+    width, height = 1700, 2200  # US Letter at 200 dpi
+    rows = b"".join(b"\x00" + rng.randbytes(width * 3) for _ in range(height))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    png_path, jpeg_path = work / "noise.png", work / "noise.jpg"
+    png_path.write_bytes(
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rows, 1)) + chunk(b"IEND", b"")
+    )
+    subprocess.run(["sips", "-s", "format", "jpeg", "-s", "formatOptions", "80", str(png_path), "--out", str(jpeg_path)],
+                   check=True, capture_output=True)
+    jpeg = jpeg_path.read_bytes()
+    pages = max(1, target_bytes // len(jpeg))
+    image = first_after_pages(pages)
+    objects = pdf_pages(
+        [b"q 612 0 0 792 0 0 cm /Im0 Do Q"] * pages,
+        [b"<< /XObject << /Im0 %d 0 R >> >>" % (image + i) for i in range(pages)],
+    )
+    for _ in range(pages):
+        objects.append(pdf_stream(jpeg, b"/Type /XObject /Subtype /Image /Width %d /Height %d "
+                                        b"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode " % (width, height)))
+    write_pdf(path, objects, b"<< /Title (Measure Scan) >>")
+
+
+def measure(folder):
+    folder.mkdir(parents=True, exist_ok=True)
+    measure_text_pdf(folder / "text-300.pdf", 300, random.Random(11))
+    measure_scan_pdf(folder / "scan-100mb.pdf", 100 * 1024 * 1024, random.Random(12), folder)
+    for name in ("noise.png", "noise.jpg"):
+        (folder / name).unlink()
+
+
 def main():
+    import sys
+
+    if len(sys.argv) == 3 and sys.argv[1] == "--measure":
+        measure(Path(sys.argv[2]).resolve())
+        return
     OUT.mkdir(parents=True, exist_ok=True)
     spreads_book()
     late_resources_book()
@@ -622,6 +812,10 @@ def main():
     plain_zip()
     wide_content_book()
     (OUT / "not-an-epub.epub").write_bytes(random.Random(6).randbytes(4096))
+    # Phase 0 spike: PDF.js inside the web view. Phase 6 replaces these with the full PDF set.
+    text_pdf("spike-text.pdf", 3)
+    cjk_pdf()
+    jpx_pdf()
 
 
 if __name__ == "__main__":

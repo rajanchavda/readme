@@ -11,7 +11,10 @@ final class BookScheme: NSObject, WKURLSchemeHandler {
     /// iframes, and they inherit this policy through their `blob:` URLs.
     /// `style-src` names `blob:` because `*` doesn't cover it, and foliate serves a book's stylesheets
     /// from `blob:` URLs.
-    nonisolated static let contentSecurityPolicy = "default-src 'self' blob: readme-book:; script-src 'self'; connect-src 'self' blob: readme-book:; img-src * blob: data: readme-book:; style-src * blob: 'unsafe-inline'; font-src * blob: data: readme-book:"
+    /// PDF.js compiles its JPEG 2000, JBIG2 and colour decoders from WebAssembly, which needs
+    /// `'wasm-unsafe-eval'` (it allows `WebAssembly.compile`, not `eval`), and starts a module
+    /// worker, from `blob:` when it thinks the worker's origin differs from the page's.
+    nonisolated static let contentSecurityPolicy = "default-src 'self' blob: readme-book:; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob: readme-book:; img-src * blob: data: readme-book:; style-src * blob: 'unsafe-inline'; font-src * blob: data: readme-book:"
 
     private nonisolated static let host = "app"
     private static let bookFolder = "/book/"
@@ -58,6 +61,37 @@ final class BookScheme: NSObject, WKURLSchemeHandler {
         return candidate.path.hasPrefix(rootPath + "/") ? candidate : nil
     }
 
+    /// What a request for the book asks for. PDF.js reads a PDF in ranges, so it never has to hold
+    /// the whole file; a query is used, not a `Range` header, as the book is matched by path alone.
+    enum BookRead: Equatable, Sendable {
+        /// No query: the whole file.
+        case whole
+        /// `?length`: the file's size in bytes, as text.
+        case length
+        /// `?from=a&to=b`: bytes `a..<b`, half-open like `Blob.slice`.
+        case range(Range<UInt64>)
+        case invalid
+    }
+
+    nonisolated static func bookRead(for url: URL) -> BookRead {
+        guard let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems, !items.isEmpty else {
+            return .whole
+        }
+        if items.count == 1, items[0].name == "length" { return .length }
+        let names = Set(items.map(\.name))
+        guard items.count == 2, names == ["from", "to"],
+              let from = items.first(where: { $0.name == "from" })?.value.flatMap(UInt64.init),
+              let to = items.first(where: { $0.name == "to" })?.value.flatMap(UInt64.init),
+              from <= to
+        else { return .invalid }
+        return .range(from..<to)
+    }
+
+    /// A range cut to the file, so asking past the end gets what's there.
+    nonisolated static func clamp(_ range: Range<UInt64>, toLength length: UInt64) -> Range<UInt64> {
+        min(range.lowerBound, length)..<min(range.upperBound, length)
+    }
+
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
         let id = UUID()
         ids[ObjectIdentifier(task)] = id
@@ -65,9 +99,9 @@ final class BookScheme: NSObject, WKURLSchemeHandler {
         let url = task.request.url
         let file = fileToServe(for: url)
         let isReader = url.map(Self.isReader) ?? false
-        let isBook = file != nil && file == bookFile
+        let read: BookRead? = file != nil && file == bookFile ? url.map(Self.bookRead) : nil
         readers[id] = Task.detached { [weak self] in
-            await Self.stream(file, id: id, isReader: isReader, isBook: isBook, to: self)
+            await Self.stream(file, id: id, isReader: isReader, book: read, to: self)
         }
     }
 
@@ -85,8 +119,9 @@ final class BookScheme: NSObject, WKURLSchemeHandler {
         return Self.resourceURL(forPath: url.path, in: webRoot)
     }
 
+    /// `book` is what the request asks of the book, or nil when it isn't for the book.
     private nonisolated static func stream(
-        _ file: URL?, id: UUID, isReader: Bool, isBook: Bool, to scheme: BookScheme?
+        _ file: URL?, id: UUID, isReader: Bool, book: BookRead?, to scheme: BookScheme?
     ) async {
         guard let file, let handle = try? FileHandle(forReadingFrom: file) else {
             await scheme?.respond(id, status: 404, length: 0, mimeType: "text/plain", isReader: false)
@@ -96,10 +131,31 @@ final class BookScheme: NSObject, WKURLSchemeHandler {
         defer { try? handle.close() }
         let length = (try? handle.seekToEnd()) ?? 0
         do {
-            try handle.seek(toOffset: 0)
-            let mimeType = isBook ? "application/epub+zip" : mimeType(for: file)
-            await scheme?.respond(id, status: 200, length: length, mimeType: mimeType, isReader: isReader)
-            while !Task.isCancelled, let chunk = try handle.read(upToCount: chunkSize), !chunk.isEmpty {
+            var range = 0..<length
+            var mimeType = book == nil ? mimeType(for: file) : "application/epub+zip"
+            switch book {
+            case .invalid:
+                await scheme?.respond(id, status: 400, length: 0, mimeType: "text/plain", isReader: false)
+                await scheme?.finish(id, error: nil)
+                return
+            case .length:
+                let body = Data(String(length).utf8)
+                await scheme?.respond(id, status: 200, length: UInt64(body.count), mimeType: "text/plain", isReader: false)
+                await scheme?.deliver(id, body)
+                await scheme?.finish(id, error: nil)
+                return
+            case .range(let asked):
+                range = clamp(asked, toLength: length)
+                mimeType = "application/octet-stream"
+            case .whole, nil:
+                break
+            }
+            try handle.seek(toOffset: range.lowerBound)
+            await scheme?.respond(id, status: 200, length: UInt64(range.count), mimeType: mimeType, isReader: isReader)
+            var left = range.count
+            while !Task.isCancelled, left > 0,
+                  let chunk = try handle.read(upToCount: min(chunkSize, left)), !chunk.isEmpty {
+                left -= chunk.count
                 await scheme?.deliver(id, chunk)
             }
             await scheme?.finish(id, error: nil)
@@ -130,10 +186,11 @@ final class BookScheme: NSObject, WKURLSchemeHandler {
         if let error { task.didFailWithError(error) } else { task.didFinish() }
     }
 
-    private nonisolated static func mimeType(for file: URL) -> String {
+    nonisolated static func mimeType(for file: URL) -> String {
         switch file.pathExtension.lowercased() {
         case "html": "text/html; charset=utf-8"
-        case "js": "text/javascript; charset=utf-8"
+        case "js", "mjs": "text/javascript; charset=utf-8"
+        case "wasm": "application/wasm"
         case "css": "text/css; charset=utf-8"
         case "woff2": "font/woff2"
         case "woff": "font/woff"

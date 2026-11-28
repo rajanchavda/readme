@@ -1,0 +1,66 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 5 0 R 7 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 9 0 R /F2 10 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 138 >>
+stream
+BT /F1 28 Tf 72 700 Td (Page 1 of the spike) Tj ET
+BT /F2 14 Tf 72 660 Td (The sea was calm that morning and every sail hung still.) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 9 0 R /F2 10 0 R >> >> /Contents 6 0 R >>
+endobj
+6 0 obj
+<< /Length 138 >>
+stream
+BT /F1 28 Tf 72 700 Td (Page 2 of the spike) Tj ET
+BT /F2 14 Tf 72 660 Td (The sea was calm that morning and every sail hung still.) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 9 0 R /F2 10 0 R >> >> /Contents 8 0 R >>
+endobj
+8 0 obj
+<< /Length 138 >>
+stream
+BT /F1 28 Tf 72 700 Td (Page 3 of the spike) Tj ET
+BT /F2 14 Tf 72 660 Td (The sea was calm that morning and every sail hung still.) Tj ET
+endstream
+endobj
+9 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+10 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>
+endobj
+11 0 obj
+<< /Title (Spike Text) /Author (Readme Fixtures) >>
+endobj
+xref
+0 12
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000133 00000 n 
+0000000270 00000 n 
+0000000459 00000 n 
+0000000596 00000 n 
+0000000785 00000 n 
+0000000922 00000 n 
+0000001111 00000 n 
+0000001208 00000 n 
+0000001308 00000 n 
+trailer
+<< /Size 12 /Root 1 0 R /Info 11 0 R >>
+startxref
+1376
+%%EOF

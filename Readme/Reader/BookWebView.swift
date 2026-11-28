@@ -56,7 +56,8 @@ final class BookWebView: NSView {
         """#
     private static let log = Logger(subsystem: "com.rajanchavda.Readme", category: "BookWebView")
 
-    private let scheme: BookScheme
+    /// Internal, not private, so tests can serve a book of their own.
+    let scheme: BookScheme
     private let delegate = BookWebViewDelegate()
     private var isOpen = false
     private var isBlockingRemoteLoads = false

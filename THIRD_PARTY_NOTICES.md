@@ -16,6 +16,8 @@ The fonts are bundled unmodified.
 
 https://github.com/johnfactotum/foliate-js
 
+Readme's changes are marked `// Readme:` in the files. In `pdf.js`: PDF.js is given the folder of its WebAssembly decoders and colour data, doesn't fetch the rest of a file in the background, and draws pages in a hidden view without waiting for animation frames.
+
 ```
 MIT License
 

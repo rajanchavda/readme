@@ -63,9 +63,11 @@ Throwaway branch. Proves PDF.js runs inside both web views before product work.
 - Create: `Readme/Web/foliate/pdf.js` (upstream `78914ae`, imports pointed at the vendored files)
 - Create: `scripts/vendor_pdfjs.sh`
 
-- [ ] Fetch `pdfjs-dist@5.5.207`, copy the legacy build files, drop `.map` files.
-- [ ] Script records version, tarball SHA-256 and sizes in `Readme/Web/foliate/vendor/pdfjs/VERSION`.
-- [ ] In `makePDF`, pass `wasmUrl`, `iccUrl`, keep `isEvalSupported: false`.
+- [x] Fetch `pdfjs-dist@5.5.207`, copy the legacy build files, drop `.map` files.
+- [x] Script records version, tarball SHA-256 and sizes in `Readme/Web/foliate/vendor/pdfjs/VERSION`.
+- [x] In `makePDF`, pass `wasmUrl`, `iccUrl`, keep `isEvalSupported: false`.
+
+Done: 6.2 MB vendored (the layer stylesheets come from the PDF.js repo at the tag, as pdfjs-dist lacks them; all of `wasm/` ships, `jbig2.wasm` and licences included). `makePDF` also gets `disableAutoFetch: true`, or PDF.js pulls the whole file in the background and ranged reads gain nothing. Found while proving it: a hidden page gets no animation frames and PDF.js waits for one between drawing chunks, so foliate's `pdf.js` now draws hidden pages without waiting (`// Readme:` patch; the curl's offscreen view and import depend on it).
 
 ### Task 0.2: Scheme and CSP
 
@@ -73,19 +75,32 @@ Throwaway branch. Proves PDF.js runs inside both web views before product work.
 - Modify: `Readme/Reader/BookScheme.swift` (`mimeType(for:)`, `contentSecurityPolicy`, book request handling)
 - Modify: `windows/Readme.App/Reader/BookScheme.cs` (`MimeType`, CSP, book request handling)
 
-- [ ] `.mjs` → `text/javascript`, `.wasm` → `application/wasm`.
-- [ ] CSP: add `'wasm-unsafe-eval'` to `script-src`, add `worker-src 'self' blob:`.
-- [ ] Book URL with `?from=a&to=b`: serve those bytes only.
-- [ ] Feed PDF.js through `PDFDataRangeTransport` from those reads.
+- [x] `.mjs` → `text/javascript`, `.wasm` → `application/wasm`.
+- [x] CSP: add `'wasm-unsafe-eval'` to `script-src`, add `worker-src 'self' blob:`.
+- [x] Book URL with `?from=a&to=b`: serve those bytes only.
+- [x] Feed PDF.js through `PDFDataRangeTransport` from those reads.
+
+Done: `?from=a&to=b` is half-open like `Blob.slice`, clamped to the file, 400 when malformed; `?length` returns the size as text (no custom header or 206, which WebView2 may treat differently on a custom scheme). Parsing is `BookScheme.bookRead(for:)` on Mac and `Readme.Core.Reader.BookRead` on Windows, with matching tests. `makePDF`'s own transport already reads through `file.size` and `file.slice(a, b).arrayBuffer()`, so the caller passes an object with those over ranged fetches; `formats/pdf.js` (Task 3.1) owns that object.
 
 ### Task 0.3: Prove it
 
-- [ ] Open a PDF through `bridge.js` on a test-only path on Mac, and in `windows/Spike`.
-- [ ] Run on **macOS 14.0 with stock Safari** and on the latest macOS. Run on Windows x64 and ARM.
-- [ ] If the module worker won't load from `readme-book://`: start it from a `blob:` URL and pass `GlobalWorkerOptions.workerPort`. Last resort: main-thread worker.
-- [ ] Measure open time and web content memory for a 300-page text PDF and a 100 MB scan. Write the numbers in this file as the Phase 4 budgets.
+- [x] Open a PDF through `bridge.js` on a test-only path on Mac, and in `windows/Spike`. (The reader page, not `bridge.js open()`, which can't route PDFs until Phase 1: `ReadmeTests/Fixtures/pdf-spike-harness.js`, run by `PDFSpikeTests` and by `windows/Spike` steps 12–14.)
+- [ ] Run on **macOS 14.0 with stock Safari** and on the latest macOS. Run on Windows x64 and ARM. (Latest macOS done: 27.2.1, M4. macOS 14.0 and Windows not run: no such machine here.)
+- [x] If the module worker won't load from `readme-book://`: start it from a `blob:` URL and pass `GlobalWorkerOptions.workerPort`. Last resort: main-thread worker. (Not needed on Mac: WebKit gives the page origin `readme-book://app`, PDF.js treats its worker as same-origin and loads it directly. Windows unknown until run.)
+- [x] Measure open time and web content memory for a 300-page text PDF and a 100 MB scan. Write the numbers in this file as the Phase 4 budgets.
+
+**Measured** (Mac, M4, macOS 27.2.1, hidden 1000 × 700 view at devicePixelRatio 2, one web view; `scripts/make_fixtures.py --measure DIR`, then `PDFSpikeTests/measure`). Memory is the WebContent process's footprint; "reader" is reader.html with a small EPUB open, before PDF.js loads.
+
+| PDF | Open | Page 1 | Pages 2–10 | Read for open + page 1 | Memory: reader → page 1 → 10 pages |
+| --- | --- | --- | --- | --- | --- |
+| 300-page text, 1.1 MB | 54 ms | 28 ms | 93 ms | 1.1 MB in 19 reads | 60 → 185 → 269 MB |
+| 26-page scan, 97 MB (1700 × 2200 JPEG pages) | 52 ms | 205 ms | 1,749 ms | 3.8 MB in 4 reads | 49 → 238 → 346 MB |
+
+**Phase 4 budgets** (provisional until the macOS 14.0 and Windows runs; re-check on an M1 in Task 6.3): open under 250 ms; first page under 250 ms for text and 750 ms for a scan; a page turn under 100 ms for text and 400 ms for a scan; one view holding a PDF under 300 MB for text and 400 MB for scans after 10 pages, and no growth past the 12-page cache (Task 3.2) over 500 turns. Today's 10-page growth (~10 MB a text page, ~12 MB a scan page) is foliate keeping every visited page.
 
 **Acceptance:** page 1 of the text, CJK and JPEG 2000 fixtures renders on both platforms, on macOS 14.0 too. No fake-worker warning. No CSP violation in the console.
+
+**Status:** met on the latest macOS (`PDFSpikeTests`, 8 tests: the real worker starts; text, CJK through `cmaps/` and JPEG 2000 through `openjpeg.wasm` render and read back the right text and pixels; no fake worker; no CSP violation on the page or in the worker; ranged reads and MIME types checked in the view). Not yet run on macOS 14.0 or on Windows; `windows/Spike` has the same checks ready (steps 12–14), and its C# type-checks against the WinAppSDK references.
 
 ---
 
