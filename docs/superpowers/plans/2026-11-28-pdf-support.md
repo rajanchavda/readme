@@ -1,0 +1,375 @@
+# PDF Support and Format Layer Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Work one phase at a time, in order, and stop for review at the end of each phase.
+
+**Goal:** Read PDF books in Readme on Mac and Windows, with the shelf, covers, spreads, page curl, contents, Go to Page, marker, zoom, Night, selection, highlights and search. Do it through a format layer, so EPUB is the first format adapter, PDF the second, and a later format (MOBI, FB2, CBZ, TXT) is one adapter plus one registry entry.
+
+**Architecture:** One format manifest (`Readme/Formats/formats.json`) that tests check against each platform's registry and the three static file-association files. A native adapter per format on each side (`BookFormat` on Mac, `IBookFormat` on Windows) owns sniffing, DRM and password checks, title cleanup, stored file name and bundle entry. A web adapter per format (`Readme/Web/formats/<id>.js`) owns opening, preparing, place rules, search and settling. Two renderer adapters (`renderers/reflowable.js` around foliate's `paginator.js`, `renderers/fixed.js` around `fixed-layout.js`) give `bridge.js` one interface. `bookInfo()` returns the format id and capabilities, and the UI reads capabilities, never the format name. PDF renders through foliate-js's own `pdf.js` adapter and the legacy build of PDF.js 5.5.207.
+
+**Tech Stack:** Swift 6, SwiftUI hosted in AppKit, Swift Testing (`@Test`, `#expect`), XcodeGen (`project.yml`), macOS 14+. Windows: C#, WinUI, WebView2, `Readme.Core` + `Readme.App`. Shared web reader: `Readme/Web/bridge.js` over vendored foliate-js `78914ae`. Tests: `scripts/test.sh [Suite | Suite/test()]` on Mac, `dotnet test windows/Readme.Core.Tests/Readme.Core.Tests.csproj` and the self-checks in `windows/Readme.App/Shell/SelfChecks.cs` on Windows.
+
+**Design doc:** the "Readme PDF support build plan" Claude Doc (same content, with the review notes). This file is the working copy for Claude Code.
+
+**Labels:** **[code]** = read in this repo at `ab06cf5`, in foliate-js `78914ae` or in the PDF.js 5.5.207 files. **[guess]** = judgement, to confirm while building. Nothing here has been run.
+
+## Global Constraints
+
+- No user-visible change in Phase 1. Every existing Mac test, Windows test, self-check and golden bundle passes unchanged before Phase 2 starts.
+- Pin PDF.js 5.5.207, **legacy build** (`pdfjs-dist/legacy/build/`). The modern build calls `Map.prototype.getOrInsertComputed`, `Promise.withResolvers` and `Uint8Array.fromBase64` with no fallback in both `pdf.mjs` and `pdf.worker.mjs` **[code]**, and Readme supports macOS 14.0 (`project.yml` `deploymentTarget`) **[code]**, whose WebKit can lack them **[guess]**. Do not upgrade to PDF.js 6 in this work.
+- Ship no `.map` files. Ship `wasm/` (`openjpeg.wasm`, `qcms_bg.wasm`, fallback JS) and pass `wasmUrl` and `iccUrl`; foliate's own copy has no `wasm/` **[code]**.
+- `isEvalSupported: false` stays. The CSP gains only `'wasm-unsafe-eval'` in `script-src` and `worker-src 'self' blob:`.
+- Ranged reads use a query on the book URL (`?from=a&to=b`), not a `Range` header. `BookScheme` matches the book by path alone **[code]**, so the query reaches the same file.
+- Stored data stays format-neutral. `Book.fileName` is `<id>.<ext>`. The `cfi` field in positions, markers and highlights is an opaque locator owned by the format adapter. Existing libraries need no migration.
+- `.readmelibrary`: `books/<id>/book.<ext>`. `formatVersion` stays 1 for EPUB-only bundles and is 2 once a bundle holds any other format. Readme 1.8 already refuses 2 with "This library was made by a newer Readme. Update Readme to import it." **[code]**
+- PDFs register as an Alternate handler (Mac `LSHandlerRank: Alternate`, Windows Open With only). Readme never takes PDFs over from the default viewer.
+- User-password PDFs are refused at import in v1. Adobe ADEPT (`/Filter /EBX_HANDLER`) and any handler but `/Standard` count as copy-protected. Owner-password-only PDFs open normally.
+- Every patch to vendored foliate files is marked `// Readme:` as in `paginator.js`, and listed in `THIRD_PARTY_NOTICES.md`.
+- Mac and Windows stay at parity inside every phase.
+- Out of scope: password entry, OCR, form filling, writing into the PDF, continuous scroll, reflow, per-book zoom memory, right-to-left page order, any third format.
+
+## Review Focus
+
+1. A PDF opened, read to page 40, closed and reopened, after the window was resized: lands on page 40. Test in Task 3.4.
+2. Zoom in, resize, zoom out: the text layer holds one copy of each span (foliate's `pdf.js` appends a new `TextLayer` on every redraw today **[code]**). Test in Task 3.2.
+3. The curl's offscreen view while hidden: `settled()` waits on `renderer.rendered` and never calls a missing `render()` (today it calls `view.renderer.render()` when hidden, which `foliate-fxl` lacks **[code]**). Test in Task 4.1.
+4. A highlight made at 100%, reopened at 200% in Night: same words, same colour. Test in Task 5.3.
+5. A 10-page PDF turned to its last spread finishes (fraction there is 0.9, so this needs a real `atEnd` **[code]**). Test in Task 3.4.
+6. An EPUB-only export from the new build is still `formatVersion` 1 and imports into 1.8. Test in Task 2.4.
+
+## Why PDFs fail today [code]
+
+1. `bridge.js` `open()` refuses any file without a zip signature ("The file is not an EPUB").
+2. foliate's `makeBook` imports `./pdf.js` for `%PDF-`, but Readme bundles neither `foliate/pdf.js` nor `vendor/pdfjs/`.
+3. `prepareSections` wraps each section in `guardSection`, which turns any `load()` result that isn't a URL string into the placeholder. PDF pages return `{ src, onZoom }`.
+4. `foliate-fxl` has no `atStart`, `atEnd`, public `render()`, `setStyles` or `feet`, and `getContents()` gives no `index` or `overlayer`. `bridge.js` uses all of them.
+5. PDF sections have no `createDocument`, so `search()` finds nothing. `tocEntries()` treats the async `resolveHref` as sync, so every entry gets fraction 0.
+6. foliate `pdf.js` redraws text and annotation layers into the same divs without clearing them.
+7. foliate `pdf.js` keeps every visited page alive through its `onZoom` closure.
+8. No `wasm/` folder and no `wasmUrl`, so JPEG 2000 scans fail.
+9. Both `BookScheme`s serve `.mjs` and `.wasm` as `application/octet-stream`, type the book `application/epub+zip`, and serve it whole. The CSP has no `'wasm-unsafe-eval'`.
+10. EPUB is hard-wired natively: `fileName` `<id>.epub`, `EPUBInspector.check` on every import, `epub`-only pickers (`ReaderWindowController.swift:382`, `AppCoordinator.cs` 139, 185, 407), EPUB-only associations (`project.yml`, `Package.appxmanifest`, `windows/installer/Readme.iss`), and `book.epub` in `.readmelibrary`.
+11. `FinishRule` needs `isAtEnd` or 95%; with no `atEnd`, short PDFs never finish.
+
+---
+
+## Phase 0: Spike (2 days)
+
+Throwaway branch. Proves PDF.js runs inside both web views before product work.
+
+### Task 0.1: Vendor PDF.js and the adapter
+
+**Files:**
+- Create: `Readme/Web/foliate/vendor/pdfjs/` (legacy build: `pdf.mjs`, `pdf.worker.mjs`, `cmaps/`, `standard_fonts/`, `wasm/`, `text_layer_builder.css`, `annotation_layer_builder.css`)
+- Create: `Readme/Web/foliate/pdf.js` (upstream `78914ae`, imports pointed at the vendored files)
+- Create: `scripts/vendor_pdfjs.sh`
+
+- [ ] Fetch `pdfjs-dist@5.5.207`, copy the legacy build files, drop `.map` files.
+- [ ] Script records version, tarball SHA-256 and sizes in `Readme/Web/foliate/vendor/pdfjs/VERSION`.
+- [ ] In `makePDF`, pass `wasmUrl`, `iccUrl`, keep `isEvalSupported: false`.
+
+### Task 0.2: Scheme and CSP
+
+**Files:**
+- Modify: `Readme/Reader/BookScheme.swift` (`mimeType(for:)`, `contentSecurityPolicy`, book request handling)
+- Modify: `windows/Readme.App/Reader/BookScheme.cs` (`MimeType`, CSP, book request handling)
+
+- [ ] `.mjs` → `text/javascript`, `.wasm` → `application/wasm`.
+- [ ] CSP: add `'wasm-unsafe-eval'` to `script-src`, add `worker-src 'self' blob:`.
+- [ ] Book URL with `?from=a&to=b`: serve those bytes only.
+- [ ] Feed PDF.js through `PDFDataRangeTransport` from those reads.
+
+### Task 0.3: Prove it
+
+- [ ] Open a PDF through `bridge.js` on a test-only path on Mac, and in `windows/Spike`.
+- [ ] Run on **macOS 14.0 with stock Safari** and on the latest macOS. Run on Windows x64 and ARM.
+- [ ] If the module worker won't load from `readme-book://`: start it from a `blob:` URL and pass `GlobalWorkerOptions.workerPort`. Last resort: main-thread worker.
+- [ ] Measure open time and web content memory for a 300-page text PDF and a 100 MB scan. Write the numbers in this file as the Phase 4 budgets.
+
+**Acceptance:** page 1 of the text, CJK and JPEG 2000 fixtures renders on both platforms, on macOS 14.0 too. No fake-worker warning. No CSP violation in the console.
+
+---
+
+## Phase 1: Format layer, EPUB as the first adapter (4 days)
+
+Same app, same behaviour. EPUB goes through the format layer on Mac, Windows and the web side.
+
+### Task 1.1: Manifest
+
+**Files:**
+- Create: `Readme/Formats/formats.json`
+- Create: `docs/formats.md` (what each field means, how to add a format)
+
+- [ ] Fields per format: `id`, `name`, `extensions`, `mimeTypes`, `utType`, `magic` (offset + bytes, hex), `storedExtension`, `bundleEntry`, `layout` (`reflowable` | `fixed`), `capabilities` (`search`, `highlights`, `textSettings`, `zoom`, `timeLeft`, `spreads`).
+- [ ] EPUB entry only. Readable from both test targets; not shipped in either app.
+
+### Task 1.2: Mac registry
+
+**Files:**
+- Create: `Readme/Formats/BookFormat.swift` (protocol: `id`, `sniff(header:)`, `inspect(_:) throws`, `cleanTitle(_:fileName:)`)
+- Create: `Readme/Formats/BookFormats.swift` (`all`, `detect(_:)` magic first then extension, `format(of:)`)
+- Create: `Readme/Formats/EPUBFormat.swift` (absorbs `EPUBInspector`)
+- Modify: `Readme/Library/BookImporter.swift` (`importBook`, `finish`), `Readme/Reader/BookScheme.swift` (book MIME), `Readme/Reader/ReaderWindowController.swift` (open panel types), `Readme/Library/ShelfDrops.swift`, `Readme/Library/CurrentBookShelf.swift`, `Readme/Library/LibraryBundle.swift`, `Readme/Library/LibraryImporter.swift`, `Readme/Library/LibraryExporter.swift`, `Readme/Library/Book.swift` (computed `format`)
+- Delete: `Readme/Library/EPUBInspector.swift` (after its tests move)
+- Test: `ReadmeTests/BookFormatsTests.swift`, existing `EPUBInspector` tests moved to `EPUBFormatTests`
+
+- [ ] Write failing tests for `detect` (magic beats extension; unknown → nil) and `format(of:)`.
+- [ ] Implement, switch callers, run `scripts/test.sh`.
+- [ ] `ImportError.notAnEPUB` stays for now; Phase 2 renames it.
+
+### Task 1.3: Windows registry
+
+**Files:**
+- Create: `windows/Readme.Core/Formats/IBookFormat.cs`, `BookFormats.cs`, `EpubFormat.cs`
+- Modify: `windows/Readme.Core/Library/BookImporter.cs`, `windows/Readme.Core/Model/Book.cs`, `windows/Readme.App/Reader/BookScheme.cs`, `windows/Readme.App/Shell/AppCoordinator.cs` (filters from the registry), `windows/Readme.Core/Library/LibraryBundle.cs`, `windows/Readme.Core/Library/LibraryImporter.cs`, `windows/Readme.Core/Library/Shelf.cs`, `windows/Readme.App/Library/LibraryView.cs`
+- Test: `windows/Readme.Core.Tests/BookFormatsTests.cs`
+
+- [ ] Same tests and behaviour as Task 1.2. Paths checked at `ab06cf5`.
+
+### Task 1.4: Web split
+
+**Files:**
+- Create: `Readme/Web/formats/index.js`, `Readme/Web/formats/epub.js`, `Readme/Web/renderers/reflowable.js`, `Readme/Web/renderers/fixed.js` (stub)
+- Modify: `Readme/Web/bridge.js`
+
+- [ ] Move `prepareSections`, `removeConnectionHints`, the zip check, section search, `SectionProgress` setup and timing into `formats/epub.js`.
+- [ ] `renderers/reflowable.js` wraps the paginator: `atStart`, `atEnd`, `render()`, page number, overlayer, `rendered` promise.
+- [ ] `bridge.js` picks the adapter from the first bytes and passes foliate a real file name and type, then talks only to the adapter and renderer.
+- [ ] `readmeBridge` API unchanged. `bookInfo()` adds `format` and `capabilities`.
+
+### Task 1.5: Capabilities in the UI
+
+**Files:**
+- Modify: `Readme/Reader/BookWebView.swift` (decode capabilities), `Readme/Reader/ReaderToolbar.swift`, reader settings UI, Go to Page and Find entry points
+- Modify: `windows/Readme.App/Reader/ReaderView.cs`, `ReaderView.Tools.cs`, `Tools/ReaderToolbar.cs`, `Tools/Panels.cs` (all under `windows/Readme.App/Reader/`)
+
+- [ ] Each control that only makes sense for some formats checks a capability. All are on for EPUB.
+
+### Task 1.6: Association tests and a test-only format
+
+**Files:**
+- Test: `ReadmeTests/FormatManifestTests.swift`, `windows/Readme.Core.Tests/FormatManifestTests.cs`
+
+- [ ] Fail when the registry, `project.yml` `CFBundleDocumentTypes`, `Package.appxmanifest` or `windows/installer/Readme.iss` differs from `formats.json`.
+- [ ] Register a format that exists only in the test targets; prove it imports and opens without edits outside its own files and the manifest.
+
+**Acceptance:** all existing tests and golden bundles pass unchanged. `rg -i epub Readme windows --type swift --type cs` finds EPUB only in `Formats/`, `formats/epub.js`, user-facing strings and tests. The test-only format imports and opens.
+
+---
+
+## Phase 2: Import and library for PDF (2 days)
+
+PDFs on the shelf like EPUBs. All of it is the `pdf` manifest entry plus `PDFFormat` on each side.
+
+### Task 2.1: Manifest entry and inspector
+
+**Files:**
+- Modify: `Readme/Formats/formats.json` (`pdf`: `.pdf`, `application/pdf`, `com.adobe.pdf`, magic `%PDF-` within the first 1,024 bytes, `layout: fixed`, capabilities: search, highlights, zoom, spreads; no textSettings, no timeLeft)
+- Create: `Readme/Formats/PDFFormat.swift`, `windows/Readme.Core/Formats/PdfFormat.cs`
+- Create: `Readme/Formats/PDFTitle.swift`, `windows/Readme.Core/Formats/PdfTitle.cs`
+- Test: `PDFFormatTests`, `PDFTitleTests` on both platforms
+
+- [ ] `inspect`: scan first and last 1 MB for `/Encrypt`; `/Filter` other than `/Standard` → copy-protected.
+- [ ] `PDFTitle.clean`: drop empty, "untitled", names ending `.doc`/`.docx`/`.pdf`, the "Microsoft Word - " prefix; fall back to the file name **[guess]** rules.
+
+### Task 2.2: Passwords and errors
+
+**Files:**
+- Modify: `Readme/Web/formats/pdf.js` (reject with a fixed code on `PasswordException`), `Readme/Reader/BookWebView.swift`, `Readme/Library/BookImporter.swift` (`ImportError`), `Readme/Library/ShelfDrops.swift`, Windows equivalents and `Shelf.cs`
+
+- [ ] `.notAnEPUB` → `.notABook`: "This file isn't an EPUB or PDF book."
+- [ ] New `.passwordProtected`: "This PDF needs a password, so it can't be opened here."
+- [ ] Cover: patch foliate `pdf.js` `getCover` to render page 1 with its long side at 1,200 px (`CoverImage.maxSide`) **[code]**.
+
+### Task 2.3: Associations and pickers
+
+**Files:**
+- Modify: `project.yml` (`CFBundleDocumentTypes` "PDF Document", `com.adobe.pdf`, `LSHandlerRank: Alternate`), `windows/Readme.App/Package.appxmanifest`, `windows/installer/Readme.iss` (`Readme.pdf` ProgID, `.pdf\OpenWithProgids`, `SupportedTypes`, `Capabilities\FileAssociations`), `Readme/Library/CurrentBookShelf.swift` ("Any EPUB or PDF will do."), `LibraryView.cs` empty-shelf line
+
+- [ ] Association tests from Task 1.6 go green.
+
+### Task 2.4: Bundles
+
+**Files:**
+- Modify: `LibraryBundle`, `LibraryImporter`, `LibraryExporter` on both platforms, `docs/readmelibrary-format.md`
+- Create: golden bundles holding a PDF, from each app, in `ReadmeTests/Fixtures/Golden`
+
+- [ ] Write `book.<ext>`, read any registered entry, rename `extractEPUB` → `extractBook`.
+- [ ] `formatVersion` 2 only when a bundle holds a non-EPUB book.
+
+**Acceptance:** a dropped text PDF gets title, author and cover. The same PDF twice is one book. Password, ADEPT and renamed-text fixtures give their own messages. Readme is in Open With for PDFs on both platforms without becoming the default. A PDF goes Mac → Windows → Mac in one bundle. An EPUB-only export is `formatVersion` 1.
+
+---
+
+## Phase 3: Reading core (4 days)
+
+Read a PDF end to end, without the curl's extras. The web steps land in `formats/pdf.js` and `renderers/fixed.js`; `bridge.js` gains no PDF branches.
+
+### Task 3.1: `formats/pdf.js`
+
+- [ ] `open()`: `PDFDataRangeTransport` on the ranged reads.
+- [ ] Place rules: `page` = index + 1, `pageCount` = page count, `fraction` = index / page count, one location per page, marker comparison by page index, no time left.
+- [ ] Contents: await `book.resolveHref(href)`; fraction = index / page count.
+- [ ] Expose `pdf.getPageLabels()` as page labels.
+
+### Task 3.2: Patch foliate `pdf.js`
+
+- [ ] Clear canvas, `.textLayer` and `.annotationLayer` before each redraw; cancel the previous `RenderTask`.
+- [ ] Keep at most 12 pages; revoke their URLs and call `page.cleanup()`; `book.destroy()` from `view.close()`.
+- [ ] Annotation layer: a real `linkService.goToDestination` through `bridge.js` navigation; external links stay blocked.
+- [ ] A page that fails to render shows "This page could not be displayed".
+- [ ] Test: zoom, resize, zoom: one span per text item.
+
+### Task 3.3: Patch `fixed-layout.js` and finish `renderers/fixed.js`
+
+- [ ] `atStart`, `atEnd`, public `render()`, a `rendered` promise that resolves when each frame's `onZoom` drawing is done, `getContents()` with `index` and `overlayer`, a `create-overlayer` event per frame, a footer cell for the page number, `setSpread()`.
+
+### Task 3.4: Native reading
+
+**Files:**
+- Modify: `Readme/Reader/SpreadLayout.swift` (new `pdfColumns`: two pages when each is at least 60% of the window's height at fit page **[guess]**), `Readme/Reader/ReaderWindowController.swift`, `GoToPageField.swift` (labels such as "iii"), spine shadow over a single centred page (find the file with `rg -l Spine Readme`), Windows `ReaderView.cs` and tools
+- Test: `BookWebViewTests`, `PositionStabilityTests` PDF cases
+
+- [ ] Page 1 alone on the right, then 2–3, 4–5. One column or a portrait window shows one page.
+
+**Acceptance:** turning by key, click and swipe. Reopen lands on the same page after a resize. Contents and in-PDF links jump. Go to Page reaches 7 and "iii". Go to End finishes the book; the 10-page fixture's last spread finishes too. Marker on page 5 is found. All EPUB tests still pass.
+
+---
+
+## Phase 4: Curl, zoom and Night (3 days)
+
+### Task 4.1: Curl
+
+- [ ] `settled()` waits on `renderer.rendered` and uses the public `render()` when hidden.
+- [ ] Check `Readme/Curl/SpreadCache.swift` and `windows/Readme.App/Reader/Curl/BookSpreads.cs` need no change; measure memory with two web views holding the same PDF.
+
+### Task 4.2: Zoom
+
+- [ ] `ReaderCommand` bigger/smaller text step zoom 100%–400% when `capabilities.zoom`; ⌘0 / Ctrl+0 back to fit; fit width in the toolbar.
+- [ ] New `bridge.js` `setZoom()` sets foliate-fxl's `zoom` attribute.
+- [ ] Past fit: turns without the curl, trackpad pans, Windows `forwardInput` stops cancelling the wheel.
+
+### Task 4.3: Themes and caps
+
+- [ ] `setTheme()` filters `foliate-view::part(filter)`: Sepia tint; Night `invert(0.92) hue-rotate(180deg)`. Highlights stay outside the filter **[guess]**.
+- [ ] Render scale ≤ min(devicePixelRatio, 2) × zoom, each page capped near 16 M pixels.
+
+**Acceptance:** curl shows the real next spread, never blank. At 200% the page pans and arrows turn. Poster fixture renders. 500 turns through the 2,000-page fixture stay inside the Phase 0 budget.
+
+---
+
+## Phase 5: Selection, highlights and search (4 days)
+
+### Task 5.1: Selection
+
+- [ ] Port PDF.js's own text layer selection handling into foliate `pdf.js`; visible `::selection` over the canvas.
+
+### Task 5.2: Highlights
+
+- [ ] With the overlayer from Phase 3, `addAnnotation` draws on PDF pages; redraw after each text layer redraw.
+
+### Task 5.3: Re-anchoring
+
+- [ ] `bridge.js` `resolveHighlight(cfi, text)`: if the CFI fails or its words differ, find `text` on that page, use the first match, post `highlight-moved` so `HighlightStore` saves the new CFI.
+
+### Task 5.4: Search
+
+- [ ] `formats/pdf.js` `search()`: per page, `getTextContent()`, join items, run `searchMatcher`. Each result keeps page, outline chapter and matched words with context.
+- [ ] Going to a result renders the page, then finds those words in its text layer to make the range to flash. Keep the generation check and limit.
+
+### Task 5.5: Scans
+
+- [ ] No text on the first 5 pages → `hasText: false`; the app says once, "This PDF is scanned pages, so it has no text to search or highlight."
+
+**Acceptance:** on both platforms a sentence across a line break can be highlighted and comes back on the same words after reopen, zoom, resize and theme change. Search finds every match in the text fixture with the right pages. The scan gives the notice; the OCR'd scan searches and highlights.
+
+---
+
+## Phase 6: Fixtures, hardening and release (3 days)
+
+### Task 6.1: Fixtures
+
+**Files:** `scripts/make_fixtures.py`, `ReadmeTests/Fixtures/`
+
+| Fixture | What it is | Expected | Made by |
+| --- | --- | --- | --- |
+| `text.pdf` | 12 pages, 3-level outline, labels i–iv then 1–8, links, title, author | full reading | script |
+| `short.pdf` | 10 pages | last spread finishes | script |
+| `mixed-sizes.pdf` | portrait, landscape, double-width | sensible spreads | script |
+| `rotated.pdf` | `/Rotate 90` | upright, cover too | script |
+| `no-outline.pdf` | no outline, no metadata | file name as title | script |
+| `huge.pdf` | 2,000 pages, not committed | fast open, budget holds | script at test time |
+| `big-page.pdf` | 200 × 200 in page | lower resolution, not blank | script |
+| `scanned.pdf` | JPEG pages, no text | notice | script |
+| `scanned-jpx.pdf` | JPEG 2000 pages | images show | img2pdf, committed |
+| `scanned-ocr.pdf` | images + invisible text | search, highlights | ocrmypdf, committed |
+| `cjk.pdf` | non-embedded Japanese font | right glyphs | committed |
+| `standard-fonts.pdf` | Helvetica, Times not embedded | right glyphs | script |
+| `forms.pdf` | AcroForm | read-only | committed |
+| `encrypted-user.pdf` | AES-256 user password | password message | qpdf, committed |
+| `encrypted-owner.pdf` | owner password only | opens | qpdf, committed |
+| `drm-adept.pdf` | `/Filter /EBX_HANDLER` | copy-protected | script |
+| `broken-truncated.pdf` | cut halfway | recovers or unreadable, never hangs | script |
+| `broken-garbage.pdf` | `%PDF-` then junk | unreadable within the timeout | script |
+| `not-a-pdf.pdf` | renamed text | not a book | script |
+
+### Task 6.2: Tests
+
+- [ ] Mac: `PDFFormatTests`, `PDFTitleTests`, PDF cases in `BookImporterTests`, `LibraryBundleTests`, `BookWebViewTests`, `SearchBridgeTests`, `HighlightBridgeTests`, `PositionStabilityTests`, `CurlViewTests`. Re-time `scripts/test-timings.json`.
+- [ ] Windows: format, bundle and importer tests in `Readme.Core.Tests`; PDF steps in `SelfChecks.cs`.
+
+### Task 6.3: Docs and notices
+
+- [ ] `THIRD_PARTY_NOTICES.md`: PDF.js (Apache-2.0), Foxit and Liberation fonts, Adobe CMaps (confirm licence **[guess]**).
+- [ ] README features, `docs/windows-store-listing.md`, release notes, `docs/formats.md`.
+- [ ] Performance pass against the Phase 0 budgets on an M1 Mac and an ARM Windows PC.
+
+---
+
+## Risks
+
+| Risk | Likelihood | Mitigation |
+| --- | --- | --- |
+| Module worker or WebAssembly won't run from `readme-book://` | Medium | Phase 0 first; `blob:` worker; main-thread worker last |
+| PDF.js needs newer JavaScript than macOS 14's WebKit | High with the modern build | Legacy build; test on macOS 14.0 |
+| Selection jumps or over-selects in WebKit and Chromium | High | Port PDF.js's selection handling; accept rough edges in v1 |
+| Curl pictures blank | High without the fix | `rendered` promise awaited by `settled()` |
+| Memory with visible + offscreen views | Medium | ranged reads, 12-page cache, canvas caps, Phase 0 budgets |
+| Highlight CFIs drift on a PDF.js upgrade | Medium | pin; re-anchor by text; run highlight tests before upgrading |
+| Format layer changes how EPUBs behave | Medium | Phase 1 has no visible change; all tests and goldens must pass |
+| Ranged reads slow | Low–medium | fall back to the whole-Blob read and warn above a size |
+| Junk PDF titles | High | `PDFTitle.clean` with file-name fallback |
+| Bundles hit the 4 GB cap sooner | Medium | existing "Export fewer books at a time" message **[code]** |
+
+## Effort
+
+| Phase | Days | Confidence |
+| --- | --- | --- |
+| 0. Spike | 2 | Medium |
+| 1. Format layer | 4 | Medium |
+| 2. Import and library | 2 | High |
+| 3. Reading core | 4 | Medium |
+| 4. Curl, zoom and Night | 3 | Medium |
+| 5. Selection, highlights and search | 4 | Low |
+| 6. Fixtures and release | 3 | High |
+| **Total** | **22** | **range 18–28** |
+
+## Adding a format later
+
+A manifest entry, a native adapter on each side, a web adapter and fixtures; the association tests fail until `project.yml`, `Package.appxmanifest` and `windows/installer/Readme.iss` list it.
+
+| Format | How | Effort |
+| --- | --- | --- |
+| MOBI, AZW3 (DRM-free) | foliate `mobi.js`, reflowable | 3 days **[guess]** |
+| FB2, FBZ | foliate `fb2.js`, reflowable | 2 days **[guess]** |
+| CBZ | foliate `comic-book.js`, fixed | 3 days **[guess]** |
+| CBR | needs a RAR decoder with a fitting licence | 5+ days **[guess]** |
+| TXT, Markdown | own adapter building HTML sections | 3–4 days **[guess]** |
+| DjVu | no foliate reader; WebAssembly decoder | 8+ days **[guess]** |
+
+foliate `78914ae` already has `mobi.js`, `fb2.js` and `comic-book.js`, and `makeBook` routes to them; Readme bundles none of them **[code]**.
+
+## Open questions for Rajan
+
+1. Page 1 alone on the right like a book (planned), or pair from page 1?
+2. Night inverting photos in PDFs: fine for v1?
+3. Password PDFs: refuse in v1 (planned), or ask at each open?
