@@ -260,21 +260,23 @@ Read a PDF end to end, without the curl's extras. The web steps land in `formats
 
 ### Task 4.1: Curl
 
-- [ ] `settled()` waits on `renderer.rendered` and uses the public `render()` when hidden.
-- [ ] Check `Readme/Curl/SpreadCache.swift` and `windows/Readme.App/Reader/Curl/BookSpreads.cs` need no change; measure memory with two web views holding the same PDF.
+- [x] `settled()` waits on `renderer.rendered` and uses the public `render()` when hidden.
+- [x] Check `Readme/Curl/SpreadCache.swift` and `windows/Readme.App/Reader/Curl/BookSpreads.cs` need no change; measure memory with two web views holding the same PDF.
 
 ### Task 4.2: Zoom
 
-- [ ] `ReaderCommand` bigger/smaller text step zoom 100%–400% when `capabilities.zoom`; ⌘0 / Ctrl+0 back to fit; fit width in the toolbar.
-- [ ] New `bridge.js` `setZoom()` sets foliate-fxl's `zoom` attribute.
-- [ ] Past fit: turns without the curl, trackpad pans, Windows `forwardInput` stops cancelling the wheel.
+- [x] `ReaderCommand` bigger/smaller text step zoom 100%–400% when `capabilities.zoom`; ⌘0 / Ctrl+0 back to fit; fit width in the toolbar.
+- [x] New `bridge.js` `setZoom()` sets foliate-fxl's `zoom` attribute.
+- [x] Past fit: turns without the curl, trackpad pans, Windows `forwardInput` stops cancelling the wheel.
 
 ### Task 4.3: Themes and caps
 
-- [ ] `setTheme()` filters `foliate-view::part(filter)`: Sepia tint; Night `invert(0.92) hue-rotate(180deg)`. Highlights stay outside the filter **[guess]**.
-- [ ] Render scale ≤ min(devicePixelRatio, 2) × zoom, each page capped near 16 M pixels.
+- [x] `setTheme()` filters `foliate-view::part(filter)`: Sepia tint; Night `invert(0.92) hue-rotate(180deg)`. Highlights stay outside the filter **[guess]**.
+- [x] Render scale ≤ min(devicePixelRatio, 2) × zoom, each page capped near 16 M pixels.
 
 **Acceptance:** curl shows the real next spread, never blank. At 200% the page pans and arrows turn. Poster fixture renders. 500 turns through the 2,000-page fixture stay inside the Phase 0 budget.
+
+**Status (Phase 4, on `feature/pdf-support`):** met on the latest macOS. `PDFReadingTests` (31: settling waits for slow pages to be drawn; zoom steps 100–400% and back; a zoomed page pans to every edge; fit width; turning while zoomed keeps the zoom and starts at the top; Night and Sepia filter the page alone, not its highlights or number; 400% within 2× the screen and 16 M pixels; the poster whole at fit and 400%), `PDFWindowTests` (8: the text size commands zoom, ⌘0 and ⌘2 fit, a zoomed book fills the desk, turns without the curl and lets the wheel pan, the next book opens at fit, an EPUB doesn't zoom), `SpreadCacheTests/aPDFsLandingsMatchTheirPreviews` (paper and Night), `BookFrameTests`, `BookCapabilitiesTests`, `ReaderCommandsTests`, `ShortcutsHelpTests`. Measured (`PDFBudgetTests`, opt-in): 500 spreads of the 2,000-page fixture at 9 ms a turn and its drawing (p95 15 ms), 12 pages kept, 138 MB once settled (a 357 MB peak straight after 500 turns at ~100 a second is collection catching up); two views on one PDF 122 + 144 MB. Mac `scripts/test.sh`: 815 run, fails only `PageShortcutTests/aPageNumberSurvivesAFontSizeChange`, which failed before this work. `Readme.Core.Tests` 349/349; `Readme.App` type-checks. Differs from the plan: a number for foliate-fxl's `zoom` is a multiple of fit page; zoomed (or at fit width) the book fills the desk, as fit width was otherwise fit page; fit width is ⌘2 / Ctrl+2, as in Acrobat; the zoomed view has no scroll bars; the theme reaches the page as a name beside the CSS. Not run: the Windows app (wheel panning in WebView2 untried), a real trackpad, macOS 14.0. Open time for the 2,000-page fixture is 454–522 ms in a hidden view against "open under 250 ms" (Phase 0 timed `getDocument` alone): for Task 6.3.
 
 ---
 
