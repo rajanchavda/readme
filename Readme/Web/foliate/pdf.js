@@ -76,8 +76,9 @@ const render = async (page, doc, zoom) => {
         .render({ annotations: await page.getAnnotations() })
 }
 
-const renderPage = async (page, getImageBlob) => {
-    const viewport = page.getViewport({ scale: 1 })
+// Readme: `scale`, for the cover.
+const renderPage = async (page, getImageBlob, scale = 1) => {
+    const viewport = page.getViewport({ scale })
     if (getImageBlob) {
         const canvas = document.createElement('canvas')
         canvas.height = viewport.height
@@ -190,7 +191,13 @@ export const makePDF = async file => {
         return [index, null]
     }
     book.getTOCFragment = doc => doc.documentElement
-    book.getCover = async () => renderPage(await pdf.getPage(1), true)
+    // Readme: the cover is page 1 with its long side at 1,200 px, the size the library keeps covers
+    // at (CoverImage.maxSide), rather than at 72 dpi, which is blurry on a large display.
+    book.getCover = async () => {
+        const page = await pdf.getPage(1)
+        const { width, height } = page.getViewport({ scale: 1 })
+        return renderPage(page, true, 1200 / Math.max(width, height))
+    }
     book.destroy = () => pdf.destroy()
     return book
 }

@@ -19,6 +19,26 @@
         "timeLeft": true,
         "spreads": true
       }
+    },
+    {
+      "id": "pdf",
+      "name": "PDF document",
+      "extensions": ["pdf"],
+      "mimeTypes": ["application/pdf"],
+      "utType": "com.adobe.pdf",
+      "handlerRank": "alternate",
+      "magic": [{ "offset": 0, "within": 1019, "bytes": "255044462d" }],
+      "storedExtension": "pdf",
+      "bundleEntry": "book.pdf",
+      "layout": "fixed",
+      "capabilities": {
+        "search": true,
+        "highlights": true,
+        "textSettings": false,
+        "zoom": true,
+        "timeLeft": false,
+        "spreads": true
+      }
     }
   ]
 }

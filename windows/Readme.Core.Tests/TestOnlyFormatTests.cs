@@ -29,7 +29,7 @@ public sealed class TestOnlyFormatTests
 
         public void Inspect(string path)
         {
-            if (!((IBookFormat)this).Sniff(File.ReadAllBytes(path))) throw new ImportException(ImportError.NotAnEpub);
+            if (!((IBookFormat)this).Sniff(File.ReadAllBytes(path))) throw new ImportException(ImportError.NotABook);
         }
     }
 
@@ -70,6 +70,6 @@ public sealed class TestOnlyFormatTests
         var store = new LibraryStore(Path.Combine(folder.Path, "library"));
         var importer = new BookImporter(store, _ => throw new InvalidOperationException("never opened"));
         var error = await Assert.ThrowsExactlyAsync<ImportException>(() => importer.ImportAsync(Book(folder)));
-        Assert.AreEqual(ImportError.NotAnEpub, error.Error);
+        Assert.AreEqual(ImportError.NotABook, error.Error);
     }
 }

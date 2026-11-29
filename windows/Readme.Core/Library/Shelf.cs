@@ -106,7 +106,8 @@ public static class ShelfText
     public static string Message(ImportError error) => error switch
     {
         ImportError.CopyProtected => "This book is copy-protected, so it can't be opened here.",
-        ImportError.NotAnEpub => "This file isn't an EPUB book.",
+        ImportError.NotABook => "This file isn't an EPUB or PDF book.",
+        ImportError.PasswordProtected => "This PDF needs a password, so it can't be opened here.",
         _ => "This book couldn't be read.",
     };
 

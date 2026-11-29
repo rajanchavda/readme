@@ -38,7 +38,7 @@ public sealed class EpubFormat : IBookFormat
     public const int ReadLimit = 1 << 20;
 
     /// <summary>
-    /// Throws <see cref="ImportError.NotAnEpub"/> for a file that isn't a zip with a mimetype or a
+    /// Throws <see cref="ImportError.NotABook"/> for a file that isn't a zip with a mimetype or a
     /// container.xml, and <see cref="ImportError.CopyProtected"/> for one with a protection file, or one
     /// that encrypts anything but fonts' obfuscation. An <c>encryption.xml</c> that can't be read or
     /// parsed counts as protection too: there's no telling what it hides. A file that can't be read at
@@ -47,9 +47,9 @@ public sealed class EpubFormat : IBookFormat
     public void Inspect(string path)
     {
         if (!IsReadable(path)) throw new ImportException(ImportError.Unreadable);
-        var archive = ZipReader.Open(path) ?? throw new ImportException(ImportError.NotAnEpub);
+        var archive = ZipReader.Open(path) ?? throw new ImportException(ImportError.NotABook);
         if (!archive.Contains("mimetype") && !archive.Contains("META-INF/container.xml"))
-            throw new ImportException(ImportError.NotAnEpub);
+            throw new ImportException(ImportError.NotABook);
         if (ProtectionFiles.Any(archive.Contains)) throw new ImportException(ImportError.CopyProtected);
         if (archive.Contains("META-INF/encryption.xml"))
         {

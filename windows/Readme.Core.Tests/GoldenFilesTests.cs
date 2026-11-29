@@ -163,8 +163,52 @@ public sealed class GoldenFilesTests
         Assert.AreEqual(new BundleManifest { FormatVersion = 1, ExportedAt = Iso("2026-11-13T10:00:00Z"), BookIds = [id] }, opened.Manifest);
         var item = WindowsBundleItem(id);
         Assert.AreEqual(new BundleContents(item.Info, item.Highlights, item.Marker, item.Position), opened.Contents(id));
-        opened.ExtractEpub(id, folder["book.epub"]);
+        opened.ExtractBook(id, folder["book.epub"]);
         Assert.AreEqual(id, await BookId.OfAsync(folder["book.epub"]));
+    }
+
+    /// <summary>
+    /// A PDF in a bundle, as each app writes it: pdf-text.pdf with its shelf details and nothing read
+    /// yet (a PDF's places are Phase 3's). GoldenFilesTests.swift writes and checks the Mac's.
+    /// </summary>
+    static BundleItem PdfBundleItem(string id, string from) => new(
+        id,
+        new BundledBook
+        {
+            Title = $"The Calm Sea, from {from}",
+            Author = "Ada Mariner",
+            AddedAt = Iso("2026-11-29T08:00:00Z"),
+        },
+        Fixtures.Of("pdf-text.pdf"), [], null, null);
+
+    /// <summary>Windows writes its PDF bundle byte for byte. Set README_WRITE_GOLDEN to write it afresh.</summary>
+    [TestMethod]
+    public async Task WindowsPdfBundleIsWrittenAndRead()
+    {
+        using var folder = new TempFolder();
+        var id = await BookId.OfAsync(Fixtures.Of("pdf-text.pdf"));
+        var written = folder["windows-pdf.readmelibrary"];
+        LibraryBundle.Write([PdfBundleItem(id, "Windows")], written, Iso("2026-11-29T10:00:00Z"));
+        if (Environment.GetEnvironmentVariable("README_WRITE_GOLDEN") is { Length: > 0 } target)
+            File.Copy(written, Path.Combine(target, "windows-pdf.readmelibrary"), overwrite: true);
+        CollectionAssert.AreEqual(File.ReadAllBytes(Fixtures.Golden("windows-pdf.readmelibrary")), File.ReadAllBytes(written));
+    }
+
+    /// <summary>Both apps' PDF bundles open here: version 2, the PDF as <c>book.pdf</c>, the same bytes out.</summary>
+    [TestMethod]
+    [DataRow("windows-pdf.readmelibrary", "Windows")]
+    [DataRow("mac-pdf.readmelibrary", "Mac")]
+    public async Task PdfBundlesOpen(string name, string from)
+    {
+        using var folder = new TempFolder();
+        var id = await BookId.OfAsync(Fixtures.Of("pdf-text.pdf"));
+        var opened = LibraryBundle.Open(Fixtures.Golden(name));
+        Assert.AreEqual(new BundleManifest { FormatVersion = 2, ExportedAt = Iso("2026-11-29T10:00:00Z"), BookIds = [id] }, opened.Manifest);
+        var item = PdfBundleItem(id, from);
+        Assert.AreEqual(new BundleContents(item.Info, [], null, null), opened.Contents(id));
+        Assert.AreEqual("pdf", opened.FormatOf(id)?.Id);
+        opened.ExtractBook(id, folder["book.pdf"]);
+        Assert.AreEqual(id, await BookId.OfAsync(folder["book.pdf"]));
     }
 
     [TestMethod]

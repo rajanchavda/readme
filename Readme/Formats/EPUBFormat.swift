@@ -29,15 +29,15 @@ struct EPUBFormat: BookFormat {
     /// The most that's read of any entry here. A real encryption.xml is a few kilobytes.
     static let readLimit = 1 << 20
 
-    /// Throws `.notAnEPUB` for a file that isn't a zip with a mimetype or a container.xml, and
+    /// Throws `.notABook` for a file that isn't a zip with a mimetype or a container.xml, and
     /// `.copyProtected` for one with a protection file, or one that encrypts anything but fonts'
     /// obfuscation. An `encryption.xml` that can't be read or parsed counts as protection too: there's
     /// no telling what it hides. A file that can't be read at all is `.unreadable`.
     func inspect(_ url: URL) throws(ImportError) {
         guard FileManager.default.isReadableFile(atPath: url.path) else { throw .unreadable }
-        guard let archive = ZipArchive(url) else { throw .notAnEPUB }
+        guard let archive = ZipArchive(url) else { throw .notABook }
         guard archive.contains("mimetype") || archive.contains("META-INF/container.xml") else {
-            throw .notAnEPUB
+            throw .notABook
         }
         if Self.protectionFiles.contains(where: archive.contains) { throw .copyProtected }
         if archive.contains("META-INF/encryption.xml") {

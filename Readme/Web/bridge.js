@@ -649,7 +649,7 @@ const plainText = value => {
 
 // What the library shows of a book. The first author, as the shelf has room for one. Also the
 // format, and what the reader offers for it, which the app's controls go by.
-const bookInfo = () => {
+const infoOf = (book, format) => {
     const metadata = book?.metadata ?? {}
     const author = [].concat(metadata.author ?? [])[0]
     return {
@@ -659,9 +659,10 @@ const bookInfo = () => {
         capabilities: format ? { ...format.capabilities } : null,
     }
 }
+const bookInfo = () => infoOf(book, format)
 
 // The cover as base64, or null for a book that has none or whose cover can't be read.
-const coverBase64 = () => enqueue(async () => {
+const coverOf = async book => {
     const blob = await book?.getCover?.().catch(() => null)
     if (!blob) return null
     const url = await new Promise((resolve, reject) => {
@@ -671,10 +672,29 @@ const coverBase64 = () => enqueue(async () => {
         reader.readAsDataURL(blob)
     })
     return url.slice(url.indexOf(',') + 1)
-})
+}
+const coverBase64 = () => enqueue(() => coverOf(book))
+
+// What the library needs of a book, through its format adapter alone, with no view and no pages laid
+// out: its details, as bookInfo() gives them, and its cover, as cover() does. An import of a format
+// whose renderer isn't built yet (fixed layout, until Phase 3 of the PDF plan) reads it this way.
+const details = async url => {
+    const response = await fetch(url)
+    if (!response.ok) throw new Error(`Could not read the book (${response.status})`)
+    const blob = await response.blob()
+    const found = await formatOf(blob)
+    if (!found) throw new Error('The file is not a book Readme can read')
+    const { book: opened } = await found.open(new File([blob], `book.${found.extension}`, { type: found.mimeType }))
+    try {
+        return { ...infoOf(opened, found), cover: await coverOf(opened) }
+    } finally {
+        opened.destroy?.()
+    }
+}
 
 globalThis.readmeBridge = {
     open,
+    details,
     bookInfo,
     cover: coverBase64,
     currentDocument,

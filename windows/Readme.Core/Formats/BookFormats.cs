@@ -7,7 +7,7 @@ public sealed class BookFormats(IReadOnlyList<IBookFormat> all)
 {
     public IReadOnlyList<IBookFormat> All { get; } = all;
 
-    public static BookFormats Standard { get; } = new([new EpubFormat()]);
+    public static BookFormats Standard { get; } = new([new EpubFormat(), new PdfFormat()]);
 
     /// <summary>
     /// The format of the file at <paramref name="path"/>: by its first bytes, then by its extension. Null

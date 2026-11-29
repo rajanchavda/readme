@@ -75,7 +75,7 @@ private struct StubFormat: BookFormat {
     @Test func aStoredBookKnowsItsFormat() {
         #expect(BookFormats.standard.format(of: "abc.epub")?.id == "epub")
         #expect(BookFormats.standard.format(of: "abc.EPUB")?.id == "epub")
-        #expect(BookFormats.standard.format(of: "abc.pdf") == nil)
+        #expect(BookFormats.standard.format(of: "abc.mobi") == nil)
         #expect(both.format(of: "abc.stub")?.id == "stub")
         let book = Book(id: "abc", title: "T", author: nil, fileName: "abc.epub", hasCover: false, addedAt: Date())
         #expect(book.format?.id == "epub")
@@ -83,7 +83,7 @@ private struct StubFormat: BookFormat {
 
     @Test func formatsAreFoundByID() {
         #expect(BookFormats.standard.format(id: "epub")?.storedExtension == "epub")
-        #expect(BookFormats.standard.format(id: "pdf") == nil)
+        #expect(BookFormats.standard.format(id: "mobi") == nil)
     }
 
     @Test func theEPUBTitleIsTheBooksOwnOrTheFileName() {

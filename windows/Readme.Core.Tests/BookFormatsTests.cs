@@ -77,7 +77,7 @@ public sealed class BookFormatsTests
     {
         Assert.AreEqual("epub", BookFormats.Standard.FormatOf("abc.epub")?.Id);
         Assert.AreEqual("epub", BookFormats.Standard.FormatOf("abc.EPUB")?.Id);
-        Assert.IsNull(BookFormats.Standard.FormatOf("abc.pdf"));
+        Assert.IsNull(BookFormats.Standard.FormatOf("abc.mobi"));
         Assert.AreEqual("stub", Both.FormatOf("abc.stub")?.Id);
         var book = new Book { Id = "abc", Title = "T", FileName = "abc.epub", HasCover = false, AddedAt = DateTimeOffset.UnixEpoch };
         Assert.AreEqual("epub", book.Format()?.Id);
@@ -87,7 +87,7 @@ public sealed class BookFormatsTests
     public void FormatsAreFoundById()
     {
         Assert.AreEqual("epub", BookFormats.Standard.WithId("epub")?.StoredExtension);
-        Assert.IsNull(BookFormats.Standard.WithId("pdf"));
+        Assert.IsNull(BookFormats.Standard.WithId("mobi"));
     }
 
     [TestMethod]

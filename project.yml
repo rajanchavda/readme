@@ -61,6 +61,11 @@ targets:
             CFBundleTypeRole: Viewer
             LSHandlerRank: Default
             LSItemContentTypes: [org.idpf.epub-container]
+          # Alternate: Readme is in Open With for PDFs, and never takes them over from Preview.
+          - CFBundleTypeName: PDF Document
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.adobe.pdf]
           - CFBundleTypeName: Readme Library
             CFBundleTypeRole: Viewer
             LSHandlerRank: Owner

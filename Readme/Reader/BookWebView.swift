@@ -8,6 +8,11 @@ enum BookWebViewError: Error, Equatable {
     case javaScript(String)
     case timedOut
     case superseded
+    /// A PDF that needs a password, which formats/pdf.js says with `passwordCode`.
+    case passwordProtected
+
+    /// What formats/pdf.js rejects with for a PDF that needs a password (`PASSWORD_REQUIRED`).
+    static let passwordCode = "readme:password-required"
 }
 
 /// Shows one book, paginated by foliate-js in a `WKWebView`, through its format's web adapter.
@@ -167,6 +172,7 @@ final class BookWebView: NSView {
         } catch BookWebViewError.javaScript(let message) {
             // The page was replaced by a newer open, which is why this call failed.
             guard generation == openGeneration else { throw BookWebViewError.superseded }
+            if message.contains(BookWebViewError.passwordCode) { throw BookWebViewError.passwordProtected }
             throw BookWebViewError.openFailed(message)
         }
         guard generation == openGeneration else { throw BookWebViewError.superseded }
@@ -180,6 +186,46 @@ final class BookWebView: NSView {
         guard generation == openGeneration else { throw BookWebViewError.superseded }
         if bounds.size != sizeAtOpen { scheduleRelayout() }
         return currentLocation ?? location
+    }
+
+    /// What `info()` and `coverData()` would say of the book at `url`, read through its format's web
+    /// adapter alone, with no pages laid out and nothing left open. For importing a format whose
+    /// renderer isn't built yet (fixed layout, until Phase 3 of the PDF plan).
+    func details(of url: URL) async throws -> (info: Info, cover: Data?) {
+        openGeneration += 1
+        let generation = openGeneration
+        openReply?.finish(.failure(BookWebViewError.superseded))
+        openReply = nil
+        isOpen = false
+        currentLocation = nil
+        bookURL = nil
+        guard FileManager.default.isReadableFile(atPath: url.path) else { throw BookWebViewError.unreadable }
+        try await blockRemoteLoads()
+        guard generation == openGeneration else { throw BookWebViewError.superseded }
+        try await loadReader()
+        guard generation == openGeneration else { throw BookWebViewError.superseded }
+        struct Details: Decodable, Sendable {
+            var title: String?
+            var author: String?
+            var format: String?
+            var capabilities: BookCapabilities?
+            var cover: String?
+        }
+        let details: Details?
+        do {
+            details = try await call(
+                "return await readmeBridge.details(url)",
+                arguments: ["url": scheme.serve(book: url).absoluteString],
+                as: Details.self, timeout: Self.openTimeout, isOpenCall: true)
+        } catch BookWebViewError.javaScript(let message) {
+            guard generation == openGeneration else { throw BookWebViewError.superseded }
+            if message.contains(BookWebViewError.passwordCode) { throw BookWebViewError.passwordProtected }
+            throw BookWebViewError.openFailed(message)
+        }
+        guard generation == openGeneration else { throw BookWebViewError.superseded }
+        guard let details else { throw BookWebViewError.openFailed("The book said nothing") }
+        let info = Info(title: details.title, author: details.author, format: details.format, capabilities: details.capabilities)
+        return (info, details.cover.flatMap { Data(base64Encoded: $0) })
     }
 
     /// A required part of the design. WebKit won't run in a sandboxed app without the

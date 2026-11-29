@@ -102,7 +102,44 @@ private func fixtureURL(_ name: String) throws -> URL {
         let folder = try libraryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let out = folder.appendingPathComponent("book.epub")
-        try opened.extractEPUB(of: id, to: out)
+        try opened.extractBook(of: id, to: out)
+        #expect(try await BookID.of(out) == id)
+    }
+
+    /// A PDF in a bundle, as each app writes it: pdf-text.pdf with its shelf details and nothing read
+    /// yet (a PDF's places are Phase 3's). GoldenFilesTests.cs writes and checks the Windows one.
+    private func pdfBundleItem(id: String, from: String) throws -> BundleItem {
+        BundleItem(
+            id: id,
+            info: BundledBook(title: "The Calm Sea, from \(from)", author: "Ada Mariner",
+                              addedAt: try iso("2026-11-29T08:00:00Z"), lastReadAt: nil),
+            book: try fixtureURL("pdf-text.pdf"), highlights: [], marker: nil, position: nil)
+    }
+
+    /// The Mac writes its PDF bundle byte for byte. The test can't write into the repo, so a fresh copy
+    /// is left at `mac-pdf.readmelibrary` in the test's temporary folder, to copy into Golden after a
+    /// deliberate change to the format.
+    @Test func macPDFBundleIsWrittenAsBefore() async throws {
+        let id = try await BookID.of(fixtureURL("pdf-text.pdf"))
+        let written = FileManager.default.temporaryDirectory.appendingPathComponent("mac-pdf.readmelibrary")
+        try? FileManager.default.removeItem(at: written)
+        try LibraryBundle.write([pdfBundleItem(id: id, from: "Mac")], to: written, exportedAt: try iso("2026-11-29T10:00:00Z"))
+        #expect(try Data(contentsOf: written) == Data(contentsOf: golden("mac-pdf.readmelibrary")), "\(written.path)")
+    }
+
+    /// Both apps' PDF bundles open here: version 2, the PDF as `book.pdf`, the same bytes out.
+    @Test(arguments: [("windows-pdf.readmelibrary", "Windows"), ("mac-pdf.readmelibrary", "Mac")])
+    func pdfBundlesOpen(name: String, from: String) async throws {
+        let id = try await BookID.of(fixtureURL("pdf-text.pdf"))
+        let opened = try LibraryBundle.open(golden(name))
+        #expect(opened.manifest == BundleManifest(formatVersion: 2, exportedAt: try iso("2026-11-29T10:00:00Z"), bookIDs: [id]))
+        let item = try pdfBundleItem(id: id, from: from)
+        #expect(try opened.contents(of: id) == BundleContents(info: item.info, highlights: [], marker: nil, position: nil))
+        #expect(opened.format(of: id)?.id == "pdf")
+        let folder = try libraryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let out = folder.appendingPathComponent("book.pdf")
+        try opened.extractBook(of: id, to: out)
         #expect(try await BookID.of(out) == id)
     }
 

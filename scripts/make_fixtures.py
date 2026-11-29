@@ -603,12 +603,13 @@ def wide_content_book():
     write_epub("wide-content.epub", "Wide Content Book", chapters)
 
 
-def write_pdf(path, objects, info=None):
+def write_pdf(path, objects, info=None, trailer_extra=b"", prefix=b""):
     """Writes a PDF whose objects are numbered from 1 in order. Object 1 must be the catalog.
 
-    Each object is bytes: the object's body, without `n 0 obj` and `endobj`.
+    Each object is bytes: the object's body, without `n 0 obj` and `endobj`. `prefix` goes before
+    the `%PDF-` header, as some writers put junk there.
     """
-    out = bytearray(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
+    out = bytearray(prefix + b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
     offsets = []
     for number, body in enumerate(objects, start=1):
         offsets.append(len(out))
@@ -619,6 +620,7 @@ def write_pdf(path, objects, info=None):
         info_number = len(objects) + 1
         out += b"%d 0 obj\n" % info_number + info + b"\nendobj\n"
         trailer = b"/Size %d /Root 1 0 R /Info %d 0 R" % (info_number + 1, info_number)
+    trailer += trailer_extra
     xref = len(out)
     out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(offsets) + 1)
     for offset in offsets:
@@ -730,6 +732,99 @@ def jpx_pdf():
     write_pdf(OUT / "spike-jpx.pdf", objects, b"<< /Title (Spike JPX) >>")
 
 
+def book_pdf_objects(pages, title):
+    """Pages of Helvetica, each with its number and a line of text, for the import fixtures."""
+    contents = [
+        b"BT /F1 28 Tf 72 700 Td (%s) Tj ET\n"
+        b"BT /F1 14 Tf 72 660 Td (Page %d. The sea was calm that morning and every sail hung still.) Tj ET"
+        % (title, n + 1)
+        for n in range(pages)
+    ]
+    font = first_after_pages(pages)
+    objects = pdf_pages(contents, b"<< /Font << /F1 %d 0 R >> >>" % font)
+    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
+    return objects
+
+
+def rc4(key, data):
+    s = list(range(256))
+    j = 0
+    for i in range(256):
+        j = (j + s[i] + key[i % len(key)]) % 256
+        s[i], s[j] = s[j], s[i]
+    out = bytearray()
+    i = j = 0
+    for byte in data:
+        i = (i + 1) % 256
+        j = (j + s[i]) % 256
+        s[i], s[j] = s[j], s[i]
+        out.append(byte ^ s[(s[i] + s[j]) % 256])
+    return bytes(out)
+
+
+# The padding of the standard security handler (ISO 32000-1, 7.6.3.3).
+PDF_PAD = bytes.fromhex("28bf4e5e4e758a4164004e56fffa01082e2e00b6d0683e802f0ca9fe6453697a")
+
+
+def encrypted_pdf(name, user_password, owner_password, title, author):
+    """Encrypted with the standard handler, revision 2 (RC4, 40-bit key), as PDF.js reads it.
+
+    An empty user password opens with no prompt (owner password only); any other needs entering.
+    """
+    import hashlib
+
+    def padded(password):
+        return (password + PDF_PAD)[:32]
+
+    file_id = hashlib.md5(name.encode()).digest()
+    permissions = -44
+    owner_key = hashlib.md5(padded(owner_password)).digest()[:5]
+    owner_entry = rc4(owner_key, padded(user_password))
+    key = hashlib.md5(padded(user_password) + owner_entry + struct.pack("<i", permissions) + file_id).digest()[:5]
+    user_entry = rc4(key, PDF_PAD)
+
+    def object_key(number):
+        return hashlib.md5(key + struct.pack("<I", number)[:3] + b"\x00\x00").digest()[:10]
+
+    pages = 2
+    objects = book_pdf_objects(pages, title)
+    # Each page's content stream, numbered 4, 6, …, is encrypted with its own object's key.
+    for i in range(pages):
+        number = 4 + 2 * i
+        plain = objects[number - 1].split(b"stream\n", 1)[1].rsplit(b"\nendstream", 1)[0]
+        objects[number - 1] = pdf_stream(rc4(object_key(number), plain))
+    # The encryption dictionary isn't encrypted. write_pdf numbers Info after it.
+    objects.append(b"<< /Filter /Standard /V 1 /R 2 /O <%s> /U <%s> /P %d >>"
+                   % (owner_entry.hex().encode(), user_entry.hex().encode(), permissions))
+    encrypt_number = len(objects)
+    info_number = encrypt_number + 1
+
+    def string(text):
+        return b"<" + rc4(object_key(info_number), text).hex().encode() + b">"
+
+    info = b"<< /Title %s /Author %s >>" % (string(title), string(author))
+    trailer = b" /Encrypt %d 0 R /ID [<%s> <%s>]" % (encrypt_number, file_id.hex().encode(), file_id.hex().encode())
+    write_pdf(OUT / name, objects, info, trailer)
+
+
+def import_pdfs():
+    """The PDFs the import tests read: a plain one, the locked kinds and a renamed text file."""
+    write_pdf(OUT / "pdf-text.pdf", book_pdf_objects(3, b"The Calm Sea"),
+              b"<< /Title (The Calm Sea) /Author (Ada Mariner) >>")
+    # Junk before the header, which readers allow within the first 1,024 bytes.
+    write_pdf(OUT / "pdf-late-header.pdf", book_pdf_objects(1, b"Late Header"),
+              b"<< /Title (Late Header) >>", prefix=b"\x00" * 600)
+    write_pdf(OUT / "pdf-no-title.pdf", book_pdf_objects(1, b"No Title"))
+    encrypted_pdf("pdf-password.pdf", b"secret", b"owner", b"Locked Away", b"Ada Mariner")
+    encrypted_pdf("pdf-owner-only.pdf", b"", b"owner", b"Open To All", b"Ada Mariner")
+    # Adobe ADEPT: the encryption dictionary names Adobe's handler. Nothing in it is really
+    # encrypted, as Readme refuses it before reading any further.
+    objects = book_pdf_objects(1, b"Adept")
+    objects.append(b"<< /Filter /EBX_HANDLER /V 2 /R 3 /Length 128 /EBX_BOOKID (urn:uuid:0) >>")
+    write_pdf(OUT / "pdf-adept.pdf", objects, None, b" /Encrypt %d 0 R" % len(objects))
+    (OUT / "pdf-renamed-text.pdf").write_text("Notes for the trip.\nTake the blue bag.\n")
+
+
 def measure_text_pdf(path, pages, rng):
     """A long text PDF: 40 lines of Times on each page."""
     contents = []
@@ -816,6 +911,7 @@ def main():
     text_pdf("spike-text.pdf", 3)
     cjk_pdf()
     jpx_pdf()
+    import_pdfs()
 
 
 if __name__ == "__main__":

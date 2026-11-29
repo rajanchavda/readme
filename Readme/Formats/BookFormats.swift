@@ -9,7 +9,7 @@ struct BookFormats: Sendable {
         self.all = all
     }
 
-    static let standard = BookFormats([EPUBFormat()])
+    static let standard = BookFormats([EPUBFormat(), PDFFormat()])
 
     /// The format of the file at `url`: by its first bytes, then by its extension. Nil when neither
     /// says, or for a file that can't be read and has no known extension.

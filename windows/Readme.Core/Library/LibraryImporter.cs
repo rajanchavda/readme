@@ -97,7 +97,7 @@ public sealed class LibraryImporter(LibraryStore store, BookImporter importer, L
                     staged += format.StoredExtension;
                     Directory.CreateDirectory(store.BooksDirectory);
                     var contents = bundle.Contents(id);
-                    bundle.ExtractEpub(id, staged);
+                    bundle.ExtractBook(id, staged);
                     return contents;
                 }
                 catch (Exception error) when (error is BundleException or IOException or UnauthorizedAccessException)

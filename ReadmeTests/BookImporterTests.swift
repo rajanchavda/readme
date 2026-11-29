@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ImageIO
 import Testing
 @testable import Readme
 
@@ -112,7 +113,7 @@ private func pixelSize(of data: Data) throws -> (Int, Int) {
 
     @Test func rejectsJunk() async throws {
         defer { clean() }
-        await #expect(throws: ImportError.notAnEPUB) {
+        await #expect(throws: ImportError.notABook) {
             try await importer.importBook(from: fixture("not-an-epub.epub"))
         }
         #expect(store.books.isEmpty)
@@ -121,10 +122,46 @@ private func pixelSize(of data: Data) throws -> (Int, Int) {
 
     @Test func aZipThatIsNotAnEPUBIsJunk() async throws {
         defer { clean() }
-        await #expect(throws: ImportError.notAnEPUB) {
+        await #expect(throws: ImportError.notABook) {
             try await importer.importBook(from: fixture("plain-zip.epub"))
         }
         #expect(store.books.isEmpty)
+    }
+
+    /// A text PDF gets its title, author and a cover of page 1 at the size covers are kept.
+    @Test func aPDFImportsWithItsDetails() async throws {
+        defer { clean() }
+        let book = try await importer.importBook(from: fixture("pdf-text.pdf"))
+        #expect(book.title == "The Calm Sea")
+        #expect(book.author == "Ada Mariner")
+        #expect(book.fileName == book.id + ".pdf")
+        #expect(book.format?.id == "pdf")
+        #expect(book.hasCover)
+        let source = try #require(CGImageSourceCreateWithURL(store.coverURL(for: book) as CFURL, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        #expect(max(image.width, image.height) == CoverImage.maxSide)
+        // The same PDF again is the same book.
+        #expect(try await importer.importBook(from: fixture("pdf-text.pdf")) == book)
+        #expect(store.books.count == 1)
+    }
+
+    @Test func pdfTitlesFallBackToTheFileName() async throws {
+        defer { clean() }
+        #expect(try await importer.importBook(from: fixture("pdf-no-title.pdf")).title == "pdf-no-title")
+        #expect(try await importer.importBook(from: fixture("pdf-owner-only.pdf")).title == "Open To All")
+    }
+
+    /// Each kind of PDF Readme can't take has its own message.
+    @Test(arguments: [
+        ("pdf-password.pdf", ImportError.passwordProtected),
+        ("pdf-adept.pdf", ImportError.copyProtected),
+        ("pdf-renamed-text.pdf", ImportError.notABook),
+    ])
+    func refusedPDFs(name: String, error: ImportError) async throws {
+        defer { clean() }
+        await #expect(throws: error) { try await importer.importBook(from: fixture(name)) }
+        #expect(store.books.isEmpty)
+        #expect(try leftovers().isEmpty)
     }
 
     @Test func missingFileIsUnreadable() async throws {
@@ -152,7 +189,7 @@ private func pixelSize(of data: Data) throws -> (Int, Int) {
         ])
         #expect(results.count == 3)
         #expect(results.compactMap { try? $0.get() }.count == 2)
-        #expect(results[1] == .failure(.notAnEPUB))
+        #expect(results[1] == .failure(.notABook))
         #expect(store.books.count == 2)
     }
 

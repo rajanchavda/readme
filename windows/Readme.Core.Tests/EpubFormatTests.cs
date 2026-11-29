@@ -23,7 +23,7 @@ public sealed class EpubFormatTests
     [TestMethod]
     [DataRow("not-an-epub.epub")]
     [DataRow("plain-zip.epub")]
-    public void NotAnEpub(string name) => Assert.AreEqual(ImportError.NotAnEpub, Verdict(name));
+    public void NotAnEpub(string name) => Assert.AreEqual(ImportError.NotABook, Verdict(name));
 
     [TestMethod]
     public void ACommentThatLooksLikeAnEndRecordIsNotOne() => Assert.IsNull(Verdict("pk-comment.epub"));

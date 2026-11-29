@@ -40,7 +40,7 @@ private func scratchDefaults() -> UserDefaults {
             items.append(BundleItem(
                 id: try await BookID.of(epub),
                 info: BundledBook(title: name, author: nil, addedAt: bundleDate(1), lastReadAt: bundleDate(2)),
-                epub: epub, highlights: highlights, marker: nil, position: position))
+                book: epub, highlights: highlights, marker: nil, position: position))
         }
         try LibraryBundle.write(items, to: url, exportedAt: bundleDate(3))
     }

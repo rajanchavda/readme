@@ -26,7 +26,7 @@ public sealed class BookImporter(LibraryStore store, Func<string, Task<BookDetai
         if (!File.Exists(path)) throw new ImportException(ImportError.Unreadable);
         var format = await Task.Run(() =>
         {
-            var found = _formats.Detect(path) ?? throw new ImportException(ImportError.NotAnEpub);
+            var found = _formats.Detect(path) ?? throw new ImportException(ImportError.NotABook);
             found.Inspect(path);
             return found;
         });

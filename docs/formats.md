@@ -1,6 +1,6 @@
 # Book formats
 
-Readme reads each kind of book through a format adapter. EPUB is the first. `Readme/Formats/formats.json` lists every format, and the tests on both platforms fail when an app, its file associations or its web adapters disagree with it. Neither app ships the file: each side holds its own copy of the values, and the manifest is what they are checked against.
+Readme reads each kind of book through a format adapter: EPUB and PDF. `Readme/Formats/formats.json` lists every format, and the tests on both platforms fail when an app, its file associations or its web adapters disagree with it. Neither app ships the file: each side holds its own copy of the values, and the manifest is what they are checked against.
 
 ## Fields
 

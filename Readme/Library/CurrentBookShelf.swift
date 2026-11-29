@@ -29,7 +29,7 @@ struct CurrentBookShelf: View {
                     Text("Drop a book here")
                         .font(ShelfStyle.title(34))
                         .foregroundStyle(ShelfStyle.text)
-                    Text("Any EPUB file will do.")
+                    Text("Any EPUB or PDF will do.")
                         .font(ShelfStyle.body(17, italic: true))
                         .foregroundStyle(ShelfStyle.soft)
                 }

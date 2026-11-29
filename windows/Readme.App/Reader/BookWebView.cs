@@ -10,7 +10,14 @@ using Windows.Storage.Streams;
 
 namespace Readme.App.Reader;
 
-public sealed class BookWebViewException(string message) : Exception(message);
+public sealed class BookWebViewException(string message) : Exception(message)
+{
+    /// <summary>What formats/pdf.js rejects with for a PDF that needs a password (<c>PASSWORD_REQUIRED</c>).</summary>
+    public const string PasswordCode = "readme:password-required";
+
+    /// <summary>Whether the book is a PDF that needs a password.</summary>
+    public bool IsPasswordRequired => Message.Contains(PasswordCode, StringComparison.Ordinal);
+}
 
 /// <summary>A key pressed in the page, as bridge.js reports it.</summary>
 public readonly record struct PageKey(string Key, Modifiers Modifiers, bool IsRepeat);
@@ -414,6 +421,40 @@ public sealed class BookWebView
             return reply.ValueKind == JsonValueKind.String ? Convert.FromBase64String(reply.GetString()!) : null;
         }
         catch (Exception error) when (error is BookWebViewException or TimeoutException or FormatException) { return null; }
+    }
+
+    /// <summary>
+    /// What <see cref="BookInfoAsync"/> and <see cref="CoverAsync"/> would say of the book in
+    /// <paramref name="file"/>, read through its format's web adapter alone, with no pages laid out and
+    /// nothing left open (BookWebView.swift's <c>details(of:)</c>). For importing a format whose renderer
+    /// isn't built yet (fixed layout, until Phase 3 of the PDF plan).
+    /// </summary>
+    public async Task<(string? Title, string? Author, byte[]? Cover)> DetailsAsync(string file)
+    {
+        await InitializeAsync();
+        var generation = ++_openGeneration;
+        IsOpen = false;
+        CurrentLocation = null;
+        HighlightCfis = [];
+        if (!System.IO.File.Exists(file)) throw new BookWebViewException("The book's file can't be read");
+        await LoadReaderAsync();
+        if (generation != _openGeneration) throw new OperationCanceledException();
+        JsonElement reply;
+        try
+        {
+            reply = await CallAsync($"readmeBridge.details({Js(_scheme.Serve(file))})", OpenTimeout);
+        }
+        catch (BookWebViewException) when (generation != _openGeneration)
+        {
+            throw new OperationCanceledException();
+        }
+        if (generation != _openGeneration) throw new OperationCanceledException();
+        static string? Text(JsonElement e, string name) =>
+            e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        byte[]? cover = null;
+        try { cover = Text(reply, "cover") is { } encoded ? Convert.FromBase64String(encoded) : null; }
+        catch (FormatException) { }
+        return (Text(reply, "title"), Text(reply, "author"), cover);
     }
 
     /// <summary>Lets go of the book: nothing more is read or kept from it, until the next open.</summary>

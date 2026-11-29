@@ -115,9 +115,10 @@ public sealed class ShelfTextTests
     public void ImportMessages()
     {
         CollectionAssert.AreEqual(
-            new[] { "This file isn't an EPUB book.", "This book is copy-protected, so it can't be opened here." },
-            ShelfText.Messages([ImportError.NotAnEpub, ImportError.CopyProtected, ImportError.NotAnEpub]).ToArray());
+            new[] { "This file isn't an EPUB or PDF book.", "This book is copy-protected, so it can't be opened here." },
+            ShelfText.Messages([ImportError.NotABook, ImportError.CopyProtected, ImportError.NotABook]).ToArray());
         Assert.AreEqual("This book couldn't be read.", ShelfText.Message(ImportError.Unreadable));
+        Assert.AreEqual("This PDF needs a password, so it can't be opened here.", ShelfText.Message(ImportError.PasswordProtected));
         Assert.AreEqual("Adding a book…", ShelfText.Adding(1));
         Assert.AreEqual("Adding 3 books…", ShelfText.Adding(3));
         Assert.AreEqual("No books match “dune”", ShelfText.NoMatch("  dune "));
@@ -327,8 +328,8 @@ public sealed class BookImporterTests
     [TestMethod]
     [DataRow("drm.epub", ImportError.CopyProtected)]
     [DataRow("drm-lcp.epub", ImportError.CopyProtected)]
-    [DataRow("not-an-epub.epub", ImportError.NotAnEpub)]
-    [DataRow("plain-zip.epub", ImportError.NotAnEpub)]
+    [DataRow("not-an-epub.epub", ImportError.NotABook)]
+    [DataRow("plain-zip.epub", ImportError.NotABook)]
     [DataRow("no-such-file.epub", ImportError.Unreadable)]
     public async Task RefusedBeforeAnythingIsCopied(string name, ImportError expected)
     {

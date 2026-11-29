@@ -99,7 +99,7 @@ struct LibraryImporter {
                 try? FileManager.default.createDirectory(at: books, withIntermediateDirectories: true)
                 let contents = try bundle.contents(of: id)
                 // Written whole or not at all.
-                try bundle.extractEPUB(of: id, to: staged)
+                try bundle.extractBook(of: id, to: staged)
                 return (contents, staged)
             } catch {
                 return nil

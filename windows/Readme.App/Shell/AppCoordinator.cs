@@ -596,12 +596,27 @@ sealed class AppCoordinator
         await _hiddenTurn.WaitAsync();
         try
         {
-            await _hidden.OpenAsync(path, null);
-            var (title, author) = await _hidden.BookInfoAsync();
-            var cover = await _hidden.CoverAsync();
+            string? title, author;
+            byte[]? cover;
+            // A fixed-layout book (a PDF) is read through its web adapter alone, as its renderer comes in
+            // Phase 3 of the PDF plan; every other book is opened as the reader would open it.
+            if (BookFormats.Standard.Detect(path)?.Layout == BookLayout.Fixed)
+            {
+                (title, author, cover) = await _hidden.DetailsAsync(path);
+            }
+            else
+            {
+                await _hidden.OpenAsync(path, null);
+                (title, author) = await _hidden.BookInfoAsync();
+                cover = await _hidden.CoverAsync();
+            }
             var png = cover == null ? null : await CoverImages.PngAsync(cover);
             _hidden.Unload();
             return new BookDetails(title, author, png);
+        }
+        catch (BookWebViewException error) when (error.IsPasswordRequired)
+        {
+            throw new ImportException(ImportError.PasswordProtected);
         }
         catch (Exception error)
         {

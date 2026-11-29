@@ -185,24 +185,24 @@ PDFs on the shelf like EPUBs. All of it is the `pdf` manifest entry plus `PDFFor
 - Create: `Readme/Formats/PDFTitle.swift`, `windows/Readme.Core/Formats/PdfTitle.cs`
 - Test: `PDFFormatTests`, `PDFTitleTests` on both platforms
 
-- [ ] `inspect`: scan first and last 1 MB for `/Encrypt`; `/Filter` other than `/Standard` → copy-protected.
-- [ ] `PDFTitle.clean`: drop empty, "untitled", names ending `.doc`/`.docx`/`.pdf`, the "Microsoft Word - " prefix; fall back to the file name **[guess]** rules.
+- [x] `inspect`: scan first and last 1 MB for `/Encrypt`; `/Filter` other than `/Standard` → copy-protected.
+- [x] `PDFTitle.clean`: drop empty, "untitled", names ending `.doc`/`.docx`/`.pdf`, the "Microsoft Word - " prefix; fall back to the file name **[guess]** rules.
 
 ### Task 2.2: Passwords and errors
 
 **Files:**
 - Modify: `Readme/Web/formats/pdf.js` (reject with a fixed code on `PasswordException`), `Readme/Reader/BookWebView.swift`, `Readme/Library/BookImporter.swift` (`ImportError`), `Readme/Library/ShelfDrops.swift`, Windows equivalents and `Shelf.cs`
 
-- [ ] `.notAnEPUB` → `.notABook`: "This file isn't an EPUB or PDF book."
-- [ ] New `.passwordProtected`: "This PDF needs a password, so it can't be opened here."
-- [ ] Cover: patch foliate `pdf.js` `getCover` to render page 1 with its long side at 1,200 px (`CoverImage.maxSide`) **[code]**.
+- [x] `.notAnEPUB` → `.notABook`: "This file isn't an EPUB or PDF book."
+- [x] New `.passwordProtected`: "This PDF needs a password, so it can't be opened here."
+- [x] Cover: patch foliate `pdf.js` `getCover` to render page 1 with its long side at 1,200 px (`CoverImage.maxSide`) **[code]**.
 
 ### Task 2.3: Associations and pickers
 
 **Files:**
 - Modify: `project.yml` (`CFBundleDocumentTypes` "PDF Document", `com.adobe.pdf`, `LSHandlerRank: Alternate`), `windows/Readme.App/Package.appxmanifest`, `windows/installer/Readme.iss` (`Readme.pdf` ProgID, `.pdf\OpenWithProgids`, `SupportedTypes`, `Capabilities\FileAssociations`), `Readme/Library/CurrentBookShelf.swift` ("Any EPUB or PDF will do."), `LibraryView.cs` empty-shelf line
 
-- [ ] Association tests from Task 1.6 go green.
+- [x] Association tests from Task 1.6 go green.
 
 ### Task 2.4: Bundles
 
@@ -210,10 +210,12 @@ PDFs on the shelf like EPUBs. All of it is the `pdf` manifest entry plus `PDFFor
 - Modify: `LibraryBundle`, `LibraryImporter`, `LibraryExporter` on both platforms, `docs/readmelibrary-format.md`
 - Create: golden bundles holding a PDF, from each app, in `ReadmeTests/Fixtures/Golden`
 
-- [ ] Write `book.<ext>`, read any registered entry, rename `extractEPUB` → `extractBook`.
-- [ ] `formatVersion` 2 only when a bundle holds a non-EPUB book.
+- [x] Write `book.<ext>`, read any registered entry, rename `extractEPUB` → `extractBook`.
+- [x] `formatVersion` 2 only when a bundle holds a non-EPUB book.
 
 **Acceptance:** a dropped text PDF gets title, author and cover. The same PDF twice is one book. Password, ADEPT and renamed-text fixtures give their own messages. Readme is in Open With for PDFs on both platforms without becoming the default. A PDF goes Mac → Windows → Mac in one bundle. An EPUB-only export is `formatVersion` 1.
+
+**Status (Phase 2, on `feature/pdf-support`):** Mac `scripts/test.sh`: 768 run; besides the old `PageShortcutTests` failure, only curl, swipe and frame-timing tests fail, and they fail the same on the Phase 1 commit on this machine today (its display state), so not this phase. `Readme.Core.Tests`: 339/339. Differs from the plan: import reads a fixed-layout book through `readmeBridge.details` (the adapter alone, no pages laid out), as `renderers/fixed.js` is Phase 3; EPUB import is unchanged. Golden `windows-pdf.readmelibrary` and `mac-pdf.readmelibrary` open on both. Not run: the Windows app, its self-checks, and a real Open With on either platform.
 
 ---
 

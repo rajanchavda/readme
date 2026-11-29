@@ -40,7 +40,7 @@ private enum TestOnly {
 
         func inspect(_ url: URL) throws {
             guard let data = FileManager.default.contents(atPath: url.path) else { throw ImportError.unreadable }
-            guard sniff(header: data) else { throw ImportError.notAnEPUB }
+            guard sniff(header: data) else { throw ImportError.notABook }
         }
 
         var webAdapter: String? { TestOnly.webAdapter }
@@ -143,7 +143,7 @@ private enum TestOnly {
     @Test func theAppAloneRefusesIt() async throws {
         defer { clean() }
         let original = try TestOnly.book(in: folder.appendingPathComponent("incoming", isDirectory: true))
-        await #expect(throws: ImportError.notAnEPUB) {
+        await #expect(throws: ImportError.notABook) {
             try await BookImporter(store: store).importBook(from: original)
         }
     }

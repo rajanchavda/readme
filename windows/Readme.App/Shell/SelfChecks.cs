@@ -751,7 +751,7 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
         var newer = Path.Combine(outDir, "newer.readmelibrary");
         using (var writer = new Core.Zip.ZipWriter(newer))
         {
-            writer.Add("manifest.json", """{"formatVersion":2,"exportedAt":"2026-01-01T00:00:00Z","bookIDs":[]}"""u8);
+            writer.Add("manifest.json", """{"formatVersion":3,"exportedAt":"2026-01-01T00:00:00Z","bookIDs":[]}"""u8);
             writer.Finish();
         }
         await Task.Delay(4500);
