@@ -156,12 +156,44 @@ private func pixelSize(of data: Data) throws -> (Int, Int) {
         ("pdf-password.pdf", ImportError.passwordProtected),
         ("pdf-adept.pdf", ImportError.copyProtected),
         ("pdf-renamed-text.pdf", ImportError.notABook),
+        ("pdf-password-aes.pdf", ImportError.passwordProtected),
+        ("pdf-garbage.pdf", ImportError.unreadable),
+        // Cut off halfway, it has no cross-reference table or trailer, which PDF.js won't mend.
+        ("pdf-truncated.pdf", ImportError.unreadable),
     ])
     func refusedPDFs(name: String, error: ImportError) async throws {
         defer { clean() }
+        let clock = ContinuousClock()
+        let start = clock.now
         await #expect(throws: error) { try await importer.importBook(from: fixture(name)) }
+        // Refused in moments, never by the 60-second open timeout running out.
+        #expect(clock.now - start < .seconds(10))
         #expect(store.books.isEmpty)
         #expect(try leftovers().isEmpty)
+    }
+
+    /// A PDF with a page that can't be read is still a book: its other pages are fine.
+    @Test func aPDFWithALostPageImports() async throws {
+        defer { clean() }
+        let book = try await importer.importBook(from: fixture("pdf-lost-page.pdf"))
+        #expect(book.title == "Lost Page")
+        #expect(book.hasCover)
+    }
+
+    /// A page turned by /Rotate is upright on its cover, so a landscape page makes a landscape cover.
+    @Test func aRotatedPDFsCoverIsUpright() async throws {
+        defer { clean() }
+        let book = try await importer.importBook(from: fixture("pdf-rotated.pdf"))
+        #expect(book.title == "Turned Pages")
+        let source = try #require(CGImageSourceCreateWithURL(store.coverURL(for: book) as CFURL, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        #expect(image.width == CoverImage.maxSide)
+        #expect(abs(Double(image.height) / Double(image.width) - 612.0 / 792.0) < 0.01)
+    }
+
+    @Test func aPDFWithAFormImports() async throws {
+        defer { clean() }
+        #expect(try await importer.importBook(from: fixture("pdf-forms.pdf")).title == "Harbour Form")
     }
 
     @Test func missingFileIsUnreadable() async throws {

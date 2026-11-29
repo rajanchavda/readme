@@ -141,8 +141,10 @@ const renderLayers = async (page, doc, zoom, state, isCurrent) => {
     const annotations = await page.getAnnotations()
     if (!isCurrent()) return
     div.replaceChildren()
+    // Readme: a form's fields are drawn on the canvas as filled in, and get no inputs over them, as
+    // Readme never writes into a PDF.
     await new pdfjsLib.AnnotationLayer({ page, viewport, div, linkService })
-        .render({ annotations })
+        .render({ annotations, renderForms: false })
 }
 
 // Readme: PDF.js's selection handling, from its TextLayerBuilder (web/text_layer_builder.js at
@@ -248,6 +250,12 @@ const renderPage = async (page, getImageBlob, scale = 1) => {
         }
         ${textLayerBuilderCSS}
         ${annotationLayerBuilderCSS}
+        /* Readme: a page turned by /Rotate has its text and annotation layers laid out unturned and
+        turned by these, from PDF.js's web/pdf_viewer.css (v5.5.207), which isn't bundled: without
+        them the words to select run across a page whose drawing runs up it. */
+        [data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+        [data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+        [data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
         .readme-page-error {
             margin: 0;
             padding-top: 40vh;

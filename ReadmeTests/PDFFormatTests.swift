@@ -26,9 +26,12 @@ private struct MadePDF {
 private func ascii(_ text: String) -> Data { Data(text.utf8) }
 
 @Suite struct PDFFormatTests {
-    @Test(arguments: ["pdf-text.pdf", "pdf-late-header.pdf", "pdf-no-title.pdf", "pdf-owner-only.pdf", "pdf-password.pdf"])
+    @Test(arguments: ["pdf-text.pdf", "pdf-late-header.pdf", "pdf-no-title.pdf", "pdf-owner-only.pdf", "pdf-password.pdf",
+                      "pdf-password-aes.pdf", "pdf-forms.pdf", "pdf-rotated.pdf", "pdf-mixed-sizes.pdf", "pdf-lost-page.pdf",
+                      "pdf-truncated.pdf", "pdf-garbage.pdf"])
     func theseImport(name: String) throws {
         // A user password is the web adapter's to find: the standard handler is all that's checked here.
+        // So is a damaged file, which PDF.js mends or refuses.
         try PDFFormat().inspect(fixture(name))
     }
 

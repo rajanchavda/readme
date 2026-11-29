@@ -985,6 +985,147 @@ def poster_pdf():
     write_pdf(OUT / "pdf-poster.pdf", objects, b"<< /Title (Harbour Poster) >>")
 
 
+def sized_pdf(sizes, page_extra=lambda n: b"", content=None):
+    """One page per (width, height), each saying which sheet it is in Helvetica. `page_extra(n)`
+    adds keys to page n's dictionary; `content(n, width, height)` replaces its content stream."""
+    count = len(sizes)
+    font = 3 + 2 * count
+    kids = b" ".join(b"%d 0 R" % (3 + 2 * i) for i in range(count))
+    objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [%s] /Count %d >>" % (kids, count)]
+    for n, (width, height) in enumerate(sizes):
+        objects.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Resources << /Font << /F1 %d 0 R >> >> "
+                       b"/Contents %d 0 R%s >>" % (width, height, font, 4 + 2 * n, page_extra(n)))
+        text = content(n, width, height) if content else (
+            b"BT /F1 28 Tf 72 %d Td (Sheet %d, %d by %d) Tj ET\n"
+            b"BT /F1 14 Tf 72 %d Td (The tide came in slowly over the flats.) Tj ET"
+            % (height - 92, n + 1, width, height, height - 140))
+        objects.append(pdf_stream(text))
+    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
+    return objects
+
+
+def mixed_sizes_pdf():
+    """Portrait, landscape, a double-width spread and portrait again: each kind keeps its shape."""
+    sizes = [(612, 792), (612, 792), (792, 612), (1224, 792), (612, 792), (612, 792)]
+    write_pdf(OUT / "pdf-mixed-sizes.pdf", sized_pdf(sizes),
+              b"<< /Title (Mixed Sizes) >>")
+
+
+def rotated_pdf():
+    """Portrait pages turned a quarter by /Rotate 90, as a scanner stores a landscape page. The text
+    is drawn turned back the other way, so on screen the pages are landscape and the words upright."""
+    def content(n, width, height):
+        # x' = 612 - y, y' = x: a line drawn left to right runs up the portrait page, which
+        # /Rotate 90 turns clockwise to run left to right again, on a page 792 wide and 612 tall.
+        return (b"q 0 1 -1 0 %d 0 cm\n" % width
+                + b"BT /F1 28 Tf 72 520 Td (Sheet %d, turned upright) Tj ET\n" % (n + 1)
+                + b"BT /F1 14 Tf 72 470 Td (The tide came in slowly over the flats and the boats lay still.) Tj ET\nQ")
+    objects = sized_pdf([(612, 792)] * 3, page_extra=lambda n: b" /Rotate 90", content=content)
+    write_pdf(OUT / "pdf-rotated.pdf", objects, b"<< /Title (Turned Pages) >>")
+
+
+def forms_pdf():
+    """A page with a filled-in text field and a ticked box (AcroForm), which Readme shows as drawn
+    and never lets be typed into: it doesn't write into PDFs."""
+    objects = sized_pdf([(612, 792)])
+    font = len(objects)
+    text_ap = pdf_stream(b"/Tx BMC q BT 0 0 0 rg /F1 18 Tf 4 8 Td (Ada Mariner) Tj ET Q EMC",
+                         b"/Type /XObject /Subtype /Form /BBox [0 0 300 30] /Resources << /Font << /F1 %d 0 R >> >> " % font)
+    objects.append(text_ap)
+    text_ap_number = len(objects)
+    tick_ap = pdf_stream(b"q 0 0 0 rg 3 3 14 14 re f Q", b"/Type /XObject /Subtype /Form /BBox [0 0 20 20] ")
+    objects.append(tick_ap)
+    tick_number = len(objects)
+    objects.append(b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (Ada Mariner) /Rect [72 560 372 590] "
+                   b"/F 4 /P 3 0 R /DA (/F1 18 Tf 0 g) /AP << /N %d 0 R >> >>" % text_ap_number)
+    field = len(objects)
+    objects.append(b"<< /Type /Annot /Subtype /Widget /FT /Btn /T (paid) /V /Yes /AS /Yes /Rect [72 520 92 540] "
+                   b"/F 4 /P 3 0 R /AP << /N << /Yes %d 0 R >> >> >>" % tick_number)
+    box = len(objects)
+    objects[2] = objects[2][:-2] + b" /Annots [%d 0 R %d 0 R] >>" % (field, box)
+    objects[0] = (b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [%d 0 R %d 0 R] "
+                  b"/DA (/F1 12 Tf 0 g) /DR << /Font << /F1 %d 0 R >> >> >> >>" % (field, box, font))
+    write_pdf(OUT / "pdf-forms.pdf", objects, b"<< /Title (Harbour Form) >>")
+
+
+def aes(key, data, mode="cbc", iv=b"\x00" * 16, pad=False):
+    """AES through the openssl command line (no Python crypto library is needed for the fixtures)."""
+    import subprocess
+
+    bits = len(key) * 8
+    command = ["openssl", "enc", "-aes-%d-%s" % (bits, mode), "-K", key.hex()]
+    if mode == "cbc":
+        command += ["-iv", iv.hex()]
+    if not pad:
+        command.append("-nopad")
+    return subprocess.run(command, input=data, capture_output=True, check=True).stdout
+
+
+def r6_hash(password, salt, user_data=b""):
+    """Algorithm 2.B of ISO 32000-2 (7.6.4.3.4): the hash of a revision 6 password."""
+    import hashlib
+
+    k = hashlib.sha256(password + salt + user_data).digest()
+    round_number = 0
+    while True:
+        e = aes(k[:16], (password + k + user_data) * 64, iv=k[16:32])
+        k = [hashlib.sha256, hashlib.sha384, hashlib.sha512][sum(e[:16]) % 3](e).digest()
+        round_number += 1
+        if round_number >= 64 and e[-1] <= round_number - 32:
+            return k[:32]
+
+
+def aes_password_pdf():
+    """A user password with AES-256 (standard handler, revision 6), as qpdf and Acrobat write it now.
+
+    Salts and the file key are fixed, so the file is the same on every run. Its streams and strings
+    are really encrypted, so it opens with the password in another reader."""
+    import hashlib
+    import random as random_module
+
+    rng = random_module.Random(61)
+    file_key = rng.randbytes(32)
+    user, owner = b"secret", b"owner"
+    user_salts, owner_salts = rng.randbytes(16), rng.randbytes(16)
+    u = r6_hash(user, user_salts[:8]) + user_salts
+    ue = aes(r6_hash(user, user_salts[8:]), file_key)
+    o = r6_hash(owner, owner_salts[:8], u) + owner_salts
+    oe = aes(r6_hash(owner, owner_salts[8:], u), file_key)
+    permissions = -4
+    perms = aes(file_key, struct.pack("<i", permissions) + b"\xff\xff\xff\xffTadb" + rng.randbytes(4), mode="ecb")
+
+    def encrypt(data):
+        iv = hashlib.md5(data).digest()
+        return iv + aes(file_key, data, iv=iv, pad=True)
+
+    objects = book_pdf_objects(2, b"Locked Tight")
+    for number in (4, 6):
+        plain = objects[number - 1].split(b"stream\n", 1)[1].rsplit(b"\nendstream", 1)[0]
+        objects[number - 1] = pdf_stream(encrypt(plain))
+    objects.append(b"<< /Filter /Standard /V 5 /R 6 /Length 256 /CF << /StdCF << /AuthEvent /DocOpen /CFM /AESV3 "
+                   b"/Length 32 >> >> /StmF /StdCF /StrF /StdCF /O <%s> /U <%s> /OE <%s> /UE <%s> /P %d /Perms <%s> >>"
+                   % tuple(part.hex().encode() if isinstance(part, bytes) else part
+                           for part in (o, u, oe, ue, permissions, perms)))
+    encrypt_number = len(objects)
+    file_id = hashlib.md5(b"pdf-password-aes.pdf").hexdigest().encode()
+    info = b"<< /Title <%s> /Author <%s> >>" % (encrypt(b"Locked Tight").hex().encode(), encrypt(b"Ada Mariner").hex().encode())
+    write_pdf(OUT / "pdf-password-aes.pdf", objects, info, b" /Encrypt %d 0 R /ID [<%s> <%s>]" % (encrypt_number, file_id, file_id))
+
+
+def broken_pdfs():
+    """Damaged PDFs, which must never hang the import or the reader: the 12-page book cut off halfway,
+    with no cross-reference table or trailer, and a PDF header followed by junk."""
+    whole = (OUT / "pdf-book.pdf").read_bytes()
+    (OUT / "pdf-truncated.pdf").write_bytes(whole[: len(whole) // 2])
+    (OUT / "pdf-garbage.pdf").write_bytes(b"%PDF-1.7\n" + random.Random(62).randbytes(64 * 1024))
+    # Four pages, the last of which isn't a page at all: the reader shows "This page could not be
+    # displayed" there, and the other three as usual. (A lost page in the middle makes PDF.js count
+    # the pages only up to it.)
+    objects = book_pdf_objects(4, b"Lost Page")
+    objects[8] = b"null"
+    write_pdf(OUT / "pdf-lost-page.pdf", objects, b"<< /Title (Lost Page) >>")
+
+
 def measure_text_pdf(path, pages, rng):
     """A long text PDF: 40 lines of Times on each page."""
     contents = []
@@ -1079,6 +1220,12 @@ def main():
     scan_pdfs()
     astral_pdf()
     dense_pdf()
+    # Phase 6: the rest of the PDF set.
+    mixed_sizes_pdf()
+    rotated_pdf()
+    forms_pdf()
+    aes_password_pdf()
+    broken_pdfs()
 
 
 if __name__ == "__main__":

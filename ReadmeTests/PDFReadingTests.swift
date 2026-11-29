@@ -556,6 +556,111 @@ private func fixture(_ name: String) throws -> URL {
         #expect(result?["shownAsSuch"] == 1)
     }
 
+    // MARK: The rest of the PDF set (Phase 6.1)
+
+    /// What each page on show is: its text, its frame's width over its height, and whether it says
+    /// it couldn't be displayed.
+    private struct Shown: Decodable, Equatable {
+        var text: String
+        var aspect: Double
+        var error: Bool
+    }
+
+    private func shown() async throws -> [Shown] {
+        try await view.call("""
+            const fxl = document.querySelector('foliate-view').renderer
+            await fxl.rendered
+            return fxl.getContents().map(({ doc }) => {
+                const { width, height } = doc.defaultView.frameElement.getBoundingClientRect()
+                return {
+                    text: doc.querySelector('.textLayer')?.textContent ?? '',
+                    aspect: width / height,
+                    error: !!doc.querySelector('.readme-page-error'),
+                }
+            })
+            """, as: [Shown].self) ?? []
+    }
+
+    /// `/Rotate 90` turns a portrait page into a landscape one on screen, its words running across.
+    @Test func aRotatedPageIsShownUpright() async throws {
+        _ = try await open("pdf-rotated.pdf", columns: 1)
+        let aspect = try #require(await view.info()?.pageAspect)
+        #expect(abs(aspect - 792.0 / 612.0) < 0.001)
+        let page = try #require(try await shown().first)
+        #expect(abs(page.aspect - 792.0 / 612.0) < 0.01)
+        #expect(page.text.contains("Sheet 1, turned upright"))
+        // The long line is laid out across the page, as it's read, not up it.
+        let line = try await view.call("""
+            const [{ doc }] = document.querySelector('foliate-view').renderer.getContents()
+            const span = [...doc.querySelectorAll('.textLayer span')].find(span => span.textContent.startsWith('The tide'))
+            const { width, height } = span.getBoundingClientRect()
+            const layer = doc.querySelector('.textLayer').getBoundingClientRect()
+            return [width, height, layer.width / layer.height]
+            """, as: [Double].self) ?? []
+        #expect(line.count == 3 && line[0] > 5 * line[1])
+        // And the layer of words lies over the page as drawn, landscape too.
+        #expect(line.count == 3 && abs(line[2] - 792.0 / 612.0) < 0.01)
+    }
+
+    /// Portrait, landscape and a double-width page: each keeps its own shape in the spreads, and
+    /// every page is shown once, in order.
+    @Test func pagesOfDifferentSizesKeepTheirShapes() async throws {
+        _ = try await open("pdf-mixed-sizes.pdf")
+        var pages: [Shown] = []
+        repeat {
+            pages += try await shown()
+        } while await view.next() != nil
+        let sheets = pages.compactMap { $0.text.firstMatch(of: /Sheet (\d+),/).flatMap { Int($0.1) } }
+        #expect(sheets == [1, 2, 3, 4, 5, 6])
+        let aspects = pages.map(\.aspect)
+        let expected = [612.0 / 792, 612.0 / 792, 792.0 / 612, 1224.0 / 792, 612.0 / 792, 612.0 / 792]
+        #expect(aspects.count == expected.count)
+        for (shown, wanted) in zip(aspects, expected) { #expect(abs(shown - wanted) < 0.01) }
+    }
+
+    /// A form's fields show as filled in, drawn on the page, with nothing on it to type into.
+    @Test func aFormIsShownButNotEditable() async throws {
+        _ = try await open("pdf-forms.pdf", columns: 1)
+        struct Form: Decodable { var inputs: Int; var tickRed: Double; var darkestInName: Double }
+        let form = try #require(try await view.call("""
+            const fxl = document.querySelector('foliate-view').renderer
+            await fxl.rendered
+            const [{ doc }] = fxl.getContents()
+            const canvas = doc.querySelector('#canvas canvas')
+            const scale = canvas.width / 612
+            const context = canvas.getContext('2d')
+            // The ticked box is filled from (75, 523) to (89, 537), and the name is written from
+            // x 76 along the line at y 568, in the page's points from its bottom left.
+            const at = (x, y) => context.getImageData(Math.round(x * scale), Math.round((792 - y) * scale), 1, 1).data
+            const name = context.getImageData(Math.round(76 * scale), Math.round((792 - 584) * scale),
+                Math.round(100 * scale), Math.round(18 * scale)).data
+            let darkestInName = 255
+            for (let i = 0; i < name.length; i += 4) darkestInName = Math.min(darkestInName, name[i])
+            return {
+                inputs: doc.querySelectorAll('input, textarea, select, [contenteditable]').length,
+                tickRed: at(82, 530)[0], darkestInName,
+            }
+            """, as: Form.self))
+        #expect(form.inputs == 0)
+        #expect(form.tickRed < 80)
+        #expect(form.darkestInName < 80)
+    }
+
+    /// A page that isn't there says so in its place, and is still the end of the book; the pages
+    /// before it read as usual.
+    @Test func aLostPageSaysItCouldNotBeDisplayed() async throws {
+        let location = try await open("pdf-lost-page.pdf", columns: 1)
+        #expect(location.pageCount == 4)
+        #expect(try await shown().map(\.error) == [false])
+        let third = try #require(await view.go(toPage: 3))
+        #expect(third.page == 3)
+        #expect(try await shown().first?.text.contains("Page 3.") == true)
+        let end = try #require(await view.next())
+        #expect(end.page == 4)
+        #expect(end.isAtEnd)
+        #expect(try await shown().map(\.error) == [true])
+    }
+
     @Test func settlingAHiddenPDFFinishes() async throws {
         _ = try await open("pdf-book.pdf")
         _ = await view.next()

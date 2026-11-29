@@ -30,13 +30,21 @@ public sealed class PdfFormatTests
         }
     }
 
-    /// <summary>A user password is the web adapter's to find: the standard handler is all that's checked here.</summary>
+    /// <summary>A user password is the web adapter's to find: the standard handler is all that's checked here.
+    /// So is a damaged file, which PDF.js mends or refuses.</summary>
     [TestMethod]
     [DataRow("pdf-text.pdf")]
     [DataRow("pdf-late-header.pdf")]
     [DataRow("pdf-no-title.pdf")]
     [DataRow("pdf-owner-only.pdf")]
     [DataRow("pdf-password.pdf")]
+    [DataRow("pdf-password-aes.pdf")]
+    [DataRow("pdf-forms.pdf")]
+    [DataRow("pdf-rotated.pdf")]
+    [DataRow("pdf-mixed-sizes.pdf")]
+    [DataRow("pdf-lost-page.pdf")]
+    [DataRow("pdf-truncated.pdf")]
+    [DataRow("pdf-garbage.pdf")]
     public void TheseImport(string name) => Assert.IsNull(Verdict(Fixtures.Of(name)));
 
     [TestMethod]
