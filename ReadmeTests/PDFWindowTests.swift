@@ -83,6 +83,79 @@ private func fixture(_ name: String) throws -> URL {
         #expect(reader.location?.page == 10)
     }
 
+    // MARK: Zoom (Phase 4.2)
+
+    /// ⌘+ and ⌘− zoom a PDF a step at a time, ⌘0 goes back to fit, and fit width is there too.
+    @Test func textSizeCommandsZoomAPDF() async throws {
+        let reader = reader(width: 800, height: 1000)
+        defer { reader.window?.close() }
+        await reader.open(try fixture("pdf-book.pdf"), at: nil)
+        await reader.settled()
+        let fontSize = reader.settings.fontSize
+        #expect(reader.zoom == .fit)
+        let fit = reader.bookFrameRect
+        reader.perform(.biggerText)
+        await reader.placesKept()
+        #expect(reader.zoom.factor == 1.25)
+        #expect(reader.zoom.pans)
+        // Zoomed, the page has the desk to pan in, not just its own shape.
+        #expect(reader.bookFrameRect.width > fit.width)
+        #expect(reader.bookFrameRect.height == fit.height)
+        reader.perform(.biggerText)
+        await reader.placesKept()
+        #expect(reader.zoom.factor == 1.5)
+        reader.perform(.smallerText)
+        await reader.placesKept()
+        #expect(reader.zoom.factor == 1.25)
+        // The text size is a reflowable book's, and stays as it was.
+        #expect(reader.settings.fontSize == fontSize)
+        reader.perform(.fitPage)
+        await reader.placesKept()
+        #expect(reader.zoom == .fit)
+        #expect(reader.bookFrameRect == fit)
+        reader.perform(.fitWidth)
+        await reader.placesKept()
+        #expect(reader.zoom.factor > 1)
+        #expect(reader.zoom.pans)
+    }
+
+    /// Past fit, a turn changes the page at once with no curl, a swipe pans rather than turns, and
+    /// the next book opens at fit again.
+    @Test func aZoomedPDFTurnsWithoutTheCurlAndPans() async throws {
+        let reader = reader(width: 800, height: 1000)
+        defer { reader.window?.close() }
+        await reader.open(try fixture("pdf-book.pdf"), at: nil)
+        await reader.settled()
+        #expect(!reader.turnsWithoutCurl)
+        #expect(reader.scrollRoute(isOurWindow: true, hasSheet: false, contents: .closed) == .desk)
+        reader.perform(.biggerText)
+        await reader.placesKept()
+        #expect(reader.turnsWithoutCurl)
+        #expect(reader.scrollRoute(isOurWindow: true, hasSheet: false, contents: .closed) == .passOn)
+        #expect(try await turn(reader, .forward) == 2)
+        #expect(reader.zoom.factor == 1.25)
+
+        await reader.open(try fixture("pdf-short.pdf"), at: nil)
+        await reader.settled()
+        #expect(reader.zoom == .fit)
+        #expect(!reader.turnsWithoutCurl)
+    }
+
+    @Test func aReflowableBookDoesNotZoom() async throws {
+        let reader = reader()
+        defer { reader.window?.close() }
+        await reader.open(try fixture("long.epub"), at: nil)
+        await reader.settled()
+        let fontSize = reader.settings.fontSize
+        reader.perform(.biggerText)
+        await reader.placesKept()
+        #expect(reader.settings.fontSize > fontSize)
+        #expect(reader.zoom == .fit)
+        reader.perform(.fitWidth)
+        await reader.placesKept()
+        #expect(reader.zoom == .fit)
+    }
+
     @Test func reopeningAfterAResizeLandsOnTheSamePage() async throws {
         let first = reader(width: 800, height: 1000)
         await first.open(try fixture("pdf-book.pdf"), at: nil)

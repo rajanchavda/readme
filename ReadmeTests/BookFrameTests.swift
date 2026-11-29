@@ -39,6 +39,20 @@ import Testing
         #expect(abs(layout.frame.midX - 800) <= 1)
     }
 
+    /// Zoomed past fit, or to fit width, fixed pages have the desk's whole reading area to pan in,
+    /// as many across as at fit.
+    @Test func zoomedFixedPagesFillTheDesk() {
+        let size = CGSize(width: 1600, height: 900)
+        let fit = BookFrame(in: size, settings: ReaderSettings(), fullscreen: false, pageAspect: Self.letter)
+        let zoomed = BookFrame(
+            in: size, settings: ReaderSettings(), fullscreen: false, pageAspect: Self.letter, fillsDesk: true)
+        #expect(zoomed.frame == CGRect(x: 34, y: 34, width: 1532, height: 832))
+        #expect(zoomed.columns == fit.columns)
+        // Flowing text has no zoom, and is laid out as ever.
+        let text = BookFrame(in: size, settings: ReaderSettings(), fullscreen: false)
+        #expect(BookFrame(in: size, settings: ReaderSettings(), fullscreen: false, fillsDesk: true) == text)
+    }
+
     @Test func oneFixedPageInATallWindow() {
         let layout = BookFrame(
             in: CGSize(width: 1000, height: 1200), settings: ReaderSettings(), fullscreen: false, pageAspect: Self.letter)

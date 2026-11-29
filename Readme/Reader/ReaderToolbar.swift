@@ -18,6 +18,8 @@ final class ReaderToolbarModel {
     var isMarked = false
     /// What the open book's format offers, which decides the text controls and the time left.
     var capabilities = BookCapabilities.reflowable
+    /// How a book of fixed pages is zoomed, for its zoom buttons.
+    var zoom = PageZoom.fit
 
     @ObservationIgnored var onSettingsChange: ((ReaderSettings) -> Void)?
     @ObservationIgnored var onCommand: ((ReaderCommand) -> Void)?
@@ -62,6 +64,17 @@ struct ReaderToolbar: View {
                     .help("Bigger text")
                     .disabled(model.settings.fontSize >= ReaderCommand.fontSizes.upperBound)
             }
+            if model.capabilities.zoomsInsteadOfText {
+                Button("\u{2212}") { model.onCommand?(.smallerText) }
+                    .buttonStyle(ChromeButtonStyle())
+                    .help("Zoom out")
+                    .disabled(model.zoom.factor <= ReaderToolbar.leastZoom)
+                Button("+") { model.onCommand?(.biggerText) }
+                    .buttonStyle(ChromeButtonStyle())
+                    .help("Zoom in")
+                    .disabled(model.zoom.factor >= ReaderToolbar.mostZoom)
+                iconButton("arrow.left.and.right", help: "Fit width", command: .fitWidth)
+            }
             if model.capabilities.timeLeft, let timeLeft = model.timeLeft {
                 Text(timeLeft)
                     .opacity(0.7)
@@ -96,6 +109,10 @@ struct ReaderToolbar: View {
         .allowsHitTesting(model.isAwake)
         .ignoresSafeArea()
     }
+
+    /// The ends of the zoom, fit page and 400% (renderers/fixed.js `ZOOM_STEPS`), less a little.
+    static let leastZoom = 1.001
+    static let mostZoom = 3.999
 
     /// Fonts and line width share one menu, to keep the bar short.
     private var textMenu: some View {

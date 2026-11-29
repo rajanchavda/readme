@@ -19,8 +19,8 @@ struct KeyShortcut: Equatable {
 
 /// What the reader can ask of the window, besides turning pages. Each has a menu item and a key.
 enum ReaderCommand: CaseIterable {
-    case biggerText, smallerText, toggleTOC, toggleHighlights, toggleMarker, toggleFullscreen, showLibrary, goToStart, goToEnd,
-        goToPage, goToMarker, find, showShortcuts
+    case biggerText, smallerText, fitPage, fitWidth, toggleTOC, toggleHighlights, toggleMarker, toggleFullscreen,
+        showLibrary, goToStart, goToEnd, goToPage, goToMarker, find, showShortcuts
 
     static let fontSizes = 12.0...40.0
     static let fontSizeStep = 2.0
@@ -29,6 +29,9 @@ enum ReaderCommand: CaseIterable {
         switch self {
         case .biggerText: KeyShortcut("+", [.command])
         case .smallerText: KeyShortcut("-", [.command])
+        // As in Preview: ⌘0 fits the page, and ⌥ fits its width.
+        case .fitPage: KeyShortcut("0", [.command])
+        case .fitWidth: KeyShortcut("0", [.command, .option])
         case .toggleTOC: KeyShortcut("t", [.command])
         case .toggleHighlights: KeyShortcut("h", [.command, .shift])
         case .toggleMarker: KeyShortcut("d", [.command])
@@ -47,6 +50,8 @@ enum ReaderCommand: CaseIterable {
         switch self {
         case .biggerText: "Bigger Text"
         case .smallerText: "Smaller Text"
+        case .fitPage: "Fit Page"
+        case .fitWidth: "Fit Width"
         case .toggleTOC: "Contents"
         case .toggleHighlights: "Highlights"
         case .toggleMarker: "Mark This Page"
@@ -58,6 +63,17 @@ enum ReaderCommand: CaseIterable {
         case .goToMarker: "Go to Marker"
         case .find: "Find…"
         case .showShortcuts: "Keyboard Shortcuts"
+        }
+    }
+
+    /// The title for a book with `capabilities`: a book of fixed pages zooms where flowing text
+    /// would change size, so the text size commands are named for that.
+    func title(for capabilities: BookCapabilities) -> String {
+        guard capabilities.zoomsInsteadOfText else { return title }
+        switch self {
+        case .biggerText: return "Zoom In"
+        case .smallerText: return "Zoom Out"
+        default: return title
         }
     }
 

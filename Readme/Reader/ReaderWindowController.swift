@@ -58,7 +58,9 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
 
     /// Where the book lies on the desk now, and how many pages across.
     private func bookFrame() -> BookFrame {
-        BookFrame(in: desk.bounds.size, settings: settings, fullscreen: isFullscreen, pageAspect: pageAspect)
+        BookFrame(
+            in: desk.bounds.size, settings: settings, fullscreen: isFullscreen, pageAspect: pageAspect,
+            fillsDesk: fillsDesk)
     }
     /// Hears the library being shown, or put away.
     var onShowingLibraryChange: ((Bool) -> Void)?
@@ -135,7 +137,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     private let defaults: UserDefaults
     /// Where each book was left. Without one, books open at their start and nothing is kept.
     private let positions: PositionStore?
-    private var settings: ReaderSettings
+    private(set) var settings: ReaderSettings
     private var session: Session?
     private var layout: BookFrame
     private var isFullscreen = false
@@ -152,6 +154,20 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
 
     /// Restyles run one at a time, and those asked for while one runs are folded into the next.
     private var restyling: Task<Void, Never>?
+    /// How the open book's pages are zoomed. Only a book of fixed pages zooms; each book opens at fit.
+    private(set) var zoom = PageZoom.fit {
+        didSet { toolbarModel.zoom = zoom }
+    }
+    /// The zoom under way, which `placesKept` waits for.
+    private var zooming: Task<Void, Never>?
+    /// Fit width was asked for, and nothing since: the pages fill the desk's width.
+    private var isFitWidth = false
+    /// A zoomed book of fixed pages has the whole desk to pan in, rather than its pages' own shape,
+    /// which would leave fit width the same as fit page.
+    private var fillsDesk: Bool { pageAspect != nil && (isFitWidth || zoom.isPastFit) }
+    /// Past fit, the page changes with no curl: the curl's pictures are of whole pages, and the
+    /// reader sees only part of one.
+    var turnsWithoutCurl: Bool { zoom.pans }
     private var restyleWanted = false
     private var restyleAnimated = false
     /// Where the queued restyle goes back to, captured before the change it's for began.
@@ -360,7 +376,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         // the book's in pages.
         scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
             guard let self, let window = self.window, !self.isShowingLibrary else { return event }
-            let route = ScrollRoute(
+            let route = self.scrollRoute(
                 isOurWindow: event.window === window, hasSheet: window.attachedSheet != nil,
                 contents: self.scrollPlace(at: self.desk.convert(event.locationInWindow, from: nil)))
             switch route {
@@ -526,7 +542,13 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         // On the pages, under the turning one.
         desk.addSubview(ribbon, positioned: .below, relativeTo: curl)
         let cache = SpreadCache(visible: book)
-        let turns = TurnCoordinator(book: book, cache: cache, curl: curl)
+        let turns = TurnCoordinator(book: book, cache: cache, curl: curl, reduceMotion: { [weak self] in
+            NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || self?.turnsWithoutCurl == true
+        })
+        zooming?.cancel()
+        zooming = nil
+        zoom = .fit
+        isFitWidth = false
         desk.cancelEdgeTurn()
         session = Session(book: book, curl: curl, cache: cache, turns: turns, record: record)
         jumpsLanding = 0
@@ -563,7 +585,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
             defer { if self?.openingBook === book { self?.openingBook = nil } }
             do {
                 guard let self else { return }
-                await book.applyStyles(css: self.css(), columns: self.layout.columns, columnWidth: self.layout.columnWidth)
+                await book.applyStyles(
+                    css: self.css(), columns: self.layout.columns, columnWidth: self.layout.columnWidth, theme: self.theme)
                 var bookID = record?.id
                 if bookID == nil { bookID = await self.bookID(of: url) }
                 var saved: ReaderLocation?
@@ -603,7 +626,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
                     self.layout = self.bookFrame()
                     self.placeViews()
                     self.applyColors(animated: false)
-                    await book.applyStyles(css: self.css(), columns: self.layout.columns, columnWidth: self.layout.columnWidth)
+                    await book.applyStyles(
+                    css: self.css(), columns: self.layout.columns, columnWidth: self.layout.columnWidth, theme: self.theme)
                     guard !Task.isCancelled, self.session?.book === book else { return }
                 }
                 // The book opens on the page that holds its place, which starts before it. A place it
@@ -929,6 +953,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         await session?.turns.landed()
         await jumping?.value
         await restyling?.value
+        await zooming?.value
         await writer?.written()
     }
 
@@ -945,9 +970,17 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         if command != .showShortcuts { closeShortcuts() }
         switch command {
         case .biggerText, .smallerText:
+            if capabilities.zoomsInsteadOfText {
+                zoomBook(command == .biggerText ? .zoomIn : .zoomOut)
+                return
+            }
             var changed = settings
             changed.fontSize = ReaderCommand.fontSize(after: command, from: settings.fontSize)
             change(changed)
+        case .fitPage:
+            zoomBook(.fitPage)
+        case .fitWidth:
+            zoomBook(.fitWidth)
         case .toggleFullscreen:
             window?.toggleFullScreen(nil)
         case .showLibrary:
@@ -972,6 +1005,50 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         case .showShortcuts:
             if isShortcutsShown { closeShortcuts() } else { showShortcuts() }
         }
+    }
+
+    // MARK: Zoom
+
+    /// Zooms the open book, one step after another as the commands come, and keeps what it answers.
+    /// Past fit the book takes the whole desk, and back at fit its pages' shape again (`fillsDesk`);
+    /// fit width takes the desk first, as it's the desk's width the pages fill.
+    private func zoomBook(_ request: PageZoom.Request) {
+        guard let book = session?.book else { return }
+        let earlier = zooming
+        zooming = Task { [weak self, weak book] in
+            await earlier?.value
+            guard let self, let book, !Task.isCancelled, self.session?.book === book else { return }
+            self.isFitWidth = request == .fitWidth
+            if self.isFitWidth { await self.layOutBook(book) }
+            guard !Task.isCancelled, self.session?.book === book,
+                  var zoom = await book.setZoom(request), self.session?.book === book
+            else { return }
+            self.zoom = zoom
+            if self.bookFrame() != self.layout {
+                await self.layOutBook(book)
+                guard !Task.isCancelled, self.session?.book === book else { return }
+                // The same zoom in the book's new size, which may pan where it didn't, or not.
+                zoom = await book.setZoom(self.isFitWidth ? .fitWidth : .factor(zoom.factor)) ?? zoom
+                guard self.session?.book === book else { return }
+                self.zoom = zoom
+            }
+        }
+    }
+
+    /// Lays the book out again where `bookFrame` now puts it, and waits for it to settle there.
+    private func layOutBook(_ book: BookWebView) async {
+        layout = bookFrame()
+        placeViews()
+        applyColors(animated: false)
+        await book.applyStyles(css: css(), columns: layout.columns, columnWidth: layout.columnWidth, theme: theme)
+        await book.settle()
+    }
+
+    /// Where a scroll over the window goes. A page bigger than the window pans under it, so the
+    /// scroll goes to the web view, and never turns the page.
+    func scrollRoute(isOurWindow: Bool, hasSheet: Bool, contents: ScrollRoute.Contents) -> ScrollRoute {
+        let route = ScrollRoute(isOurWindow: isOurWindow, hasSheet: hasSheet, contents: contents)
+        return route == .desk && zoom.pans ? .passOn : route
     }
 
     // MARK: Shortcuts
@@ -1642,6 +1719,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     private(set) var loadsStarted = 0
     var book: BookWebView? { session?.book }
     var layoutColumns: Int { layout.columns }
+    /// Where the book lies on the desk. For tests.
+    var bookFrameRect: CGRect { layout.frame }
     var isShowingContents: Bool { isContentsShown }
     var isShowingPageField: Bool { isPageFieldShown }
     var isShowingHighlights: Bool { isHighlightsShown }
@@ -1725,7 +1804,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         if restyles && animated { await coverBook(session) }
         placeViews()
         if restyles {
-            await book.applyStyles(css: css, columns: layout.columns, columnWidth: layout.columnWidth)
+            await book.applyStyles(css: css, columns: layout.columns, columnWidth: layout.columnWidth, theme: theme)
         }
         // Read after the restyle, so a page turned meanwhile is kept.
         if let cfi = places.target(capture), book.currentLocation?.cfi != cfi {
@@ -1812,7 +1891,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         }
         spine.frame = layout.frame
         ribbon.frame = MarkerRibbon.frame(in: layout.frame)
-        spine.isHidden = layout.columns != 2 || (session == nil && placeholderBookID == nil)
+        // A zoomed book's pages pan, and the spine would stay put as they did.
+        spine.isHidden = layout.columns != 2 || fillsDesk || (session == nil && placeholderBookID == nil)
         placeholder.frame = layout.frame
         if isContentsShown {
             contents.frame = contentsFrame(shown: true)

@@ -15,11 +15,16 @@ struct BookCapabilities: Codable, Equatable, Sendable {
     static let reflowable = BookCapabilities(
         search: true, highlights: true, textSettings: true, zoom: false, timeLeft: true, spreads: true)
 
+    /// Whether the text size commands zoom the pages instead, as for a PDF, whose text has no size
+    /// of its own to change.
+    var zoomsInsteadOfText: Bool { zoom && !textSettings }
+
     /// Whether `command` makes sense for the book. Commands about the book as a whole, such as the
     /// contents or the marker, always do.
     func allows(_ command: ReaderCommand) -> Bool {
         switch command {
-        case .biggerText, .smallerText: textSettings
+        case .biggerText, .smallerText: textSettings || zoom
+        case .fitPage, .fitWidth: zoom
         case .find: search
         case .toggleHighlights: highlights
         default: true

@@ -635,6 +635,20 @@ final class BookWebView: NSView {
         }
     }
 
+    /// Zooms a book of fixed pages (`capabilities.zoom`): "in" or "out" a step between fit and 400%,
+    /// "fit-page", "fit-width", or a multiple of fit page. Answers how it's zoomed once the pages are
+    /// drawn; a book of flowing text stays at fit. Nil if no book is open or the page didn't answer.
+    func setZoom(_ value: PageZoom.Request) async -> PageZoom? {
+        guard isOpen else { return nil }
+        do {
+            return try await call(
+                "return await readmeBridge.setZoom(value)", arguments: ["value": value.argument], as: PageZoom.self)
+        } catch {
+            Self.log.error("Zooming failed: \(String(describing: error), privacy: .public)")
+            return nil
+        }
+    }
+
     /// foliate caps columns by the width it's given, and in a hidden window nothing else tells
     /// the page it was resized, so the bridge lays out again and holds the reader's place.
     private func scheduleRelayout() {
@@ -820,5 +834,35 @@ private final class BookWebViewDelegate: NSObject, WKNavigationDelegate, WKScrip
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         owner?.webContentProcessDied()
+    }
+}
+
+/// How a book of fixed pages is zoomed: how many times the size that fits the window its pages are
+/// drawn at, and whether that's bigger than the window, so the page pans under the wheel and turns
+/// without the curl, whose pictures are of whole pages.
+struct PageZoom: Decodable, Equatable, Sendable {
+    var factor: Double
+    var pans: Bool
+
+    static let fit = PageZoom(factor: 1, pans: false)
+
+    /// Bigger than fit page, so the book has the whole desk (`BookFrame` `fillsDesk`).
+    var isPastFit: Bool { factor > 1.001 }
+
+    /// What `BookWebView.setZoom` is asked for.
+    enum Request: Equatable, Sendable {
+        case zoomIn, zoomOut, fitPage, fitWidth
+        /// A multiple of fit page, such as the zoom already chosen, again after the book's resized.
+        case factor(Double)
+
+        var argument: String {
+            switch self {
+            case .zoomIn: "in"
+            case .zoomOut: "out"
+            case .fitPage: "fit-page"
+            case .fitWidth: "fit-width"
+            case let .factor(factor): String(factor)
+            }
+        }
     }
 }
