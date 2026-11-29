@@ -314,4 +314,56 @@ private func fixture(_ name: String) throws -> URL {
         #expect(drawn.groups == 1)
         #expect(drawn.onWords)
     }
+
+    // MARK: Search (Task 5.4)
+
+    @Test func searchFindsEveryMatchOnItsPage() async throws {
+        _ = try await open("pdf-book.pdf")
+        let outcome = try #require(await view.search("TIDE", limit: 500))
+        #expect(!outcome.isCapped)
+        // Four lines on each of the 12 sheets.
+        #expect(outcome.matches.count == 48)
+        #expect(outcome.matches.map(\.page) == (1...12).flatMap { Array(repeating: $0, count: 4) })
+        #expect(outcome.matches.allSatisfy { $0.match == "tide" })
+        #expect(outcome.matches.allSatisfy { $0.pre.hasSuffix("The ") && $0.post.hasPrefix(" came in") })
+        #expect(Set(outcome.matches.map(\.cfi)).count == 48)
+        #expect(outcome.matches[0].chapter == "Front Matter")
+        // Sheet 6 is Section 1.1's.
+        #expect(outcome.matches[20].chapter == "Section 1.1")
+    }
+
+    @Test func searchFindsWordsAcrossALineBreak() async throws {
+        _ = try await open("pdf-book.pdf")
+        let outcome = try #require(await view.search("flats. Line 2 of sheet 9", limit: 500))
+        #expect(outcome.matches.map(\.page) == [9])
+    }
+
+    @Test func searchStopsAtTheLimit() async throws {
+        _ = try await open("pdf-book.pdf")
+        let outcome = try #require(await view.search("tide", limit: 10))
+        #expect(outcome.isCapped)
+        #expect(outcome.matches.count == 10)
+    }
+
+    @Test func goingToAMatchFlashesItsWords() async throws {
+        _ = try await open("pdf-book.pdf")
+        let outcome = try #require(await view.search("tide", limit: 500))
+        try #require(outcome.matches.count > 26)
+        // The third line of sheet 7.
+        let match = outcome.matches[26]
+        #expect(match.page == 7)
+        _ = await view.go(toCFI: match.cfi)
+        await view.flash(match.cfi, color: "#4aa3df")
+        let flashing = try #require(try await view.call("return readmeBridge.flashing()", as: String.self))
+        let drawn = try await marks(flashing)
+        #expect(drawn.text == "tide")
+        #expect(drawn.onWords)
+        let line = try await view.call("""
+            \(Self.page)
+            const range = document.querySelector('foliate-view').resolveNavigation(cfi).anchor(doc)
+            return range.startContainer.parentElement.textContent
+            """, arguments: ["cfi": flashing], as: String.self)
+        #expect(line?.hasPrefix("Line 3 of sheet 7.") == true)
+        #expect(try await view.call("return readmeBridge.flashDrawn()?.fill ?? ''", as: String.self) == "#4aa3df")
+    }
 }

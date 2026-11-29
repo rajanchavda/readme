@@ -5,13 +5,15 @@
 // A PDF's pages are its own: page n is the nth page of the file, one location each, and the place
 // kept for it (the `cfi` field the app stores) is foliate's locator for that page, `epubcfi(/6/2n)`.
 
+import { searchMatcher } from '../foliate/search.js'
+import { textWalker } from '../foliate/text-walker.js'
+
 export const id = 'pdf'
 export const layout = 'fixed'
 export const extension = 'pdf'
 export const mimeType = 'application/pdf'
-// No search until Phase 5 of the PDF plan brings it, so Find is off for a PDF rather than finding nothing.
 export const capabilities = Object.freeze({
-    search: false, highlights: true, textSettings: false, zoom: true, timeLeft: false, spreads: true,
+    search: true, highlights: true, textSettings: false, zoom: true, timeLeft: false, spreads: true,
 })
 // A page's text is PDF.js's text layer, which a newer PDF.js may build differently, so a highlight
 // whose CFI no longer leads to its words is found again by them (bridge.js `anchorHighlight`).
@@ -32,6 +34,58 @@ export const sniff = bytes => {
 // What `open` rejects with for a PDF that needs a password. The apps look for it in the error's
 // message (BookWebView's `passwordProtected`), so it never changes.
 export const PASSWORD_REQUIRED = 'readme:password-required'
+
+// A search match's place: its page's locator with, as the page's id, where the words are in the
+// page's text, counted in characters other than white space (`epubcfi(/6/14[readme-words-41-4])`
+// is 4 such characters from the 42nd on page 7). foliate goes to the page by it, ignoring the id;
+// `matchRange` finds the words in the page's text layer once it's drawn. White space is left out
+// because the text layer's spaces between lines aren't the text's.
+const WORDS = /\[readme-words-(\d+)-(\d+)\]/
+const matchPlace = (index, start, length) => `epubcfi(/6/${2 * (index + 1)}[readme-words-${start}-${length}])`
+const isSpace = char => /\s/.test(char)
+const countWords = text => [...text].filter(char => !isSpace(char)).length
+
+// The page's text as a document of its own, one text node a piece and a space at each line's end,
+// for foliate's search to run over as over an EPUB section's.
+const textDocument = pieces => {
+    const doc = document.implementation.createHTMLDocument('')
+    for (const { str, hasEOL } of pieces) {
+        doc.body.append(doc.createTextNode(str))
+        if (hasEOL) doc.body.append(doc.createTextNode(' '))
+    }
+    return doc
+}
+
+// How many characters other than white space come before `range`'s start, and are in it.
+const wordsSpan = (doc, range) => {
+    const before = doc.createRange()
+    before.setStart(doc.body, 0)
+    before.setEnd(range.startContainer, range.startOffset)
+    return [countWords(before.toString()), countWords(range.toString())]
+}
+
+// The range in `root` holding `length` characters other than white space, from the `start`th on.
+const rangeOfWords = (doc, root, start, length) => {
+    const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    const range = doc.createRange()
+    let seen = 0
+    let started = false
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        for (let offset = 0; offset < node.data.length; offset++) {
+            if (isSpace(node.data[offset])) continue
+            if (seen === start) {
+                range.setStart(node, offset)
+                started = true
+            }
+            if (started && seen === start + length - 1) {
+                range.setEnd(node, offset + 1)
+                return range
+            }
+            seen++
+        }
+    }
+    return null
+}
 
 // The page index a place is on: foliate's locator for a page, `epubcfi(/6/2n)`, is page n - 1.
 const indexOfPlace = (view, cfi) => {
@@ -93,8 +147,46 @@ export const open = async file => {
             if (!Number.isInteger(index) || index < 0 || index >= count) throw new Error(`No page for ${href}`)
             return index / count
         },
-        // Search comes in Phase 5 of the PDF plan; until then `capabilities.search` keeps Find off.
-        search: async () => ({ matches: [], isCapped: false }),
+        // Every page's text, ignoring case and accents, as PDF.js reads it, page by page without
+        // drawing any. Each match is on its page and under the outline entry the page is in. Stops,
+        // with null, between pages once `isCurrent` says a newer search has started.
+        search: async (view, query, limit, isCurrent) => {
+            const matcher = searchMatcher(textWalker, {
+                defaultLocale: book.metadata?.language, matchCase: false, matchDiacritics: false, matchWholeWords: false,
+            })
+            const matches = []
+            for (let index = 0; index < count; index++) {
+                let pieces
+                try {
+                    pieces = await book.pageText(index)
+                } catch (error) {
+                    console.warn('Could not read a page\'s text', error)
+                    continue
+                }
+                if (!isCurrent()) return null
+                const doc = textDocument(pieces)
+                const chapter = view.getProgressOf(index, null)?.tocItem?.label?.trim() || null
+                for (const { range, excerpt } of matcher(doc, query)) {
+                    if (matches.length >= limit) return { matches, isCapped: true }
+                    const [start, length] = wordsSpan(doc, range)
+                    if (!length) continue
+                    matches.push({
+                        cfi: matchPlace(index, start, length),
+                        pre: excerpt.pre, match: excerpt.match, post: excerpt.post,
+                        page: index + 1, chapter,
+                    })
+                }
+            }
+            return { matches, isCapped: false }
+        },
+        // The words a search match's place leads to, in its page's text layer as drawn (`doc`), or
+        // null for any other place.
+        matchRange: (cfi, doc) => {
+            const [, start, length] = WORDS.exec(cfi ?? '') ?? []
+            const layer = doc?.querySelector('.textLayer')
+            if (start === undefined || !layer) return null
+            return rangeOfWords(doc, layer, Number(start), Number(length))
+        },
         // The width over the height of the first page, which the app lays the book out by.
         pageAspect: book.pageAspect ?? null,
     }

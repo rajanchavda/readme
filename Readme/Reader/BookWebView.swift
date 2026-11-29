@@ -560,7 +560,7 @@ final class BookWebView: NSView {
     func flash(_ cfi: String, color: String) async {
         guard isOpen else { return }
         _ = try? await call(
-            "readmeBridge.flash(cfi, color); return true", arguments: ["cfi": cfi, "color": color], as: Bool.self)
+            "await readmeBridge.flash(cfi, color); return true", arguments: ["cfi": cfi, "color": color], as: Bool.self)
     }
 
     /// The page number in the spread's corner, and its colour, as the page draws it. For tests.

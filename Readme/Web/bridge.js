@@ -443,7 +443,25 @@ const stopFlashing = cfi => {
     flashing = null
 }
 
-const flash = (cfi, color) => {
+// The words a match's place leads to, as a CFI to draw: the place itself, or, for a format whose
+// matches are found without laying their pages out (a PDF's, `matchRange`), the words in its page's
+// text as drawn, once the page on show is.
+const flashTarget = async cfi => {
+    if (!reading?.matchRange) return cfi
+    await renderer?.rendered
+    let index
+    try {
+        index = view.resolveNavigation(cfi)?.index
+    } catch {
+        return cfi
+    }
+    const doc = renderer?.contents().find(contents => contents.index === index)?.doc
+    const range = doc ? reading.matchRange(cfi, doc) : null
+    return range ? view.getCFI(index, range) : cfi
+}
+
+const flash = async (cfi, color) => {
+    cfi = await flashTarget(cfi)
     clearTimeout(flashTimer)
     if (flashing) view.deleteAnnotation({ value: flashing }).catch(error => console.warn(error))
     flashing = null

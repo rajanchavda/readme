@@ -376,6 +376,19 @@ export const makePDF = async (file, { rangeChunkSize, pageMs = PAGE_MS } = {}) =
     }))
     // Readme: for tests, which pages are kept.
     book.cachedPages = () => [...cache.keys()]
+    // Readme: a page's text as PDF.js reads it, without drawing the page: its pieces in order, each
+    // with whether a line ends after it. They're what the page's text layer is made of, so search
+    // can find words on a page that isn't on show. A page not kept ready lets go of what it read.
+    book.pageText = async index => {
+        const page = await withTimeout(pdf.getPage(index + 1), pageMs, 'page')
+        try {
+            const { items } = await page.getTextContent()
+            return items.filter(item => typeof item.str === 'string')
+                .map(({ str, hasEOL }) => ({ str, hasEOL: !!hasEOL }))
+        } finally {
+            if (!cache.has(index)) page.cleanup()
+        }
+    }
     book.isExternal = uri => /^\w+:/i.test(uri)
     book.resolveHref = async href => {
         const parsed = JSON.parse(href)
