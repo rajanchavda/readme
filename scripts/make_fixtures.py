@@ -905,6 +905,35 @@ def reading_pdfs():
     reading_pdf("pdf-short.pdf", 10, b"Ten Sheets")
 
 
+def astral_pdf():
+    """One line whose first three letters read, as text, as U+1D400 (MATHEMATICAL BOLD CAPITAL A),
+    beyond the Basic Multilingual Plane, as math PDFs' text often does: drawn as Helvetica's "A",
+    read through the font's /ToUnicode map. A search match after them must still glow on its words."""
+    cmap = (b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n"
+            b"/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n"
+            b"/CMapName /Readme-Astral def /CMapType 2 def\n"
+            b"1 begincodespacerange <00> <FF> endcodespacerange\n"
+            b"1 beginbfrange <20> <7E> <0020> endbfrange\n"
+            b"1 beginbfchar <41> <D835DC00> endbfchar\n"
+            b"endcmap CMapName currentdict /CMap defineresource pop end end")
+    objects = pdf_pages([b"BT /F1 18 Tf 72 700 Td (AAA The tide came in slowly.) Tj ET"],
+                        b"<< /Font << /F1 %d 0 R >> >>" % first_after_pages(1))
+    font = first_after_pages(1)
+    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding "
+                   b"/ToUnicode %d 0 R >>" % (font + 1))
+    objects.append(pdf_stream(cmap))
+    write_pdf(OUT / "pdf-astral.pdf", objects, b"<< /Title (Bold Letters) >>")
+
+
+def dense_pdf():
+    """One page of 150 short lines, one text item each: more than PDF.js reads into a page's text
+    layer in one go (100 items), so the layer is drawn in parts, with the same words on every line."""
+    lines = [b"BT /F1 4 Tf 72 %d Td (Row %d. The tide came in.) Tj ET" % (770 - 5 * n, n + 1) for n in range(150)]
+    objects = pdf_pages([b"\n".join(lines)], b"<< /Font << /F1 %d 0 R >> >>" % first_after_pages(1))
+    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
+    write_pdf(OUT / "pdf-dense.pdf", objects, b"<< /Title (Dense Rows) >>")
+
+
 def scan_pdf(name, pages, title, ocr=False):
     """Pages that are each one picture, as a scanner makes them, and no text: the reader says it
     has none to search or highlight (Phase 5.5). With `ocr`, each page also has the words on it as
@@ -1048,6 +1077,8 @@ def main():
     reading_pdfs()
     poster_pdf()
     scan_pdfs()
+    astral_pdf()
+    dense_pdf()
 
 
 if __name__ == "__main__":

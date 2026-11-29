@@ -371,16 +371,40 @@ private func fixture(_ name: String) throws -> URL {
 
     @Test func aScanHasNoText() async throws {
         _ = try await open("pdf-scan.pdf")
-        #expect(await view.info()?.hasText == false)
+        #expect(await view.hasText() == false)
         _ = try await open("pdf-book.pdf")
-        #expect(await view.info()?.hasText == true)
+        #expect(await view.hasText() == true)
         _ = try await open("pdf-scan-ocr.pdf")
-        #expect(await view.info()?.hasText == true)
+        #expect(await view.hasText() == true)
     }
 
     @Test func anEPUBHasText() async throws {
         _ = try await view.open(fixture("long.epub"), at: nil)
-        #expect(await view.info()?.hasText == true)
+        #expect(await view.hasText() == true)
+    }
+
+    /// Review finding: the book's details, which the window lays the book out by, don't wait on
+    /// reading its text.
+    @Test func theDetailsDoNotWaitForTheText() async throws {
+        _ = try await open("pdf-book.pdf")
+        let answer = try await view.call("""
+            document.querySelector('foliate-view').book.pageText = () => new Promise(() => {})
+            return await Promise.race([
+                Promise.resolve(readmeBridge.bookInfo()).then(() => 'answered'),
+                new Promise(resolve => setTimeout(() => resolve('waited'), 1000)),
+            ])
+            """, as: String.self)
+        #expect(answer == "answered")
+    }
+
+    /// Review finding: text that couldn't be read isn't taken for no text, so a text PDF never says
+    /// it's scanned pages.
+    @Test func textThatCantBeReadIsNotNoText() async throws {
+        _ = try await open("pdf-book.pdf")
+        _ = try await view.call(
+            "document.querySelector('foliate-view').book.pageText = async () => { throw new Error('slow') }; return true",
+            as: Bool.self)
+        #expect(await view.hasText() == nil)
     }
 
     @Test func aReadScanIsSearchedAndHighlighted() async throws {
@@ -399,5 +423,57 @@ private func fixture(_ name: String) throws -> URL {
         let drawn = try await marks(cfi)
         #expect(drawn.onWords)
         #expect(drawn.text == "harbour lights")
+    }
+
+    // MARK: Review fixes
+
+    /// Review finding: a match after characters beyond the Basic Multilingual Plane (math letters,
+    /// which take two UTF-16 units each) glows on its own words.
+    @Test func aMatchAfterLettersBeyondTheBasicPlaneFlashesItsWords() async throws {
+        _ = try await open("pdf-astral.pdf")
+        let outcome = try #require(await view.search("tide", limit: 500))
+        let match = try #require(outcome.matches.first)
+        _ = await view.go(toCFI: match.cfi)
+        await view.flash(match.cfi, color: "#4aa3df")
+        let flashing = try #require(try await view.call("return readmeBridge.flashing()", as: String.self))
+        #expect(try await marks(flashing).text == "tide")
+    }
+
+    /// Review finding: a highlight given while its page's text is drawn again, in parts, isn't moved
+    /// to the same words earlier on the page, which are drawn first.
+    @Test func aHighlightGivenWhileThePageIsDrawnStaysPut() async throws {
+        _ = try await open("pdf-dense.pdf")
+        let text = "The tide came in"
+        let cfi = try #require(try await view.call("""
+            \(Self.page)
+            const node = textOf(spans.find(span => span.textContent.startsWith('Row 140.')))
+            const range = doc.createRange()
+            range.setStart(node, node.data.indexOf(text))
+            range.setEnd(node, node.data.indexOf(text) + text.length)
+            return document.querySelector('foliate-view').getCFI(index, range)
+            """, arguments: ["text": text], as: String.self))
+        let seen = try await view.call("""
+            \(Self.page)
+            const full = spans.length
+            return await new Promise(resolve => {
+                const observer = new MutationObserver(() => {
+                    const drawn = layer.querySelectorAll('span').length
+                    if (drawn === 0 || drawn >= full) return
+                    observer.disconnect()
+                    readmeBridge.addHighlight(cfi, text).then(() => resolve(drawn))
+                })
+                observer.observe(layer, { childList: true, subtree: true })
+                fxl.setAttribute('zoom', '2')
+                setTimeout(() => resolve(-1), 5000)
+            })
+            """, arguments: ["cfi": cfi, "text": text], as: Int.self)
+        // The page was caught part drawn.
+        #expect((seen ?? -1) > 0)
+        _ = try await view.call("await document.querySelector('foliate-view').renderer.rendered; return true", as: Bool.self)
+        try? await Task.sleep(for: .milliseconds(100))
+        // Drawn where its CFI says, not moved to row 1.
+        let drawn = try await marks(cfi)
+        #expect(drawn.groups == 1)
+        #expect(drawn.onWords)
     }
 }

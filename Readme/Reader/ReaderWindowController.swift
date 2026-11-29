@@ -664,11 +664,9 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
                 if record != nil { self.showBook(animated: true) }
                 self.updateRibbon(animated: false)
                 // The book opens where it was left. If the reader marked a page elsewhere, it says so.
-                if let marker = self.bookMarker, book.currentLocation?.isMarked == false {
+                let mentionsMarker = self.bookMarker != nil && book.currentLocation?.isMarked == false
+                if let marker = self.bookMarker, mentionsMarker {
                     self.showNotice("Marker on page \(marker.page) — ⌘⇧D to go there")
-                } else if ScanNotice.shouldSay(hasText: info?.hasText, key: bookID ?? url.path) {
-                    // A scanned PDF can be read, but not searched or highlighted.
-                    self.showNotice(ScanNotice.text)
                 }
                 // Over the last spread, if that's showing, so the page never dims on its way in.
                 NSAnimationContext.runAnimationGroup({ context in
@@ -683,6 +681,13 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
                 })
                 if let here = book.currentLocation { await cache.refresh(around: here) }
                 self.rememberSpread()
+                // Asked last, as it reads the first pages' text: a scanned PDF can be read, but not
+                // searched or highlighted, which it says unless the marker's notice is showing.
+                if !mentionsMarker {
+                    let hasText = await book.hasText()
+                    guard !Task.isCancelled, self.session?.book === book else { return }
+                    if ScanNotice.shouldSay(hasText: hasText, key: bookID ?? url.path) { self.showNotice(ScanNotice.text) }
+                }
             } catch {
                 Self.log.error("Opening failed: \(String(describing: error), privacy: .public)")
                 guard !Task.isCancelled, let self, self.session?.book === book else { return }

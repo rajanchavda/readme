@@ -43,7 +43,9 @@ export const PASSWORD_REQUIRED = 'readme:password-required'
 const WORDS = /\[readme-words-(\d+)-(\d+)\]/
 const matchPlace = (index, start, length) => `epubcfi(/6/${2 * (index + 1)}[readme-words-${start}-${length}])`
 const isSpace = char => /\s/.test(char)
-const countWords = text => [...text].filter(char => !isSpace(char)).length
+// Counted in UTF-16 units, as `rangeOfWords` walks them, so a letter beyond the Basic Multilingual
+// Plane (a math letter, say) counts as the two it takes there.
+const countWords = text => text.replace(/\s+/g, '').length
 
 // The page's text as a document of its own, one text node a piece and a space at each line's end,
 // for foliate's search to run over as over an EPUB section's.
@@ -124,23 +126,30 @@ export const open = async file => {
         return label && label !== String(index + 1) ? label : null
     }
 
-    // Whether the first pages have any text. A PDF of scanned pages has none, so nothing to search or
-    // highlight; one that's been through OCR has its words as invisible text, which counts.
+    // Whether the first pages have any text: true, false, or null when a page's text couldn't be
+    // read and none was found on the others, so it can't be told. A PDF of scanned pages has none, so
+    // nothing to search or highlight; one that's been through OCR has its words as invisible text,
+    // which counts. A null is asked again next time.
     let hasText = null
     const readText = async () => {
+        let unread = false
         for (let index = 0; index < Math.min(TEXT_PAGES, count); index++) {
             try {
                 if ((await book.pageText(index)).some(({ str }) => /\S/.test(str))) return true
             } catch (error) {
                 console.warn('Could not read a page\'s text', error)
+                unread = true
             }
         }
-        return false
+        return unread ? null : false
     }
 
     return {
         book,
-        hasText: () => hasText ??= readText(),
+        hasText: () => hasText ??= readText().then(answer => {
+            if (answer === null) hasText = null
+            return answer
+        }),
         // The share of the book before the spread's first page, so the first page is 0 and the
         // last spread is below 1, as for an EPUB. `isAtEnd` says when the book is finished.
         fraction: detail => indexOf(detail) / count,

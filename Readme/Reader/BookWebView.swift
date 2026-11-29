@@ -586,8 +586,6 @@ final class BookWebView: NSView {
         /// For a book of fixed pages (a PDF), its first page's width over its height, which the
         /// window sizes the book by. Nil for flowing text.
         var pageAspect: Double? = nil
-        /// False for a book with no text to search or highlight, such as a PDF of scanned pages.
-        var hasText: Bool? = nil
     }
 
     /// Every page's printed label, in order, for Go to Page, or nil when the book's pages have none.
@@ -599,11 +597,18 @@ final class BookWebView: NSView {
     func info() async -> Info? {
         guard isOpen else { return nil }
         do {
-            return try await call("return await readmeBridge.bookInfo()", as: Info.self)
+            return try await call("return readmeBridge.bookInfo()", as: Info.self)
         } catch {
             Self.log.error("Reading the book's details failed: \(String(describing: error), privacy: .public)")
             return nil
         }
+    }
+
+    /// Whether the book has any text to search or highlight: false for a PDF of scanned pages, nil
+    /// when it couldn't be told. It reads the first pages' text, so it's asked once the book is laid out.
+    func hasText() async -> Bool? {
+        guard isOpen else { return nil }
+        return try? await call("return await readmeBridge.hasText()", as: Bool?.self) ?? nil
     }
 
     /// The cover image as the book holds it, in whatever format that is, or nil if it has none or it

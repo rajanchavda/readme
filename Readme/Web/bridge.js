@@ -410,6 +410,20 @@ const anchorHighlight = cfi => {
 
 const drawHighlight = cfi => view.addAnnotation({ value: anchorHighlight(cfi) })
 
+// Before highlights the app gives are found again by their words, the pages on show are let finish
+// drawing: a page's text is drawn in parts, and a part could hold the same words earlier on the page,
+// which a highlight would be moved to for good. Highlights drawn as a page finishes (the
+// `create-overlay` listener) don't wait, as that's part of the drawing.
+const TEXT_DRAWN_TRIES = 10
+const textDrawn = async () => {
+    if (!format?.findsHighlightsByText || !renderer) return
+    for (let tries = 0; tries < TEXT_DRAWN_TRIES; tries++) {
+        const drawing = renderer.rendered
+        await drawing
+        if (drawing === renderer.rendered) return
+    }
+}
+
 // Search, by the format's rules (see formats/epub.js `search`). A newer search stops an older one
 // between sections. It never moves the book or marks the page.
 let searchGeneration = 0
@@ -767,9 +781,11 @@ const infoOf = (book, format, rules) => {
         pageAspect: finite(rules?.pageAspect, NaN) > 0 ? rules.pageAspect : null,
     }
 }
-// With whether the book has any text to search or highlight, which a format that can be without
-// (a PDF of scanned pages) says by its `hasText`.
-const bookInfo = async () => ({ ...infoOf(book, format, reading), hasText: await (reading?.hasText?.() ?? true) })
+const bookInfo = () => infoOf(book, format, reading)
+// Whether the book has any text to search or highlight: false for a format that can be without and
+// is (a PDF of scanned pages, by its `hasText`), null when that couldn't be told. It may read pages'
+// text, so the app asks once the book is laid out, apart from bookInfo().
+const hasText = async () => reading ? await (reading.hasText?.() ?? true) : null
 
 // The cover as base64, or null for a book that has none or whose cover can't be read.
 const coverOf = async book => {
@@ -803,6 +819,7 @@ globalThis.readmeBridge = {
     open,
     details,
     bookInfo,
+    hasText,
     cover: coverBase64,
     currentDocument,
     location,
@@ -829,6 +846,7 @@ globalThis.readmeBridge = {
     toc: tocEntries,
     // Replaces what's drawn with `cfis`, in `color`.
     setHighlights: async (cfis, color, texts) => {
+        await textDrawn()
         const removed = [...highlights].filter(cfi => !cfis.includes(cfi))
         highlights.clear()
         highlightTexts.clear()
@@ -856,6 +874,7 @@ globalThis.readmeBridge = {
     },
     // `text` is the words it was made on.
     addHighlight: async (cfi, text) => {
+        await textDrawn()
         stopFlashing(cfi)
         highlights.add(cfi)
         if (typeof text === 'string') highlightTexts.set(cfi, text)

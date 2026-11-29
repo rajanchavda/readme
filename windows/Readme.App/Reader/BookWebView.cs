@@ -433,14 +433,16 @@ public sealed class BookWebView
         catch (Exception error) when (error is BookWebViewException or TimeoutException) { return BookCapabilities.Reflowable; }
     }
 
-    /// <summary>False for a book with no text to search or highlight, such as a PDF of scanned pages; null if it doesn't say.</summary>
+    /// <summary>
+    /// False for a book with no text to search or highlight, such as a PDF of scanned pages; null when
+    /// it couldn't be told. It reads the first pages' text, so it's asked once the book is laid out.
+    /// </summary>
     public async Task<bool?> HasTextAsync()
     {
         try
         {
-            var info = await CallAsync("readmeBridge.bookInfo()");
-            return info.TryGetProperty("hasText", out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False
-                ? value.GetBoolean() : null;
+            var value = await CallAsync("readmeBridge.hasText()");
+            return value.ValueKind is JsonValueKind.True or JsonValueKind.False ? value.GetBoolean() : null;
         }
         catch (Exception error) when (error is BookWebViewException or TimeoutException) { return null; }
     }
