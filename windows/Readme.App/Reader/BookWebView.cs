@@ -85,9 +85,16 @@ public sealed class BookWebView
     public event Action<SelectionInfo?>? SelectionChanged;
     /// <summary>A click on a highlight, with its box in the view.</summary>
     public event Action<string, Box>? HighlightClicked;
+    /// <summary>
+    /// The page found a highlight's words away from its CFI (a PDF's text laid out differently by a
+    /// newer PDF.js, say) and drew it there: the CFI it had and the one to keep.
+    /// </summary>
+    public event Action<string, string>? HighlightMoved;
 
     /// <summary>The highlights drawn, and their colour, as last set.</summary>
     public IReadOnlyList<string> HighlightCfis { get; private set; } = [];
+    /// <summary>The words each highlight was made on, by CFI, so the page can find one again by them.</summary>
+    public IReadOnlyDictionary<string, string> HighlightTexts { get; private set; } = new Dictionary<string, string>();
     public string HighlightColor { get; private set; } = "";
 
     /// <summary>
@@ -180,6 +187,7 @@ public sealed class BookWebView
         CurrentLocation = null;
         // A new page has none drawn.
         HighlightCfis = [];
+        HighlightTexts = new Dictionary<string, string>();
         if (!System.IO.File.Exists(file)) throw new BookWebViewException("The book's file can't be read");
         await LoadReaderAsync();
         if (generation != _openGeneration) throw new OperationCanceledException();
@@ -282,23 +290,31 @@ public sealed class BookWebView
     /// <summary>The words at <paramref name="cfi"/> glow for a moment in <paramref name="color"/>.</summary>
     public Task FlashAsync(string cfi, string color) => TryAsync($"readmeBridge.flash({Js(cfi)}, {Js(color)})");
 
-    /// <summary>Draws exactly <paramref name="cfis"/> as highlights, in <paramref name="color"/>.</summary>
-    public async Task SetHighlightsAsync(IReadOnlyList<string> cfis, string color)
+    /// <summary>
+    /// Draws exactly <paramref name="cfis"/> as highlights, in <paramref name="color"/>.
+    /// <paramref name="texts"/> are their words, by CFI.
+    /// </summary>
+    public async Task SetHighlightsAsync(IReadOnlyList<string> cfis, string color, IReadOnlyDictionary<string, string>? texts = null)
     {
         HighlightCfis = cfis;
+        HighlightTexts = (texts ?? new Dictionary<string, string>())
+            .Where(pair => cfis.Contains(pair.Key)).ToDictionary(pair => pair.Key, pair => pair.Value);
         HighlightColor = color;
-        if (IsOpen) await TryAsync($"readmeBridge.setHighlights({Js(cfis)}, {Js(color)})");
+        if (IsOpen) await TryAsync($"readmeBridge.setHighlights({Js(cfis)}, {Js(color)}, {Js(HighlightTexts)})");
     }
 
-    public async Task AddHighlightAsync(string cfi)
+    /// <summary>Draws a highlight on <paramref name="cfi"/>, made on the words <paramref name="text"/>.</summary>
+    public async Task AddHighlightAsync(string cfi, string? text = null)
     {
         HighlightCfis = [.. HighlightCfis.Where(c => c != cfi), cfi];
-        await TryAsync($"readmeBridge.addHighlight({Js(cfi)})");
+        if (text != null) HighlightTexts = new Dictionary<string, string>(HighlightTexts) { [cfi] = text };
+        await TryAsync($"readmeBridge.addHighlight({Js(cfi)}, {Js(text)})");
     }
 
     public async Task RemoveHighlightAsync(string cfi)
     {
         HighlightCfis = [.. HighlightCfis.Where(c => c != cfi)];
+        HighlightTexts = HighlightTexts.Where(pair => pair.Key != cfi).ToDictionary(pair => pair.Key, pair => pair.Value);
         await TryAsync($"readmeBridge.removeHighlight({Js(cfi)})");
     }
 
@@ -669,7 +685,27 @@ public sealed class BookWebView
                 if (message.TryGetProperty("cfi", out var cfi) && cfi.GetString() is { } value && Rect(message) is { } rect)
                     HighlightClicked?.Invoke(value, rect);
                 break;
+            case "highlight-moved":
+                if (message.TryGetProperty("cfi", out var from) && from.ValueKind == JsonValueKind.String
+                    && message.TryGetProperty("to", out var to) && to.ValueKind == JsonValueKind.String)
+                    MovedHighlight(from.GetString()!, to.GetString()!);
+                break;
         }
+    }
+
+    void MovedHighlight(string from, string to)
+    {
+        if (!HighlightCfis.Contains(from)) return;
+        HighlightCfis = HighlightCfis.Contains(to)
+            ? [.. HighlightCfis.Where(c => c != from)]
+            : [.. HighlightCfis.Select(c => c == from ? to : c)];
+        if (HighlightTexts.TryGetValue(from, out var text))
+        {
+            var texts = HighlightTexts.Where(pair => pair.Key != from).ToDictionary(pair => pair.Key, pair => pair.Value);
+            texts[to] = text;
+            HighlightTexts = texts;
+        }
+        HighlightMoved?.Invoke(from, to);
     }
 
     static Box? Rect(JsonElement message)

@@ -47,6 +47,8 @@ let queue = Promise.resolve()
 // The highlights drawn on the book, by CFI, and the colour they're drawn in.
 const highlights = new Set()
 let highlightColor = '#f2c744'
+// The words each highlight was made on, by CFI, for finding it again (see `anchorHighlight`).
+const highlightTexts = new Map()
 // The reading marker: a point CFI at the start of the spread the reader marked, or null.
 let marker = null
 
@@ -344,6 +346,70 @@ const setLayout = async (css, columns, width, theme) => {
     showPageNumber()
 }
 
+// A highlight's words without their spacing, which a selection and a range give differently.
+const wordsOf = text => text.replace(/\s+/g, '')
+
+// The first place `text` is in `doc`, spacing aside, as a range, or null.
+const findWords = (doc, text) => {
+    const wanted = wordsOf(text)
+    if (!wanted || !doc.body) return null
+    const nodes = []
+    const starts = []
+    let words = ''
+    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        for (let offset = 0; offset < node.data.length; offset++) {
+            if (/\s/.test(node.data[offset])) continue
+            nodes.push(node)
+            starts.push(offset)
+            words += node.data[offset]
+        }
+    }
+    const at = words.indexOf(wanted)
+    if (at < 0) return null
+    const last = at + wanted.length - 1
+    const range = doc.createRange()
+    range.setStart(nodes[at], starts[at])
+    range.setEnd(nodes[last], starts[last] + 1)
+    return range
+}
+
+// The CFI to draw a highlight at. A format whose text can be laid out anew (`findsHighlightsByText`:
+// a PDF's text layer, which a newer PDF.js may build differently) has a highlight whose CFI no longer
+// leads to its words found again by them on the same page, the first place they're on it, and the
+// app told, to keep the new CFI. Until the page's text is there, or when the words aren't on it, the
+// highlight stays where its CFI says.
+const anchorHighlight = cfi => {
+    const text = highlightTexts.get(cfi)
+    if (!text || !format?.findsHighlightsByText) return cfi
+    let resolved
+    try {
+        resolved = view.resolveNavigation(cfi)
+    } catch {
+        return cfi
+    }
+    const doc = renderer?.contents().find(({ index }) => index === resolved?.index)?.doc
+    if (!doc) return cfi
+    try {
+        if (wordsOf(resolved.anchor(doc)?.toString() ?? '') === wordsOf(text)) return cfi
+    } catch {
+        // The CFI leads nowhere on the page.
+    }
+    const found = findWords(doc, text)
+    if (!found) return cfi
+    const to = view.getCFI(resolved.index, found)
+    if (to === cfi) return cfi
+    highlights.delete(cfi)
+    highlights.add(to)
+    highlightTexts.delete(cfi)
+    highlightTexts.set(to, text)
+    view.deleteAnnotation({ value: cfi }).catch(error => console.warn(error))
+    postToApp({ type: 'highlight-moved', cfi, to })
+    return to
+}
+
+const drawHighlight = cfi => view.addAnnotation({ value: anchorHighlight(cfi) })
+
 // Search, by the format's rules (see formats/epub.js `search`). A newer search stops an older one
 // between sections. It never moves the book or marks the page.
 let searchGeneration = 0
@@ -582,8 +648,8 @@ const open = async (url, cfi, css, columns, width, theme) => {
     })
     // Also when a PDF page's text is made anew, with `waits` for the renderer's `rendered` to wait on.
     view.addEventListener('create-overlay', ({ detail: { waits } }) => {
-        for (const cfi of highlights) {
-            const drawn = view.addAnnotation({ value: cfi }).catch(error => console.warn(error))
+        for (const cfi of [...highlights]) {
+            const drawn = drawHighlight(cfi).catch(error => console.warn(error))
             waits?.push(drawn)
         }
     })
@@ -742,15 +808,19 @@ globalThis.readmeBridge = {
     goToEnd: () => navigate(() => goToEdge(true)),
     toc: tocEntries,
     // Replaces what's drawn with `cfis`, in `color`.
-    setHighlights: async (cfis, color) => {
+    setHighlights: async (cfis, color, texts) => {
         const removed = [...highlights].filter(cfi => !cfis.includes(cfi))
         highlights.clear()
-        for (const cfi of cfis) highlights.add(cfi)
+        highlightTexts.clear()
+        for (const cfi of cfis) {
+            highlights.add(cfi)
+            if (typeof texts?.[cfi] === 'string') highlightTexts.set(cfi, texts[cfi])
+        }
         if (highlights.has(flashing)) stopFlashing(flashing)
         highlightColor = color
         // The old ones are redrawn too, for the new colour.
         for (const cfi of removed) await view.deleteAnnotation({ value: cfi }).catch(error => console.warn(error))
-        for (const cfi of cfis) await view.addAnnotation({ value: cfi }).catch(error => console.warn(error))
+        for (const cfi of cfis) await drawHighlight(cfi).catch(error => console.warn(error))
     },
     // Sets the reading marker at the start of `cfi`, or takes it away with null, and answers with the
     // point kept and whether the spread on show now holds it. That's the app's to note, so it isn't
@@ -764,13 +834,16 @@ globalThis.readmeBridge = {
         }
         return { cfi: marker, isMarked: current?.isMarked ?? false }
     },
-    addHighlight: async cfi => {
+    // `text` is the words it was made on.
+    addHighlight: async (cfi, text) => {
         stopFlashing(cfi)
         highlights.add(cfi)
-        await view.addAnnotation({ value: cfi })
+        if (typeof text === 'string') highlightTexts.set(cfi, text)
+        await drawHighlight(cfi)
     },
     removeHighlight: async cfi => {
         highlights.delete(cfi)
+        highlightTexts.delete(cfi)
         await view.deleteAnnotation({ value: cfi })
     },
     clearSelection: () => view.deselect(),

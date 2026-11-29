@@ -114,6 +114,7 @@ public sealed partial class ReaderView
         _bar.Pressed += PressedBar;
         _book.SelectionChanged += SelectionChanged;
         _book.HighlightClicked += HighlightClicked;
+        _book.HighlightMoved += HighlightMoved;
     }
 
     /// <summary>A new book, or none: the tools are put away, and nothing of the last book's is kept.</summary>
@@ -140,7 +141,7 @@ public sealed partial class ReaderView
         var marks = _library.Highlights.Highlights(bookId).ToList();
         if (!current()) return;
         _bookHighlights = marks;
-        await _book.SetHighlightsAsync(marks.Select(m => m.Cfi).ToList(), ToolColors.Highlight(Theme));
+        await _book.SetHighlightsAsync(marks.Select(m => m.Cfi).ToList(), ToolColors.Highlight(Theme), TextsOf(marks));
         if (!current()) return;
         var marker = _library.Markers.Marker(bookId);
         _bookMarker = marker;
@@ -548,7 +549,7 @@ public sealed partial class ReaderView
         async Task Run()
         {
             _library.Highlights.Add(highlight, id);
-            await _book.AddHighlightAsync(info.Cfi);
+            await _book.AddHighlightAsync(info.Cfi, info.Text);
             await _book.ClearSelectionAsync();
             HighlightsChanged(id);
         }
@@ -568,6 +569,22 @@ public sealed partial class ReaderView
             if (wasSelected) await _book.ClearSelectionAsync();
             HighlightsChanged(id);
         }
+    }
+
+    /// <summary>Each highlight's words, by CFI, so the page can find one again by them.</summary>
+    static Dictionary<string, string> TextsOf(IEnumerable<Highlight> marks)
+    {
+        var texts = new Dictionary<string, string>();
+        foreach (var mark in marks) texts.TryAdd(mark.Cfi, mark.Text);
+        return texts;
+    }
+
+    /// <summary>The page found a highlight's words away from its CFI and drew it there: that's kept.</summary>
+    void HighlightMoved(string from, string to)
+    {
+        if (BookId is not { } id) return;
+        _library.Highlights.Move(from, to, id);
+        HighlightsChanged(id);
     }
 
     /// <summary>Reads the book's highlights again, for the sidebar and the picture of the spread.</summary>
@@ -596,7 +613,7 @@ public sealed partial class ReaderView
         _ = Recolor();
         async Task Recolor()
         {
-            await _book.SetHighlightsAsync(_book.HighlightCfis, color);
+            await _book.SetHighlightsAsync(_book.HighlightCfis, color, _book.HighlightTexts);
             RefreshSpreads();
         }
     }

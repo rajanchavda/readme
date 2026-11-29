@@ -600,7 +600,13 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
                     let marks = await store.highlights(bookID: bookID)
                     guard !Task.isCancelled, self.session?.book === book else { return }
                     self.bookHighlights = marks
-                    await book.setHighlights(marks.map(\.cfi), color: Self.highlightColor(self.theme))
+                    // Set here, as the session learns the book's ID only once it's open, and a
+                    // highlight can move as the book opens.
+                    book.onHighlightMoved = { [weak self, weak book] from, to in
+                        guard let self, let book, self.session?.book === book else { return }
+                        self.highlightMoved(from: from, to: to, bookID: bookID, in: book)
+                    }
+                    await book.setHighlights(marks.map(\.cfi), texts: Self.texts(of: marks), color: Self.highlightColor(self.theme))
                 }
                 if let bookID, let store = self.library?.markers {
                     let marker = await store.marker(bookID: bookID)
@@ -1523,7 +1529,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
             cfi: info.cfi, text: info.text, chapterTitle: info.chapterTitle, fraction: info.fraction)
         Task { [weak self] in
             await store.add(highlight, bookID: bookID)
-            await session.book.addHighlight(info.cfi)
+            await session.book.addHighlight(info.cfi, text: info.text)
             await session.book.clearSelection()
             await self?.highlightsChanged(bookID: bookID, in: session.book)
         }
@@ -1536,6 +1542,21 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
             await store.remove(id: highlight.id, bookID: bookID)
             await session.book.removeHighlight(highlight.cfi)
             await self?.highlightsChanged(bookID: bookID, in: session.book)
+        }
+    }
+
+    /// Each highlight's words, by CFI, so the page can find one again by them.
+    static func texts(of marks: [Highlight]) -> [String: String] {
+        Dictionary(marks.map { ($0.cfi, $0.text) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// The page found a highlight's words away from its CFI and drew it there: that's kept.
+    private func highlightMoved(from: String, to: String, bookID: String, in book: BookWebView) {
+        guard let store = highlightStore else { return }
+        if let place = bookHighlights.firstIndex(where: { $0.cfi == from }) { bookHighlights[place].cfi = to }
+        Task { [weak self] in
+            await store.move(from: from, to: to, bookID: bookID)
+            await self?.highlightsChanged(bookID: bookID, in: book)
         }
     }
 
@@ -1556,7 +1577,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         let color = Self.highlightColor(theme)
         guard color != book.highlightColor else { return }
         Task { [weak self] in
-            await book.setHighlights(book.highlightCFIs, color: color)
+            await book.setHighlights(book.highlightCFIs, texts: book.highlightTexts, color: color)
             guard let self, self.session?.book === book, let here = book.currentLocation else { return }
             await self.session?.cache.refresh(around: here)
         }

@@ -212,6 +212,98 @@ private func fixture(_ name: String) throws -> URL {
         #expect(back.onWords)
     }
 
+    // MARK: Re-anchoring (Task 5.3)
+
+    /// The CFI of `words` on the line of the page on show that starts "Line `line` of sheet".
+    private func cfi(line: Int, words: String) async throws -> String {
+        try #require(try await view.call("""
+            \(Self.page)
+            const node = textOf(spans.find(span => span.textContent.startsWith(`Line ${line} of sheet`)))
+            const range = doc.createRange()
+            range.setStart(node, node.data.indexOf(words))
+            range.setEnd(node, node.data.indexOf(words) + words.length)
+            return document.querySelector('foliate-view').getCFI(index, range)
+            """, arguments: ["line": line, "words": words], as: String.self))
+    }
+
+    private func moves() -> () -> [(from: String, to: String)] {
+        var heard: [(from: String, to: String)] = []
+        view.onHighlightMoved = { heard.append(($0, $1)) }
+        return { heard }
+    }
+
+    @Test func aHighlightOnOtherWordsIsFoundByItsText() async throws {
+        _ = try await open("pdf-book.pdf", at: "epubcfi(/6/6)")
+        let info = try await selected()
+        await view.clearSelection()
+        let elsewhere = try await cfi(line: 4, words: "Line 4")
+        let heard = moves()
+        await view.setHighlights([elsewhere], texts: [elsewhere: info.text], color: "#f2c744")
+        await waitFor { !heard().isEmpty }
+        let moved = try #require(heard().first)
+        #expect(moved.from == elsewhere)
+        let drawn = try await marks(moved.to)
+        #expect(drawn.groups == 1)
+        #expect(drawn.onWords)
+        #expect(drawn.text.filter { !$0.isWhitespace } == info.text.filter { !$0.isWhitespace })
+        #expect(view.highlightCFIs == [moved.to])
+    }
+
+    @Test func aHighlightWhosePlaceIsGoneIsFoundByItsText() async throws {
+        _ = try await open("pdf-book.pdf")
+        let text = "came in slowly"
+        let real = try await cfi(line: 3, words: text)
+        // The same page, but a span past the last.
+        let gone = real.replacingOccurrences(
+            of: #"!/4/4/\d+"#, with: "!/4/4/900", options: .regularExpression)
+        #expect(gone != real)
+        let heard = moves()
+        await view.setHighlights([gone], texts: [gone: text], color: "#f2c744")
+        await waitFor { !heard().isEmpty }
+        let moved = try #require(heard().first)
+        #expect(moved.from == gone)
+        let drawn = try await marks(moved.to)
+        #expect(drawn.onWords)
+        #expect(drawn.text == text)
+    }
+
+    @Test func aHighlightOnItsWordsStaysPut() async throws {
+        _ = try await open("pdf-book.pdf")
+        let info = try await selected()
+        await view.clearSelection()
+        let heard = moves()
+        await view.setHighlights([info.cfi], texts: [info.cfi: info.text], color: "#f2c744")
+        try await zoom("2")
+        #expect(heard().isEmpty)
+        #expect(try await marks(info.cfi).onWords)
+    }
+
+    @Test func aHighlightWhoseWordsAreNotOnThePageStaysPut() async throws {
+        _ = try await open("pdf-book.pdf")
+        let elsewhere = try await cfi(line: 2, words: "Line 2")
+        let heard = moves()
+        await view.setHighlights([elsewhere], texts: [elsewhere: "words from another book"], color: "#f2c744")
+        try await zoom("2")
+        #expect(heard().isEmpty)
+        #expect(try await marks(elsewhere).groups == 1)
+    }
+
+    /// Review focus 4 of the PDF plan.
+    @Test func aHighlightMadeAtFitIsOnItsWordsAtTwiceInNight() async throws {
+        _ = try await open("pdf-book.pdf")
+        let info = try await selected()
+        await view.clearSelection()
+        await view.setHighlights([info.cfi], texts: [info.cfi: info.text], color: "#3a6ea5")
+        _ = try await open("pdf-book.pdf", theme: .night)
+        try await zoom("2")
+        let drawn = try await marks(info.cfi)
+        #expect(drawn.groups == 1)
+        #expect(drawn.onWords)
+        let fill = try await view.call(
+            "\(Self.page)\nreturn overlayer.element.querySelector('g')?.getAttribute('fill') ?? ''", as: String.self)
+        #expect(fill == "#3a6ea5")
+    }
+
     @Test func highlightsGivenBeforeOpenAreDrawnOnTheirWords() async throws {
         _ = try await open("pdf-book.pdf")
         let cfi = try await selected().cfi

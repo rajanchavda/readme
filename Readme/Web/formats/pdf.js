@@ -13,6 +13,9 @@ export const mimeType = 'application/pdf'
 export const capabilities = Object.freeze({
     search: false, highlights: true, textSettings: false, zoom: true, timeLeft: false, spreads: true,
 })
+// A page's text is PDF.js's text layer, which a newer PDF.js may build differently, so a highlight
+// whose CFI no longer leads to its words is found again by them (bridge.js `anchorHighlight`).
+export const findsHighlightsByText = true
 // PDF.js asks for the parts of the file it needs, so a big PDF is never read whole (see bookfile.js).
 export const readsInRanges = true
 
