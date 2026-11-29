@@ -21,29 +21,54 @@ const zoomAttribute = (value, factor) => {
     return held <= MIN_ZOOM + ZOOM_SLACK ? 'fit-page' : String(held)
 }
 
-export const makeRenderer = view => ({
-    get element() { return view.renderer },
-    get atStart() { return !!view.renderer?.atStart },
-    get atEnd() { return !!view.renderer?.atEnd },
-    // Lays out and draws again now. foliate does so from a resize observer, which a hidden page runs
-    // late if at all.
-    render: () => view.renderer.render(),
-    // Settles once each page on show is drawn: its canvas, its text and its links.
-    get rendered() { return view.renderer?.rendered ?? Promise.resolve() },
-    contents: () => view.renderer?.getContents?.() ?? [],
-    // A footer cell under each page on show.
-    get feet() { return view.renderer?.feet ?? [] },
-    // A page's look is its own, so the reading styles (font, size, spacing) don't apply.
-    setStyles: () => {},
-    // Two pages a spread, the first alone on the right as in a printed book, or one at a time.
-    setColumns: columns => view.renderer.setSpread(columns >= 2 ? 'both' : 'none'),
-    goTo: target => view.renderer.goTo(target),
-    // Zooms the pages (see `zoomAttribute`) and answers, once they're drawn, how many times fit
-    // page they are and whether they're now bigger than the view, so it pans.
-    setZoom: async value => {
-        const fxl = view.renderer
-        fxl.setAttribute('zoom', zoomAttribute(value, fxl.zoomFactor))
-        await fxl.rendered
-        return { factor: fxl.zoomFactor, pans: fxl.pans }
-    },
+// A fixed page keeps its own colours, so a theme is a filter over the page (its `filter` part, the
+// iframe) and nothing else: highlights and the page number sit beside it, so keep their own colours.
+// Sepia tints white to the sepia page (#EFE0C4) and leaves black black. Night inverts, all but a
+// little, and turns the hues back round, so a red stays red.
+const THEME_FILTERS = Object.freeze({
+    sepia: 'brightness(0.794) sepia(0.51)',
+    night: 'invert(0.92) hue-rotate(180deg)',
 })
+// The ink of a page under the night filter: black inverted to 92%. The page number is drawn in it.
+const NIGHT_INK = 'rgb(235, 235, 235)'
+const themeStyle = document.createElement('style')
+document.head.append(themeStyle)
+
+export const makeRenderer = view => {
+    let theme = 'paper'
+    return {
+        get element() { return view.renderer },
+        get atStart() { return !!view.renderer?.atStart },
+        get atEnd() { return !!view.renderer?.atEnd },
+        // Lays out and draws again now. foliate does so from a resize observer, which a hidden page runs
+        // late if at all.
+        render: () => view.renderer.render(),
+        // Settles once each page on show is drawn: its canvas, its text and its links.
+        get rendered() { return view.renderer?.rendered ?? Promise.resolve() },
+        contents: () => view.renderer?.getContents?.() ?? [],
+        // A footer cell under each page on show.
+        get feet() { return view.renderer?.feet ?? [] },
+        // A page's look is its own, so the reading styles (font, size, spacing) don't apply.
+        setStyles: () => {},
+        // Two pages a spread, the first alone on the right as in a printed book, or one at a time.
+        setColumns: columns => view.renderer.setSpread(columns >= 2 ? 'both' : 'none'),
+        goTo: target => view.renderer.goTo(target),
+        // Zooms the pages (see `zoomAttribute`) and answers, once they're drawn, how many times fit
+        // page they are and whether they're now bigger than the view, so it pans.
+        setZoom: async value => {
+            const fxl = view.renderer
+            fxl.setAttribute('zoom', zoomAttribute(value, fxl.zoomFactor))
+            await fxl.rendered
+            return { factor: fxl.zoomFactor, pans: fxl.pans }
+        },
+        // 'paper', 'sepia' or 'night'. See THEME_FILTERS.
+        setTheme: name => {
+            theme = Object.hasOwn(THEME_FILTERS, name) ? name : 'paper'
+            const filter = THEME_FILTERS[theme]
+            themeStyle.textContent = filter ? `foliate-view::part(filter) { filter: ${filter}; }` : ''
+        },
+        // The colour of the ink on the page as shown, for what's drawn beside it, or null for the page's
+        // own (bridge.js then reads it from the page).
+        get inkColor() { return theme === 'night' ? NIGHT_INK : null },
+    }
+}

@@ -27,8 +27,10 @@ private func fixture(_ name: String) throws -> URL {
         window.contentView = view
     }
 
-    private func open(_ name: String, at cfi: String? = nil, columns: Int = 2) async throws -> ReaderLocation {
-        await view.applyStyles(css: "", columns: columns)
+    private func open(
+        _ name: String, at cfi: String? = nil, columns: Int = 2, theme: Theme = .paper
+    ) async throws -> ReaderLocation {
+        await view.applyStyles(css: "", columns: columns, theme: theme)
         return try await view.open(fixture(name), at: cfi)
     }
 
@@ -385,6 +387,103 @@ private func fixture(_ name: String) throws -> URL {
         #expect(abs(after.width - before.width) < 1)
         #expect(after.scrollTop == 0)
         #expect(try await sheetsShown() == [2])
+    }
+
+    // MARK: Themes and the drawing's size (Phase 4.3)
+
+    /// The filters on the page on show, on the box holding it, and on its highlights' layer, and the
+    /// page number's colour.
+    private struct Filters: Decodable {
+        var page, holder, highlights, pageNumber: String
+    }
+
+    private func filters() async throws -> Filters? {
+        try await view.call("""
+            const fxl = document.querySelector('foliate-view').renderer
+            await fxl.rendered
+            const [{ doc, overlayer }] = fxl.getContents()
+            const frame = doc.defaultView.frameElement
+            return {
+                page: getComputedStyle(frame).filter,
+                holder: getComputedStyle(frame.parentElement).filter,
+                highlights: overlayer ? getComputedStyle(overlayer.element).filter : 'no overlayer',
+                pageNumber: readmeBridge.pageLabel()?.color ?? '',
+            }
+            """, as: Filters.self)
+    }
+
+    /// The red, green and blue of a CSS colour such as `rgb(1, 2, 3)`, out of 255.
+    private func channels(_ color: String) -> [Double] {
+        color.split(whereSeparator: { !"0123456789.".contains($0) }).prefix(3).compactMap { Double($0) }
+    }
+
+    @Test func nightInvertsThePageButNotItsHighlightsOrNumber() async throws {
+        _ = try await open("pdf-book.pdf", columns: 1, theme: .night)
+        let night = try #require(try await filters())
+        #expect(night.page.contains("invert(0.92)"))
+        #expect(night.page.contains("hue-rotate(180deg)"))
+        #expect(night.holder == "none")
+        #expect(night.highlights == "none")
+        // The number sits outside the filter, so it's drawn light on the dark page itself.
+        #expect(channels(night.pageNumber).allSatisfy { $0 > 180 })
+
+        await view.applyStyles(css: "", columns: 1, theme: .sepia)
+        let sepia = try #require(try await filters())
+        #expect(sepia.page.contains("sepia("))
+        #expect(sepia.highlights == "none")
+        #expect(channels(sepia.pageNumber).allSatisfy { $0 < 80 })
+
+        await view.applyStyles(css: "", columns: 1, theme: .paper)
+        #expect(try await filters()?.page == "none")
+    }
+
+    /// The page's canvas, as drawn: its pixels, and its width on screen beside the page's.
+    private struct Drawing: Decodable {
+        var pixels, canvasWidth, shownWidth, pageWidth, devicePixelRatio: Double
+        var topBandRed: Double
+        var text: String
+    }
+
+    private func drawing() async throws -> Drawing? {
+        try await view.call("""
+            const fxl = document.querySelector('foliate-view').renderer
+            await fxl.rendered
+            const [{ doc }] = fxl.getContents()
+            const canvas = doc.querySelector('#canvas canvas')
+            const frame = doc.defaultView.frameElement
+            // A pixel near the middle of the top edge: the poster's dark band, white on a plain page.
+            const [topBandRed] = canvas.getContext('2d').getImageData(canvas.width / 2, 4, 1, 1).data
+            return {
+                pixels: canvas.width * canvas.height, canvasWidth: canvas.width,
+                shownWidth: canvas.getBoundingClientRect().width, pageWidth: frame.getBoundingClientRect().width,
+                devicePixelRatio, topBandRed, text: doc.querySelector('.textLayer').textContent,
+            }
+            """, as: Drawing.self)
+    }
+
+    @Test func aZoomedPageIsDrawnAtMostTwiceTheScreenAndSixteenMegapixels() async throws {
+        _ = try await open("pdf-book.pdf", columns: 1)
+        _ = try await setZoom(4)
+        let page = try #require(try await drawing())
+        #expect(page.pixels <= 16_800_000)
+        #expect(page.canvasWidth <= (page.pageWidth * min(page.devicePixelRatio, 2)).rounded(.up) + 1)
+        // Fewer pixels, but the same size on screen, and its text still over it.
+        #expect(abs(page.shownWidth - page.pageWidth) < 1)
+        #expect(page.text.contains("Line 1 of sheet 1."))
+    }
+
+    @Test func aPosterRendersWholeAtAnyZoom() async throws {
+        let location = try await open("pdf-poster.pdf", columns: 1)
+        #expect(location.pageCount == 1)
+        for zoom in [1.0, 4.0] {
+            _ = try await setZoom(zoom)
+            let poster = try #require(try await drawing())
+            #expect(poster.pixels <= 16_800_000)
+            #expect(abs(poster.shownWidth - poster.pageWidth) < 1)
+            #expect(poster.topBandRed < 120)
+            #expect(poster.text.contains("Poster top left"))
+            #expect(poster.text.contains("Poster bottom right"))
+        }
     }
 
     @Test func noMoreThanTwelvePagesAreKept() async throws {

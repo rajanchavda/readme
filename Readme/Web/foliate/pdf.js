@@ -59,17 +59,36 @@ const render = async (page, doc, zoom) => {
     }
 }
 
+// Readme: the most pixels one page's canvas is drawn with. Past it, a canvas costs memory and drawing
+// time a reader can't see, and WebKit can refuse it outright, leaving the page blank.
+export const MAX_CANVAS_PIXELS = 16 * 1024 * 1024
+
+// Readme: the scale a page's pixels are drawn at, for a page laid out at `zoom`: the screen's pixels,
+// but no more than two for each point, as a third is beyond the eye, and no more than
+// MAX_CANVAS_PIXELS in all, as a poster at 400% would be hundreds of millions.
+const pixelScale = (page, zoom) => {
+    const { width, height } = page.getViewport({ scale: 1 })
+    const wanted = zoom * Math.min(devicePixelRatio, 2)
+    return Math.min(wanted, Math.sqrt(MAX_CANVAS_PIXELS / Math.max(1, width * height)))
+}
+
 const renderLayers = async (page, doc, zoom, state, isCurrent) => {
+    // The page is laid out at the screen's pixels and shown at 1 / devicePixelRatio of that, as
+    // upstream does; its canvas is drawn at `pixelScale` and stretched to the same size.
     const scale = zoom * devicePixelRatio
     const viewport = page.getViewport({ scale })
+    const pixels = page.getViewport({ scale: pixelScale(page, zoom) })
 
     // the canvas must be in the `PDFDocument`'s `ownerDocument`
     // (`globalThis.document` by default); that's where the fonts are loaded
     const canvas = document.createElement('canvas')
-    canvas.height = viewport.height
-    canvas.width = viewport.width
+    canvas.height = Math.floor(pixels.height)
+    canvas.width = Math.floor(pixels.width)
+    canvas.style.width = `${viewport.width}px`
+    canvas.style.height = `${viewport.height}px`
+    canvas.style.display = 'block'
     const canvasContext = canvas.getContext('2d')
-    state.task = draw(page, { canvasContext, viewport })
+    state.task = draw(page, { canvasContext, viewport: pixels })
     await state.task.promise
     if (!isCurrent()) return
     // Readme: the scale changes only with the new canvas, so the old drawing never shows at the new

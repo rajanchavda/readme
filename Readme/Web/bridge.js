@@ -330,11 +330,14 @@ const paintMargins = () => {
     marginStyle.textContent = `foliate-view::part(filter) { background: ${color} !important; }`
 }
 
-const setLayout = async (css, columns, width) => {
+// `theme` ('paper', 'sepia' or 'night') is for a renderer of fixed pages, whose own colours can't be
+// restyled (renderers/fixed.js `setTheme`). Flowing text takes its colours from `css`.
+const setLayout = async (css, columns, width, theme) => {
     columnCount = Math.max(1, Math.trunc(finite(columns, 2)))
     columnWidth = Number.isFinite(width) && width > 0 ? width : null
     await fitColumns()
     renderer.setStyles(css ?? '')
+    renderer.setTheme?.(theme ?? 'paper')
     paintMargins()
     showPageNumber()
 }
@@ -403,8 +406,10 @@ const showPageNumber = () => {
     if (!cell || !latest) return
     for (const foot of feet) if (foot !== cell) foot.textContent = ''
     cell.textContent = reading?.pageLabel?.(latest) ?? String(pageNow())
+    // In the ink of the page as shown, which a fixed page's theme filter can change.
     const body = currentDocument()?.body
-    if (body) cell.style.color = body.ownerDocument.defaultView.getComputedStyle(body).color
+    if (renderer.inkColor) cell.style.color = renderer.inkColor
+    else if (body) cell.style.color = body.ownerDocument.defaultView.getComputedStyle(body).color
     cell.style.opacity = '0.35'
     cell.style.textAlign = 'end'
 }
@@ -491,7 +496,7 @@ const goToEdge = async atEnd => {
         await (atEnd ? view.next() : view.prev())
 }
 
-const open = async (url, cfi, css, columns, width) => {
+const open = async (url, cfi, css, columns, width, theme) => {
     // Chosen here by the first bytes, as foliate would otherwise try readers that aren't bundled.
     const opened = await openBookFile(url)
     format = opened.format
@@ -599,7 +604,7 @@ const open = async (url, cfi, css, columns, width) => {
         }
     }
     renderer.element.setAttribute('flow', 'paginated')
-    await setLayout(css, columns, width)
+    await setLayout(css, columns, width, theme)
     // foliate opens a place it can't resolve at the start, without saying so.
     let wentToCFI = !!cfi && !!view.resolveNavigation(cfi)
     try {
@@ -777,7 +782,8 @@ globalThis.readmeBridge = {
         const cell = pageNumberCell()
         return cell ? { text: cell.textContent, color: getComputedStyle(cell).color } : null
     },
-    applyStyles: (css, columns, width) => enqueue(() => holdingPlace(() => setLayout(css, columns, width))),
+    applyStyles: (css, columns, width, theme) =>
+        enqueue(() => holdingPlace(() => setLayout(css, columns, width, theme))),
     // Zooms a book of fixed pages, for `capabilities.zoom`: 'in' or 'out' a step, 'fit-page',
     // 'fit-width' or a multiple of fit page (renderers/fixed.js). Answers how many times fit page the
     // pages are and whether they're bigger than the view, so the app lets it pan and turns without

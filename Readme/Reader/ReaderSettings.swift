@@ -2,7 +2,8 @@ import Foundation
 
 enum ThemeChoice: String, Codable, CaseIterable { case auto, paper, sepia, night }
 
-enum Theme { case paper, sepia, night }
+/// The raw value is the theme's name in the reader page (bridge.js `setTheme`).
+enum Theme: String { case paper, sepia, night }
 
 enum BookFont: String, Codable, CaseIterable { case ebGaramond, literata, newYork }
 

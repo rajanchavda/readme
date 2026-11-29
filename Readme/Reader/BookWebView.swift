@@ -46,6 +46,9 @@ final class BookWebView: NSView {
     private(set) var columns = 2
     /// The width, in points, columns should have, or nil to let foliate pick. See `SpreadLayout`.
     private(set) var columnWidth: Double?
+    /// The theme, which a book of fixed pages (a PDF) is tinted or inverted for, as its own colours
+    /// can't be restyled. Flowing text takes the theme from `css`.
+    private(set) var theme = Theme.paper
     var isBookOpen: Bool { isOpen }
     let webView: WKWebView
     /// Messages the page sent that weren't the bridge's. Nothing in a book should be able to send any.
@@ -158,13 +161,14 @@ final class BookWebView: NSView {
         let location: ReaderLocation?
         do {
             location = try await call(
-                "return await readmeBridge.open(url, cfi, css, columns, columnWidth)",
+                "return await readmeBridge.open(url, cfi, css, columns, columnWidth, theme)",
                 arguments: [
                     "url": bookURL.absoluteString,
                     "cfi": cfi ?? NSNull(),
                     "css": css,
                     "columns": columns,
                     "columnWidth": columnWidth ?? NSNull(),
+                    "theme": theme.rawValue,
                 ],
                 as: ReaderLocation.self,
                 timeout: Self.openTimeout,
@@ -607,16 +611,20 @@ final class BookWebView: NSView {
     ///
     /// `columnWidth` is how wide each column should be, so that line width shows in the text. The page
     /// works out what to give foliate from its own size, and does so again when the view is resized.
-    func applyStyles(css: String, columns: Int, columnWidth: Double? = nil) async {
+    func applyStyles(css: String, columns: Int, columnWidth: Double? = nil, theme: Theme = .paper) async {
         self.css = css
         self.columns = max(1, columns)
         self.columnWidth = columnWidth
+        self.theme = theme
         guard isOpen else { return }
         let heard = relocationsHeard
         do {
             _ = try await call(
-                "await readmeBridge.applyStyles(css, columns, columnWidth)",
-                arguments: ["css": css, "columns": self.columns, "columnWidth": columnWidth ?? NSNull()],
+                "await readmeBridge.applyStyles(css, columns, columnWidth, theme)",
+                arguments: [
+                    "css": css, "columns": self.columns, "columnWidth": columnWidth ?? NSNull(),
+                    "theme": theme.rawValue,
+                ],
                 as: Bool.self)
             let location = try await call(
                 "return readmeBridge.location()", as: ReaderLocation.self)

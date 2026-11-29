@@ -905,6 +905,27 @@ def reading_pdfs():
     reading_pdf("pdf-short.pdf", 10, b"Ten Sheets")
 
 
+def poster_pdf():
+    """One poster-sized page, 36 by 48 inches, for the render cap (Phase 4.3): drawn whole at 400% it
+    would be a canvas of hundreds of millions of pixels. A dark band across its top and words in two
+    corners, so a drawing that came out blank or cut off shows."""
+    width, height = 2592, 3456
+    content = (
+        b"0.2 0.3 0.5 rg 0 %d %d 300 re f\n" % (height - 300, width)
+        + b"BT /F1 120 Tf 100 %d Td (Poster top left) Tj ET\n" % (height - 500)
+        + b"BT /F1 120 Tf %d 120 Td (Poster bottom right) Tj ET" % (width - 1300)
+    )
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Resources << /Font << /F1 5 0 R >> >> "
+        b"/Contents 4 0 R >>" % (width, height),
+        pdf_stream(content),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    ]
+    write_pdf(OUT / "pdf-poster.pdf", objects, b"<< /Title (Harbour Poster) >>")
+
+
 def measure_text_pdf(path, pages, rng):
     """A long text PDF: 40 lines of Times on each page."""
     contents = []
@@ -957,6 +978,8 @@ def measure_scan_pdf(path, target_bytes, rng, work):
 def measure(folder):
     folder.mkdir(parents=True, exist_ok=True)
     measure_text_pdf(folder / "text-300.pdf", 300, random.Random(11))
+    # Phase 4: 500 turns through it stay inside the budgets.
+    measure_text_pdf(folder / "text-2000.pdf", 2000, random.Random(13))
     measure_scan_pdf(folder / "scan-100mb.pdf", 100 * 1024 * 1024, random.Random(12), folder)
     for name in ("noise.png", "noise.jpg"):
         (folder / name).unlink()
@@ -993,6 +1016,7 @@ def main():
     jpx_pdf()
     import_pdfs()
     reading_pdfs()
+    poster_pdf()
 
 
 if __name__ == "__main__":
