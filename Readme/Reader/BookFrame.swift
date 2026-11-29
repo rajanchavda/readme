@@ -19,7 +19,11 @@ struct BookFrame: Equatable {
     static let fullscreenSpreadWidth: CGFloat = 1500
     static let pageWidth: CGFloat = 560
 
-    init(in size: CGSize, settings: ReaderSettings, fullscreen: Bool) {
+    /// `pageAspect` is the width over the height of a book of fixed pages (a PDF's first page), or
+    /// nil for flowing text. Fixed pages are as big as the desk allows, one or two across by
+    /// `SpreadLayout.pdfColumns`, and the book is exactly as wide as they are, so two meet at its
+    /// middle, where the spine is.
+    init(in size: CGSize, settings: ReaderSettings, fullscreen: Bool, pageAspect: Double? = nil) {
         let scale = fullscreen ? ReadingCSS.fullscreenScale : 1
         fontSize = settings.fontSize * scale
         columnWidth = SpreadLayout.columnWidth(fontSize: fontSize, font: settings.font, lineWidth: settings.lineWidth)
@@ -28,6 +32,16 @@ struct BookFrame: Equatable {
                 dx: size.width * Self.fullscreenMarginShare, dy: size.height * Self.fullscreenMarginShare)
             : CGRect(origin: .zero, size: size).insetBy(dx: Self.margin, dy: Self.margin)
         let available = max(0, area.width.rounded(.down))
+
+        if let pageAspect, pageAspect > 0 {
+            let height = max(0, area.height.rounded(.down))
+            columns = SpreadLayout.pdfColumns(width: Double(available), height: Double(height), pageAspect: pageAspect)
+            let width = min(available, (CGFloat(columns) * CGFloat(pageAspect) * height).rounded())
+            frame = CGRect(
+                x: (area.minX + (area.width - width) / 2).rounded(), y: area.minY.rounded(),
+                width: width, height: height)
+            return
+        }
 
         // Wider than usual if the text is large enough to need it for two pages, so a big enough
         // window always shows two.

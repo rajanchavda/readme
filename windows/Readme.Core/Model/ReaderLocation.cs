@@ -25,6 +25,11 @@ public sealed record ReaderLocation
     public required int PageCount { get; init; }
     /// <summary>Whether the spread holds the reading marker. Places saved before markers read as false.</summary>
     public bool IsMarked { get; init; }
+    /// <summary>
+    /// The page's printed label, such as "iii", where the book's pages have their own (a PDF's). Null
+    /// for flowing text, and for a page whose label is just its number.
+    /// </summary>
+    public string? PageLabel { get; init; }
 }
 
 /// <summary>One line of a book's table of contents. <see cref="Level"/> is 0 at the top.</summary>

@@ -12,6 +12,49 @@ import Testing
         #expect(layout.columnWidth == SpreadLayout.columnWidth(fontSize: 18, font: .ebGaramond, lineWidth: .regular))
     }
 
+    // MARK: Fixed pages
+
+    static let letter = 612.0 / 792.0
+
+    /// Two pages when each, side by side, is at least 60% of the book's height.
+    @Test func fixedPagesGoTwoAcrossWhenEachStaysTallEnough() {
+        // Two letter pages need 1.2 × 0.77 × the height to be 60% of it: 600 high needs 557 across.
+        #expect(SpreadLayout.pdfColumns(width: 560, height: 600, pageAspect: Self.letter) == 2)
+        #expect(SpreadLayout.pdfColumns(width: 550, height: 600, pageAspect: Self.letter) == 1)
+        #expect(SpreadLayout.pdfColumns(width: 1400, height: 800, pageAspect: Self.letter) == 2)
+        // A portrait window, and pages twice as wide as they are tall.
+        #expect(SpreadLayout.pdfColumns(width: 700, height: 1000, pageAspect: Self.letter) == 1)
+        #expect(SpreadLayout.pdfColumns(width: 1400, height: 800, pageAspect: 2) == 1)
+        #expect(SpreadLayout.pdfColumns(width: 0, height: 800, pageAspect: Self.letter) == 1)
+    }
+
+    /// Fixed pages fill the desk's height, and the book is exactly as wide as they are.
+    @Test func fixedPagesFillTheDesksHeight() {
+        let size = CGSize(width: 1600, height: 900)
+        let layout = BookFrame(in: size, settings: ReaderSettings(), fullscreen: false, pageAspect: Self.letter)
+        #expect(layout.columns == 2)
+        #expect(layout.frame.height == 832)
+        // Two letter pages 832 high: 2 × 612 / 792 × 832 = 1,285.8.
+        #expect(layout.frame.width == 1286)
+        #expect(abs(layout.frame.midX - 800) <= 1)
+    }
+
+    @Test func oneFixedPageInATallWindow() {
+        let layout = BookFrame(
+            in: CGSize(width: 1000, height: 1200), settings: ReaderSettings(), fullscreen: false, pageAspect: Self.letter)
+        #expect(layout.columns == 1)
+        // One letter page 1,132 high: 612 / 792 × 1,132 = 874.7.
+        #expect(layout.frame.width == 875)
+    }
+
+    /// A window too narrow for the pages' height keeps them inside it.
+    @Test func fixedPagesFitANarrowWindow() {
+        let layout = BookFrame(
+            in: CGSize(width: 500, height: 1200), settings: ReaderSettings(), fullscreen: false, pageAspect: Self.letter)
+        #expect(layout.columns == 1)
+        #expect(layout.frame.width == 432)
+    }
+
     @Test func aWideWindowKeepsTheBookCentred() {
         let layout = BookFrame(in: CGSize(width: 1600, height: 900), settings: ReaderSettings(), fullscreen: false)
         #expect(layout.frame == CGRect(x: 310, y: 34, width: 980, height: 832))

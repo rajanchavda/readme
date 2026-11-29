@@ -19,14 +19,46 @@ const annotationLayerBuilderCSS = await fetchText(pdfjsPath('annotation_layer_bu
 const draw = (page, params) => {
     const task = page.render(params)
     if (document.hidden && task._internalRenderTask) task._internalRenderTask._useRequestAnimationFrame = false
-    return task.promise
+    return task
+}
+
+// Readme: what each page's document is drawing, so a newer drawing (a zoom, a resize) cancels the
+// one under way, and the text and link layers are drawn once, not added to at every redraw.
+const drawing = new WeakMap()
+
+// Readme: what a page that can't be drawn shows instead, in place of the page.
+const COULD_NOT_DISPLAY = 'This page could not be displayed'
+const showError = doc => {
+    const note = doc.createElement('p')
+    note.className = 'readme-page-error'
+    note.textContent = COULD_NOT_DISPLAY
+    doc.body.replaceChildren(note)
 }
 
 const render = async (page, doc, zoom) => {
+    const state = drawing.get(doc) ?? {}
+    drawing.set(doc, state)
+    const generation = (state.generation ?? 0) + 1
+    state.generation = generation
+    state.task?.cancel()
+    state.textLayer?.cancel()
+    const isCurrent = () => state.generation === generation
+    try {
+        await renderLayers(page, doc, zoom, state, isCurrent)
+    } catch (error) {
+        if (error?.name === 'RenderingCancelledException' || error?.name === 'AbortException' || !isCurrent()) return
+        console.warn('Could not draw a page', error)
+        showError(doc)
+    } finally {
+        if (isCurrent()) {
+            state.task = null
+            state.textLayer = null
+        }
+    }
+}
+
+const renderLayers = async (page, doc, zoom, state, isCurrent) => {
     const scale = zoom * devicePixelRatio
-    doc.documentElement.style.transform = `scale(${1 / devicePixelRatio})`
-    doc.documentElement.style.transformOrigin = 'top left'
-    doc.documentElement.style.setProperty('--scale-factor', scale)
     const viewport = page.getViewport({ scale })
 
     // the canvas must be in the `PDFDocument`'s `ownerDocument`
@@ -35,15 +67,25 @@ const render = async (page, doc, zoom) => {
     canvas.height = viewport.height
     canvas.width = viewport.width
     const canvasContext = canvas.getContext('2d')
-    await draw(page, { canvasContext, viewport })
+    state.task = draw(page, { canvasContext, viewport })
+    await state.task.promise
+    if (!isCurrent()) return
+    // Readme: the scale changes only with the new canvas, so the old drawing never shows at the new
+    // size while this one is drawn.
+    doc.documentElement.style.transform = `scale(${1 / devicePixelRatio})`
+    doc.documentElement.style.transformOrigin = 'top left'
+    doc.documentElement.style.setProperty('--scale-factor', scale)
     doc.querySelector('#canvas').replaceChildren(doc.adoptNode(canvas))
 
     const container = doc.querySelector('.textLayer')
-    const textLayer = new pdfjsLib.TextLayer({
-        textContentSource: await page.streamTextContent(),
-        container, viewport,
-    })
+    const textContentSource = await page.streamTextContent()
+    if (!isCurrent()) return
+    // Readme: the last drawing's text goes first, so there's one copy of each line.
+    container.replaceChildren()
+    const textLayer = new pdfjsLib.TextLayer({ textContentSource, container, viewport })
+    state.textLayer = textLayer
     await textLayer.render()
+    if (!isCurrent()) return
 
     // hide "offscreen" canvases appended to docuemnt when rendering text layer
     // https://github.com/mozilla/pdf.js/blob/642b9a5ae67ef642b9a8808fd9efd447e8c350e2/web/pdf_viewer.css#L51-L58
@@ -67,13 +109,20 @@ const render = async (page, doc, zoom) => {
     container.onpointerup = () => container.classList.remove('selecting')
 
     const div = doc.querySelector('.annotationLayer')
+    // Readme: a link inside the book is an `<a>` whose href is its destination as JSON, and foliate's
+    // view follows it on the click, through `book.resolveHref` and the `link` event Readme handles
+    // (bridge.js), as it does an EPUB's links. Its own onclick does nothing more, so the link isn't
+    // followed twice. A web address is an `external-link`, which Readme never follows.
     const linkService = {
         goToDestination: () => {},
         getDestinationHash: dest => JSON.stringify(dest),
         addLinkAttributes: (link, url) => link.href = url,
     }
+    const annotations = await page.getAnnotations()
+    if (!isCurrent()) return
+    div.replaceChildren()
     await new pdfjsLib.AnnotationLayer({ page, viewport, div, linkService })
-        .render({ annotations: await page.getAnnotations() })
+        .render({ annotations })
 }
 
 // Readme: `scale`, for the cover.
@@ -84,7 +133,7 @@ const renderPage = async (page, getImageBlob, scale = 1) => {
         canvas.height = viewport.height
         canvas.width = viewport.width
         const canvasContext = canvas.getContext('2d')
-        await draw(page, { canvasContext, viewport })
+        await draw(page, { canvasContext, viewport }).promise
         return new Promise(resolve => canvas.toBlob(resolve))
     }
     const src = URL.createObjectURL(new Blob([`
@@ -108,6 +157,13 @@ const renderPage = async (page, getImageBlob, scale = 1) => {
         }
         ${textLayerBuilderCSS}
         ${annotationLayerBuilderCSS}
+        .readme-page-error {
+            margin: 0;
+            padding-top: 40vh;
+            text-align: center;
+            font: 16px -apple-system, "Segoe UI", sans-serif;
+            color: #777;
+        }
         </style>
         <div id="canvas"></div>
         <div class="textLayer"></div>
@@ -116,6 +172,19 @@ const renderPage = async (page, getImageBlob, scale = 1) => {
     const onZoom = ({ doc, scale }) => render(page, doc, scale)
     return { src, onZoom }
 }
+
+// Readme: what a page that couldn't even be read shows, at the size of a letter page.
+const errorPage = () => ({
+    src: URL.createObjectURL(new Blob([`<!DOCTYPE html><html lang="en"><meta charset="utf-8">
+        <meta name="viewport" content="width=612, height=792">
+        <style>html, body { margin: 0; background: #fff; }
+        p { margin: 0; padding-top: 360px; text-align: center; font: 16px -apple-system, "Segoe UI", sans-serif; color: #777; }</style>
+        <p class="readme-page-error">${COULD_NOT_DISPLAY}</p>`], { type: 'text/html' })),
+})
+
+// Readme: how many pages are kept drawn-ready. Each holds its page's resources in PDF.js, so a long
+// read would otherwise keep every page visited. Two spreads either side and the curl's need fit.
+export const PAGE_CACHE_SIZE = 12
 
 const makeTOCItem = item => ({
     label: item.title,
@@ -163,18 +232,50 @@ export const makePDF = async file => {
     const outline = await pdf.getOutline()
     book.toc = outline?.map(makeTOCItem)
 
+    // Readme: the printed page labels ("iii", "12"), or null when the PDF gives none.
+    book.pageLabels = await pdf.getPageLabels().catch(() => null)
+    // Readme: the width over the height of the first page, as shown (its rotation applied).
+    book.pageAspect = await pdf.getPage(1).then(page => {
+        const { width, height } = page.getViewport({ scale: 1 })
+        return width > 0 && height > 0 ? width / height : null
+    }, () => null)
+
+    // Readme: at most PAGE_CACHE_SIZE pages, the least recently shown going first: its page's
+    // resources are let go and its document's URL revoked. A frame showing it keeps its document.
     const cache = new Map()
+    const evict = () => {
+        while (cache.size > PAGE_CACHE_SIZE) {
+            const [index, entry] = cache.entries().next().value
+            cache.delete(index)
+            URL.revokeObjectURL(entry.src)
+            entry.page?.cleanup()
+        }
+    }
     book.sections = Array.from({ length: pdf.numPages }).map((_, i) => ({
         id: i,
         load: async () => {
             const cached = cache.get(i)
-            if (cached) return cached
-            const url = await renderPage(await pdf.getPage(i + 1))
-            cache.set(i, url)
-            return url
+            if (cached) {
+                cache.delete(i)
+                cache.set(i, cached)
+                return cached.value
+            }
+            let page
+            try {
+                page = await pdf.getPage(i + 1)
+            } catch (error) {
+                console.warn('Could not read a page', error)
+                return errorPage()
+            }
+            const value = await renderPage(page)
+            cache.set(i, { value, src: value.src, page })
+            evict()
+            return value
         },
         size: 1000,
     }))
+    // Readme: for tests, which pages are kept.
+    book.cachedPages = () => [...cache.keys()]
     book.isExternal = uri => /^\w+:/i.test(uri)
     book.resolveHref = async href => {
         const parsed = JSON.parse(href)
@@ -198,6 +299,10 @@ export const makePDF = async file => {
         const { width, height } = page.getViewport({ scale: 1 })
         return renderPage(page, true, 1200 / Math.max(width, height))
     }
-    book.destroy = () => pdf.destroy()
+    book.destroy = () => {
+        for (const { src } of cache.values()) URL.revokeObjectURL(src)
+        cache.clear()
+        return pdf.destroy()
+    }
     return book
 }

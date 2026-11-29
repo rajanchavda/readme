@@ -372,7 +372,7 @@ public sealed partial class ReaderView
     /// <summary>Goes to the page typed and closes the field; false, leaving it open, if what was typed isn't a page number.</summary>
     bool GoToPageTyped(string typed)
     {
-        if (_book.CurrentLocation is not { } here || GoToPage.Page(typed, here.PageCount) is not { } page) return false;
+        if (_book.CurrentLocation is not { } here || GoToPage.Page(typed, here.PageCount, _pageLabels) is not { } page) return false;
         Jump(book => book.GoToPageAsync(page));
         return true;
     }

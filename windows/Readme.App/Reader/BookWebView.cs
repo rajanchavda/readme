@@ -412,6 +412,32 @@ public sealed class BookWebView
         catch (Exception error) when (error is BookWebViewException or TimeoutException) { return BookCapabilities.Reflowable; }
     }
 
+    /// <summary>
+    /// For a book of fixed pages (a PDF), its first page's width over its height, which the window
+    /// sizes the book by; null for flowing text (BookWebView.Info.pageAspect on the Mac).
+    /// </summary>
+    public async Task<double?> PageAspectAsync()
+    {
+        try
+        {
+            var info = await CallAsync("readmeBridge.bookInfo()");
+            return info.TryGetProperty("pageAspect", out var value) && value.ValueKind == JsonValueKind.Number
+                && value.GetDouble() is > 0 and var aspect ? aspect : null;
+        }
+        catch (Exception error) when (error is BookWebViewException or TimeoutException) { return null; }
+    }
+
+    /// <summary>Every page's printed label, in order, for Go to Page, or null when the book's pages have none.</summary>
+    public async Task<IReadOnlyList<string>?> PageLabelsAsync()
+    {
+        try
+        {
+            var reply = await CallAsync("readmeBridge.pageLabels()");
+            return reply.ValueKind == JsonValueKind.Array ? reply.Deserialize<List<string>>(Json.Library) : null;
+        }
+        catch (Exception error) when (error is BookWebViewException or TimeoutException) { return null; }
+    }
+
     /// <summary>The book's own cover image, as the file holds it, or null if it has none or it can't be read.</summary>
     public async Task<byte[]?> CoverAsync()
     {

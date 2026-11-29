@@ -5,7 +5,7 @@
 import './foliate/view.js'
 import { Overlayer } from './foliate/overlayer.js'
 import { collapse, compare } from './foliate/epubcfi.js'
-import { formatOf } from './formats/index.js'
+import { openBookFile } from './bookfile.js'
 import * as reflowable from './renderers/reflowable.js'
 import * as fixed from './renderers/fixed.js'
 import { withTimeout, finite } from './util.js'
@@ -166,6 +166,10 @@ const spotAt = (x, y) => {
 // image, holds a marker at its start, and the last one holds any after it.
 const holdsMarker = () => {
     if (!marker || !latest?.cfi) return false
+    // A format of fixed pages says by its pages (formats/pdf.js).
+    if (reading.holdsMarker) return reading.holdsMarker(view, marker, {
+        indexes: renderer.contents().map(content => content.index), atEnd: renderer.atEnd,
+    })
     try {
         const start = collapse(latest.cfi)
         const end = collapse(latest.cfi, true)
@@ -214,6 +218,8 @@ const location = () => {
         isAtEnd: renderer.atEnd,
         page: Math.max(1, reading.page(latest)),
         pageCount: Math.max(1, Math.trunc(reading.pageCount(latest))),
+        // The page's printed label, such as "iii", for a format whose pages have them.
+        pageLabel: reading.pageLabel?.(latest) ?? null,
         isMarked: holdsMarker(),
     }
 }
@@ -271,6 +277,8 @@ const fitColumns = () => {
     const { gap, inlineSize } = spread(width)
     element.setAttribute('gap', `${gap}%`)
     element.setAttribute('max-inline-size', `${inlineSize}px`)
+    // A renderer of fixed pages shows them one or two at a time instead.
+    return renderer.setColumns?.(columnCount)
 }
 
 // A book's margins: the text stands as far from the spine as from the page's outer edge. foliate
@@ -322,10 +330,10 @@ const paintMargins = () => {
     marginStyle.textContent = `foliate-view::part(filter) { background: ${color} !important; }`
 }
 
-const setLayout = (css, columns, width) => {
+const setLayout = async (css, columns, width) => {
     columnCount = Math.max(1, Math.trunc(finite(columns, 2)))
     columnWidth = Number.isFinite(width) && width > 0 ? width : null
-    fitColumns()
+    await fitColumns()
     renderer.setStyles(css ?? '')
     paintMargins()
     showPageNumber()
@@ -394,7 +402,7 @@ const showPageNumber = () => {
     const cell = pageNumberCell()
     if (!cell || !latest) return
     for (const foot of feet) if (foot !== cell) foot.textContent = ''
-    cell.textContent = String(pageNow())
+    cell.textContent = reading?.pageLabel?.(latest) ?? String(pageNow())
     const body = currentDocument()?.body
     if (body) cell.style.color = body.ownerDocument.defaultView.getComputedStyle(body).color
     cell.style.opacity = '0.35'
@@ -405,7 +413,7 @@ const showPageNumber = () => {
 // hasn't moved.
 const holdingPlace = async change => {
     const cfi = place ?? lastPostedCFI ?? view.lastLocation?.cfi
-    change()
+    await change()
     await settle()
     if (cfi) await view.goTo(cfi)
     await settle()
@@ -457,6 +465,8 @@ const pageNow = () => reading?.page(latest) ?? 1
 // spread's. foliate lands by fraction, which it measures by layout rather than text, so this turns
 // back or on from there until that's so.
 const goToPage = async page => {
+    // A format whose pages are its own goes straight there.
+    if (reading.indexOfPage) return renderer.goTo({ index: reading.indexOfPage(page) })
     const total = reading.pageCount(latest)
     await view.goToFraction(Math.min(1, Math.max(0, (page - 1) / total)))
     for (let i = 0; i < END_STEPS && pageNow() > page && !renderer.atStart; i++) await view.prev()
@@ -479,13 +489,10 @@ const goToEdge = async atEnd => {
 }
 
 const open = async (url, cfi, css, columns, width) => {
-    const response = await fetch(url)
-    if (!response.ok) throw new Error(`Could not read the book (${response.status})`)
-    const blob = await response.blob()
     // Chosen here by the first bytes, as foliate would otherwise try readers that aren't bundled.
-    format = await formatOf(blob)
-    if (!format) throw new Error('The file is not a book Readme can read')
-    reading = await format.open(new File([blob], `book.${format.extension}`, { type: format.mimeType }))
+    const opened = await openBookFile(url)
+    format = opened.format
+    reading = await format.open(opened.file)
     book = reading.book
 
     busy = true
@@ -589,7 +596,7 @@ const open = async (url, cfi, css, columns, width) => {
         }
     }
     renderer.element.setAttribute('flow', 'paginated')
-    setLayout(css, columns, width)
+    await setLayout(css, columns, width)
     // foliate opens a place it can't resolve at the start, without saying so.
     let wentToCFI = !!cfi && !!view.resolveNavigation(cfi)
     try {
@@ -649,7 +656,7 @@ const plainText = value => {
 
 // What the library shows of a book. The first author, as the shelf has room for one. Also the
 // format, and what the reader offers for it, which the app's controls go by.
-const infoOf = (book, format) => {
+const infoOf = (book, format, rules) => {
     const metadata = book?.metadata ?? {}
     const author = [].concat(metadata.author ?? [])[0]
     return {
@@ -657,9 +664,12 @@ const infoOf = (book, format) => {
         author: plainText(author?.name ?? author),
         format: format?.id ?? null,
         capabilities: format ? { ...format.capabilities } : null,
+        // For a format of fixed pages, the width over the height of its first page, which the app
+        // sizes the book by. Null for flowing text.
+        pageAspect: finite(rules?.pageAspect, NaN) > 0 ? rules.pageAspect : null,
     }
 }
-const bookInfo = () => infoOf(book, format)
+const bookInfo = () => infoOf(book, format, reading)
 
 // The cover as base64, or null for a book that has none or whose cover can't be read.
 const coverOf = async book => {
@@ -679,14 +689,11 @@ const coverBase64 = () => enqueue(() => coverOf(book))
 // out: its details, as bookInfo() gives them, and its cover, as cover() does. An import of a format
 // whose renderer isn't built yet (fixed layout, until Phase 3 of the PDF plan) reads it this way.
 const details = async url => {
-    const response = await fetch(url)
-    if (!response.ok) throw new Error(`Could not read the book (${response.status})`)
-    const blob = await response.blob()
-    const found = await formatOf(blob)
-    if (!found) throw new Error('The file is not a book Readme can read')
-    const { book: opened } = await found.open(new File([blob], `book.${found.extension}`, { type: found.mimeType }))
+    const { format: found, file } = await openBookFile(url)
+    const rules = await found.open(file)
+    const opened = rules.book
     try {
-        return { ...infoOf(opened, found), cover: await coverOf(opened) }
+        return { ...infoOf(opened, found, rules), cover: await coverOf(opened) }
     } finally {
         opened.destroy?.()
     }
@@ -715,6 +722,8 @@ globalThis.readmeBridge = {
     },
     spotAt: (x, y) => spotAt(x, y),
     goToPage: page => navigate(() => goToPage(page)),
+    // Every page's printed label, in order, for Go to Page, or null for a book whose pages have none.
+    pageLabels: () => reading?.pageLabels?.() ?? null,
     goToStart: () => navigate(() => goToEdge(false)),
     goToEnd: () => navigate(() => goToEdge(true)),
     toc: tocEntries,

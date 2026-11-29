@@ -174,6 +174,19 @@ public sealed class GoToPageTests
         Assert.IsNull(GoToPage.Page("x", 100));
     }
 
+    /// <summary>A PDF's printed labels come first, ignoring case; other text is a page counted from the first.</summary>
+    [TestMethod]
+    public void APrintedLabelIsItsPage()
+    {
+        string[] labels = ["i", "ii", "iii", "iv", "1", "2", "3", "4", "5", "6", "7", "8"];
+        Assert.AreEqual(3, GoToPage.Page("iii", 12, labels));
+        Assert.AreEqual(3, GoToPage.Page(" III ", 12, labels));
+        Assert.AreEqual(11, GoToPage.Page("7", 12, labels));
+        Assert.AreEqual(12, GoToPage.Page("12", 12, labels));
+        Assert.IsNull(GoToPage.Page("xv", 12, labels));
+        Assert.AreEqual(7, GoToPage.Page("7", 12));
+    }
+
     [TestMethod]
     public void ABookWithNoPagesHasNowhereToGo() => Assert.IsNull(GoToPage.Fraction("1", 0));
 

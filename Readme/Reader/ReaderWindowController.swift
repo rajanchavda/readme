@@ -50,6 +50,16 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
             onCapabilitiesChange?(capabilities)
         }
     }
+    /// For a book of fixed pages (a PDF), its first page's width over its height, which the book is
+    /// sized by (`BookFrame`). Nil for flowing text, and until the book has said.
+    private var pageAspect: Double?
+    /// The open book's printed page labels, which Go to Page goes by first, or nil if it has none.
+    private var pageLabels: [String]?
+
+    /// Where the book lies on the desk now, and how many pages across.
+    private func bookFrame() -> BookFrame {
+        BookFrame(in: desk.bounds.size, settings: settings, fullscreen: isFullscreen, pageAspect: pageAspect)
+    }
     /// Hears the library being shown, or put away.
     var onShowingLibraryChange: ((Bool) -> Void)?
 
@@ -496,8 +506,10 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         searchSelection = nil
         contentsLoading?.cancel()
         tableOfContents = nil
+        pageAspect = nil
+        pageLabels = nil
 
-        layout = BookFrame(in: desk.bounds.size, settings: settings, fullscreen: isFullscreen)
+        layout = bookFrame()
         let book = BookWebView(frame: layout.frame)
         let curl = CurlView(frame: layout.frame)
         // Shown once it has the book, so an empty white page never flashes up.
@@ -574,9 +586,21 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
                 let location = try await book.open(url, at: start)
                 guard !Task.isCancelled, self.session?.book === book else { return }
                 self.session?.bookID = bookID
-                let capabilities = await book.info()?.capabilities ?? .reflowable
+                let info = await book.info()
                 guard !Task.isCancelled, self.session?.book === book else { return }
-                self.capabilities = capabilities
+                self.capabilities = info?.capabilities ?? .reflowable
+                // Fixed pages are laid out by their shape, which only the open book knows: as big as
+                // the desk allows, one or two across.
+                if let aspect = info?.pageAspect {
+                    self.pageAspect = aspect
+                    self.pageLabels = await book.pageLabels()
+                    guard !Task.isCancelled, self.session?.book === book else { return }
+                    self.layout = self.bookFrame()
+                    self.placeViews()
+                    self.applyColors(animated: false)
+                    await book.applyStyles(css: self.css(), columns: self.layout.columns, columnWidth: self.layout.columnWidth)
+                    guard !Task.isCancelled, self.session?.book === book else { return }
+                }
                 // The book opens on the page that holds its place, which starts before it. A place it
                 // couldn't find is replaced by where it opened, or by the same share of the way through.
                 var place = await book.place() ?? location.cfi
@@ -590,7 +614,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
                 self.places.moved(to: place)
                 let opened = self.places.capture(place)
                 self.window?.title = record?.title ?? url.deletingPathExtension().lastPathComponent
-                self.show(location)
+                self.show(book.currentLocation ?? location)
                 await book.settle()
                 guard !Task.isCancelled, self.session?.book === book else { return }
                 self.openingBook = nil
@@ -739,7 +763,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     @discardableResult
     func showLastSpread(of book: Book) -> Bool {
         guard let spreads else { return false }
-        layout = BookFrame(in: desk.bounds.size, settings: settings, fullscreen: isFullscreen)
+        layout = bookFrame()
         guard let image = spreads.image(bookID: book.id, signature: spreadSignature()) else { return false }
         placeholderBookID = book.id
         hint.isHidden = true
@@ -1191,7 +1215,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     @discardableResult
     func goToPage(typed: String) -> Bool {
         guard let here = session?.book.currentLocation,
-              let page = GoToPage.page(forTyped: typed, pageCount: here.pageCount)
+              let page = GoToPage.page(forTyped: typed, pageCount: here.pageCount, labels: pageLabels)
         else { return false }
         jump { await $0.go(toPage: page) }
         return true
@@ -1682,7 +1706,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func applyLayout(animated: Bool, returningTo capture: PlaceKeeper.Capture?) async {
-        layout = BookFrame(in: desk.bounds.size, settings: settings, fullscreen: isFullscreen)
+        layout = bookFrame()
         let css = css()
         guard let session, session.book.isBookOpen else {
             placeViews()
@@ -1879,7 +1903,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
             places.beginLayoutChange(at: place)
             isResizeOwnChange = true
         }
-        let wanted = BookFrame(in: desk.bounds.size, settings: settings, fullscreen: isFullscreen)
+        let wanted = bookFrame()
         // A change in the number of pages can't wait for the window to stop, or two columns would
         // squeeze onto one page.
         // Restyles during a live resize or fullscreen transition go back to where it began.

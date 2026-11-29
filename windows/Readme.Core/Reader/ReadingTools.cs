@@ -113,10 +113,19 @@ public static partial class GoToPage
     [GeneratedRegex("^-?[0-9]+$")]
     private static partial Regex WholeNumber();
 
-    /// <summary>The typed page. A number outside the book means the nearest page in it; null if it isn't a whole number.</summary>
-    public static int? Page(string typed, int pageCount)
+    /// <summary>
+    /// The typed page. A number outside the book means the nearest page in it; null if it isn't a whole
+    /// number. A book whose pages have printed labels (a PDF's "iii", "12") goes by them first,
+    /// ignoring case, so "7" is the page printed 7; other text is a page counted from the first.
+    /// </summary>
+    public static int? Page(string typed, int pageCount, IReadOnlyList<string>? labels = null)
     {
         var text = typed.Trim();
+        if (pageCount > 0 && text.Length > 0 && labels != null)
+        {
+            for (var i = 0; i < labels.Count && i < pageCount; i++)
+                if (string.Equals(labels[i], text, StringComparison.OrdinalIgnoreCase)) return i + 1;
+        }
         if (pageCount <= 0 || !WholeNumber().IsMatch(text)) return null;
         // Too long for an int is still a number, past one end or the other.
         var number = int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n)

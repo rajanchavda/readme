@@ -1,0 +1,309 @@
+import AppKit
+import Foundation
+import Testing
+@testable import Readme
+
+private final class FixtureToken {}
+
+private func fixture(_ name: String) throws -> URL {
+    let root = try #require(Bundle(for: FixtureToken.self).url(forResource: "Fixtures", withExtension: nil))
+    return root.appendingPathComponent(name)
+}
+
+/// Reading a PDF in the reader page (Phase 3 of the PDF plan): pages, spreads, the ends, places,
+/// Go to Page, the contents, links, the marker and the text layer. `pdf-book.pdf` has 12 sheets
+/// labelled i–iv then 1–8, an outline and links on sheet 2; `pdf-short.pdf` has 10 plain sheets.
+/// Runs in a window that's never shown, as the curl's offscreen view does.
+@MainActor
+@Suite(.serialized, .timeLimit(.minutes(3))) struct PDFReadingTests {
+    let window: NSWindow
+    let view: BookWebView
+
+    init() {
+        let frame = NSRect(x: 0, y: 0, width: 1000, height: 700)
+        window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        view = BookWebView(frame: frame)
+        window.contentView = view
+    }
+
+    private func open(_ name: String, at cfi: String? = nil, columns: Int = 2) async throws -> ReaderLocation {
+        await view.applyStyles(css: "", columns: columns)
+        return try await view.open(fixture(name), at: cfi)
+    }
+
+    /// The sheet numbers of the pages on show, in order, read from their text layers.
+    private func sheetsShown() async throws -> [Int] {
+        try await view.call("""
+            const fxl = document.querySelector('foliate-view').renderer
+            await fxl.rendered
+            return fxl.getContents().map(({ doc }) =>
+                Number(/Sheet (\\d+),/.exec(doc.querySelector('.textLayer')?.textContent ?? '')?.[1] ?? 0))
+            """, as: [Int].self) ?? []
+    }
+
+    // MARK: Opening and turning
+
+    @Test func opensOnTheFirstPage() async throws {
+        let location = try await open("pdf-book.pdf")
+        #expect(location.page == 1)
+        #expect(location.pageCount == 12)
+        #expect(location.fraction == 0)
+        #expect(location.isAtStart)
+        #expect(!location.isAtEnd)
+        #expect(location.pageLabel == "i")
+        #expect(location.chapterTitle == "Front Matter")
+        #expect(try await sheetsShown() == [1])
+        let info = try #require(await view.info())
+        #expect(info.format == "pdf")
+        #expect(info.title == "Tides and Flats")
+        let aspect = try #require(info.pageAspect)
+        #expect(abs(aspect - 612.0 / 792.0) < 0.001)
+    }
+
+    @Test func twoPagesASpreadWithTheFirstAlone() async throws {
+        _ = try await open("pdf-book.pdf")
+        var location = try #require(await view.next())
+        #expect(location.page == 2)
+        #expect(try await sheetsShown() == [2, 3])
+        location = try #require(await view.next())
+        #expect(location.page == 4)
+        #expect(try await sheetsShown() == [4, 5])
+        // Back is the same spread, and the same place, as on.
+        location = try #require(await view.previous())
+        #expect(location.page == 2)
+        location = try #require(await view.previous())
+        #expect(location.page == 1)
+        #expect(location.isAtStart)
+        #expect(await view.previous() == nil)
+    }
+
+    @Test func oneColumnShowsOnePage() async throws {
+        _ = try await open("pdf-book.pdf", columns: 1)
+        var location = try #require(await view.next())
+        #expect(location.page == 2)
+        #expect(try await sheetsShown() == [2])
+        location = try #require(await view.next())
+        #expect(location.page == 3)
+        #expect(location.pageLabel == "iii")
+        #expect(location.fraction == 2.0 / 12.0)
+    }
+
+    @Test func changingColumnsKeepsThePage() async throws {
+        _ = try await open("pdf-book.pdf", columns: 1)
+        _ = await view.go(toPage: 7)
+        await view.applyStyles(css: "", columns: 2)
+        #expect(try await sheetsShown() == [6, 7])
+        await view.applyStyles(css: "", columns: 1)
+        #expect(try await sheetsShown() == [7])
+        #expect(view.currentLocation?.page == 7)
+    }
+
+    @Test func theLastSpreadOfAShortPDFIsTheEnd() async throws {
+        _ = try await open("pdf-short.pdf")
+        var location: ReaderLocation?
+        for _ in 0..<5 { location = await view.next() }
+        let last = try #require(location)
+        // 1 | 2–3 | 4–5 | 6–7 | 8–9 | 10: the last spread starts 90% of the way in.
+        #expect(last.page == 10)
+        #expect(last.fraction == 0.9)
+        #expect(last.isAtEnd)
+        #expect(await view.next() == nil)
+    }
+
+    @Test func goToEndAndStart() async throws {
+        _ = try await open("pdf-short.pdf")
+        let end = try #require(await view.goToEnd())
+        #expect(end.isAtEnd)
+        #expect(end.page == 10)
+        let start = try #require(await view.goToStart())
+        #expect(start.isAtStart)
+        #expect(start.page == 1)
+    }
+
+    // MARK: Places
+
+    @Test func reopensOnTheSamePageAfterAResize() async throws {
+        _ = try await open("pdf-book.pdf", columns: 1)
+        let seventh = try #require(await view.go(toPage: 7))
+        #expect(seventh.page == 7)
+        window.setContentSize(NSSize(width: 640, height: 900))
+        view.frame = NSRect(x: 0, y: 0, width: 640, height: 900)
+        await view.settle()
+        let reopened = try await open("pdf-book.pdf", at: seventh.cfi, columns: 1)
+        #expect(reopened.page == 7)
+        #expect(reopened.cfi == seventh.cfi)
+    }
+
+    @Test func aPlaceInTwoPagesIsTheSpreadsFirstPage() async throws {
+        _ = try await open("pdf-book.pdf")
+        let spread = try #require(await view.go(toPage: 7))
+        #expect(spread.page == 6)
+        let reopened = try await open("pdf-book.pdf", at: spread.cfi)
+        #expect(reopened.page == 6)
+        #expect(try await sheetsShown() == [6, 7])
+    }
+
+    @Test func aPlaceOutsideTheBookStartsAtTheBeginning() async throws {
+        let location = try await open("pdf-book.pdf", at: "epubcfi(/6/400)")
+        #expect(location.page == 1)
+    }
+
+    // MARK: Go to Page, contents and links
+
+    @Test func goToPageReachesAnyPage() async throws {
+        _ = try await open("pdf-book.pdf", columns: 1)
+        #expect(await view.go(toPage: 7)?.page == 7)
+        #expect(await view.go(toPage: 12)?.isAtEnd == true)
+        #expect(await view.go(toPage: 3)?.pageLabel == "iii")
+    }
+
+    @Test func pageLabelsAreThePDFs() async throws {
+        _ = try await open("pdf-book.pdf")
+        #expect(await view.pageLabels() == ["i", "ii", "iii", "iv", "1", "2", "3", "4", "5", "6", "7", "8"])
+        _ = try await open("pdf-short.pdf")
+        #expect(await view.pageLabels() == nil)
+        #expect(view.currentLocation?.pageLabel == nil)
+    }
+
+    @Test func pageNumberShowsTheLabel() async throws {
+        _ = try await open("pdf-book.pdf", columns: 1)
+        _ = await view.go(toPage: 6)
+        #expect(await view.pageLabel()?.text == "2")
+    }
+
+    @Test func contentsHaveLevelsAndPages() async throws {
+        _ = try await open("pdf-book.pdf")
+        let toc = await view.toc()
+        #expect(toc.map(\.title) == ["Front Matter", "Part One", "Chapter 1", "Section 1.1", "Chapter 2"])
+        #expect(toc.map(\.level) == [0, 0, 1, 2, 1])
+        #expect(toc.map(\.fraction) == [0, 4, 4, 5, 8].map { Double($0) / 12 })
+    }
+
+    @Test func contentsJump() async throws {
+        _ = try await open("pdf-book.pdf", columns: 1)
+        let toc = await view.toc()
+        let chapterTwo = try #require(toc.first { $0.title == "Chapter 2" })
+        guard case .went(let location) = await view.go(toHref: chapterTwo.href) else {
+            Issue.record("The contents entry led nowhere")
+            return
+        }
+        #expect(location?.page == 9)
+        #expect(location?.chapterTitle == "Chapter 2")
+    }
+
+    /// Clicks the link on sheet 2 whose text is `text`, as the reader would.
+    private func clickLink(_ index: Int) async throws {
+        _ = try await view.call("""
+            const fxl = document.querySelector('foliate-view').renderer
+            await fxl.rendered
+            const { doc } = fxl.getContents().find(content => content.index === 1)
+            const link = doc.querySelectorAll('.annotationLayer a')[index]
+            link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+            return true
+            """, arguments: ["index": index], as: Bool.self)
+    }
+
+    private func pageAfterLink(_ index: Int) async throws -> Int? {
+        var landed = false
+        view.addLinkListener { if $0 { landed = true } }
+        try await clickLink(index)
+        for _ in 0..<100 where !landed { try await Task.sleep(for: .milliseconds(30)) }
+        return landed ? view.currentLocation?.page : nil
+    }
+
+    @Test func aLinkToAPageGoesThere() async throws {
+        _ = try await open("pdf-book.pdf", columns: 1)
+        _ = await view.go(toPage: 2)
+        #expect(try await pageAfterLink(0) == 7)
+    }
+
+    @Test func aLinkToANamedPlaceGoesThere() async throws {
+        _ = try await open("pdf-book.pdf", columns: 1)
+        _ = await view.go(toPage: 2)
+        #expect(try await pageAfterLink(1) == 9)
+    }
+
+    @Test func aWebLinkIsNotFollowed() async throws {
+        _ = try await open("pdf-book.pdf", columns: 1)
+        _ = await view.go(toPage: 2)
+        let href = try await view.call("""
+            const fxl = document.querySelector('foliate-view').renderer
+            await fxl.rendered
+            return fxl.getContents()[0].doc.querySelectorAll('.annotationLayer a')[2]?.getAttribute('href')
+            """, as: String.self)
+        #expect(href == "https://example.com/harbour")
+        #expect(try await pageAfterLink(2) == nil)
+        #expect(view.currentLocation?.page == 2)
+        await view.settle()
+        let location = try await view.call("return document.location.href", as: String.self)
+        #expect(location?.hasPrefix("readme-book://") == true)
+    }
+
+    // MARK: The marker
+
+    @Test func theMarkerIsOnItsPage() async throws {
+        _ = try await open("pdf-book.pdf")
+        let fifth = try #require(await view.go(toPage: 5))
+        #expect(fifth.page == 4)
+        // Page 5's place, which the reader marked from a spread of one page.
+        #expect(await view.setMarker("epubcfi(/6/10)") == "epubcfi(/6/10)")
+        #expect(await view.go(toPage: 2)?.isMarked == false)
+        #expect(await view.go(toPage: 5)?.isMarked == true)
+        #expect(await view.next()?.isMarked == false)
+        #expect(await view.go(toPage: 4)?.isMarked == true)
+    }
+
+    // MARK: Drawing
+
+    /// How many times the text layer of the page on show holds "Line 1 of sheet `sheet`.", and how
+    /// many spans it has.
+    private func textLayerCounts(sheet: Int) async throws -> [Int] {
+        try await view.call("""
+            const fxl = document.querySelector('foliate-view').renderer
+            await fxl.rendered
+            const layer = fxl.getContents()[0].doc.querySelector('.textLayer')
+            const text = layer.textContent
+            const line = `Line 1 of sheet ${sheet}.`
+            return [text.split(line).length - 1, layer.querySelectorAll('span').length]
+            """, arguments: ["sheet": sheet], as: [Int].self) ?? []
+    }
+
+    private func zoom(_ value: String) async throws {
+        _ = try await view.call("""
+            const fxl = document.querySelector('foliate-view').renderer
+            fxl.setAttribute('zoom', value)
+            await fxl.rendered
+            return true
+            """, arguments: ["value": value], as: Bool.self)
+    }
+
+    @Test func zoomResizeZoomDrawsTheTextOnce() async throws {
+        _ = try await open("pdf-book.pdf", columns: 1)
+        let before = try await textLayerCounts(sheet: 1)
+        #expect(before.first == 1)
+        #expect((before.last ?? 0) > 0)
+        try await zoom("2")
+        view.frame = NSRect(x: 0, y: 0, width: 800, height: 700)
+        _ = try await view.call("return await document.querySelector('foliate-view').renderer.render()", as: Bool.self)
+        try await zoom("1.5")
+        try await zoom("fit-page")
+        #expect(try await textLayerCounts(sheet: 1) == before)
+    }
+
+    @Test func noMoreThanTwelvePagesAreKept() async throws {
+        _ = try await open("pdf-book.pdf", columns: 1)
+        for _ in 0..<11 { _ = await view.next() }
+        let kept = try await view.call(
+            "return document.querySelector('foliate-view').book.cachedPages()", as: [Int].self) ?? []
+        #expect(kept.count <= 12)
+        #expect(kept.contains(11))
+    }
+
+    @Test func settlingAHiddenPDFFinishes() async throws {
+        _ = try await open("pdf-book.pdf")
+        _ = await view.next()
+        await view.settle()
+        #expect(try await sheetsShown() == [2, 3])
+    }
+}

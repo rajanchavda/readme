@@ -93,12 +93,34 @@ export class FixedLayout extends HTMLElement {
                 const doc = iframe.contentDocument
                 this.dispatchEvent(new CustomEvent('load', { detail: { doc, index } }))
                 const { width, height } = getViewport(doc, this.defaultViewport)
-                resolve({
-                    element, iframe,
+                const frame = {
+                    element, iframe, doc, index,
                     width: parseFloat(width),
                     height: parseFloat(height),
                     onZoom,
+                }
+                // Readme: each page has an overlayer over it for highlights, as each section of
+                // a paginated book does, and a footer cell for its page number.
+                element.style.position = 'relative'
+                this.dispatchEvent(new CustomEvent('create-overlayer', {
+                    detail: {
+                        doc, index,
+                        attach: overlayer => {
+                            frame.overlayer = overlayer
+                            element.append(overlayer.element)
+                        },
+                    },
+                }))
+                const foot = document.createElement('div')
+                foot.setAttribute('part', 'foot')
+                Object.assign(foot.style, {
+                    position: 'absolute', insetInline: '0', bottom: '0',
+                    padding: '0 1.4em 0.9em', font: '12px -apple-system, "Segoe UI", sans-serif',
+                    pointerEvents: 'none',
                 })
+                element.append(foot)
+                frame.foot = foot
+                resolve(frame)
             }, { once: true })
             iframe.src = src
         })
@@ -132,10 +154,13 @@ export class FixedLayout extends HTMLElement {
                             right.height ?? blankHeight)))
             ) || 1
 
+        // Readme: the drawing each page's `onZoom` starts, which `rendered` waits for.
+        const drawings = []
         const transform = frame => {
             let { element, iframe, width, height, blank, onZoom } = frame
             if (!iframe) return
-            if (onZoom) onZoom({ doc: frame.iframe.contentDocument, scale })
+            if (onZoom) drawings.push(Promise.resolve(onZoom({ doc: frame.iframe.contentDocument, scale }))
+                .then(() => frame.overlayer?.redraw()))
             const iframeScale = onZoom ? scale : 1
             Object.assign(iframe.style, {
                 width: `${width * iframeScale}px`,
@@ -144,6 +169,11 @@ export class FixedLayout extends HTMLElement {
                 transformOrigin: 'top left',
                 display: blank ? 'none' : 'block',
             })
+            // Readme: a page drawn at its size (a PDF's) has its overlayer at that size; a page
+            // scaled to fit (an EPUB's) has it scaled with the page, so marks land on its words.
+            if (frame.overlayer) Object.assign(frame.overlayer.element.style, onZoom
+                ? { width: '100%', height: '100%', transform: 'none' }
+                : { width: `${width}px`, height: `${height}px`, transform: `scale(${scale})`, transformOrigin: 'top left' })
             Object.assign(element.style, {
                 width: `${(width ?? blankWidth) * scale}px`,
                 height: `${(height ?? blankHeight) * scale}px`,
@@ -162,6 +192,51 @@ export class FixedLayout extends HTMLElement {
             transform(left)
             transform(right)
         }
+        this.#rendered = Promise.allSettled(drawings).then(() => {})
+    }
+    // Readme: settles once what's on show is drawn, each page's canvas and text included.
+    #rendered = Promise.resolve()
+    get rendered() {
+        return this.#rendered
+    }
+    // Readme: lays out and draws again now. The resize observer does so too, but a hidden page runs
+    // it late if at all.
+    render() {
+        this.#render()
+        return this.#rendered
+    }
+    // Readme: the pages on show, in order, leaving out a blank side and a page portrait hides.
+    #shownFrames() {
+        const frames = this.#center ? [this.#center] : [this.#left, this.#right]
+        return frames.filter(frame => frame?.iframe && !frame.blank
+            && frame.element?.style?.display !== 'none')
+    }
+    // Readme: whether a turn stays inside the spread, showing its other page, as it does in portrait.
+    #turnsWithin(forward) {
+        if (this.#center || !this.#portrait) return false
+        const frame = forward !== !!this.rtl ? this.#right : this.#left
+        return !!frame?.iframe && !frame.blank && frame.element?.style?.display === 'none'
+    }
+    get atStart() {
+        return this.#index <= 0 && !this.#turnsWithin(false)
+    }
+    get atEnd() {
+        return !!this.#spreads && this.#index >= this.#spreads.length - 1 && !this.#turnsWithin(true)
+    }
+    // Readme: one footer cell under each page on show, for the page number.
+    get feet() {
+        return this.#shownFrames().map(frame => frame.foot).filter(Boolean)
+    }
+    // Readme: two pages a spread ('both') or one ('none'), keeping the page on show.
+    async setSpread(spread) {
+        if (spread === this.spread || !this.book) return
+        const section = this.book.sections[this.index]
+        this.spread = spread
+        this.#spreads = this.#makeSpreads()
+        this.#index = -1
+        if (!section) return
+        const { index, side } = this.getSpreadOf(section)
+        await this.goToSpread(index, side, 'anchor')
     }
     async #showSpread({ left, right, center, side }) {
         this.#root.replaceChildren()
@@ -205,12 +280,17 @@ export class FixedLayout extends HTMLElement {
         this.defaultViewport = rendition?.viewport
 
         const rtl = book.dir === 'rtl'
-        const ltr = !rtl
         this.rtl = rtl
-
-        if (rendition?.spread === 'none')
-            this.#spreads = book.sections.map(section => ({ center: section }))
-        else this.#spreads = book.sections.reduce((arr, section, i) => {
+        this.#spreads = this.#makeSpreads()
+    }
+    // Readme: from `open`, so `setSpread` can make them again.
+    #makeSpreads() {
+        const { book } = this
+        const rtl = this.rtl
+        const ltr = !rtl
+        if (this.spread === 'none')
+            return book.sections.map(section => ({ center: section }))
+        else return book.sections.reduce((arr, section, i) => {
             const last = arr[arr.length - 1]
             const { pageSpread } = section
             const newSpread = () => {
@@ -244,8 +324,12 @@ export class FixedLayout extends HTMLElement {
         }, [{}])
     }
     get index() {
-        const spread = this.#spreads[this.#index]
-        const section = spread?.center ?? (this.#side === 'left'
+        const spread = this.#spreads?.[this.#index]
+        if (!spread) return -1
+        // Readme: a spread of two pages on show is where its first page is, whichever side was gone
+        // to, so going back to it and on to it give the same place. Portrait shows one side.
+        const first = this.rtl ? spread.right ?? spread.left : spread.left ?? spread.right
+        const section = spread.center ?? (!this.#portrait ? first : this.#side === 'left'
             ? spread.left ?? spread.right : spread.right ?? spread.left)
         return this.book.sections.indexOf(section)
     }
@@ -306,9 +390,11 @@ export class FixedLayout extends HTMLElement {
         if (!s) return this.goToSpread(this.#index - 1, this.rtl ? 'left' : 'right', 'page')
     }
     getContents() {
-        return Array.from(this.#root.querySelectorAll('iframe'), frame => ({
-            doc: frame.contentDocument,
-            // TODO: index, overlayer
+        // Readme: each page on show, with its index and overlayer, as the paginator gives them.
+        return this.#shownFrames().map(frame => ({
+            doc: frame.iframe.contentDocument,
+            index: frame.index,
+            overlayer: frame.overlayer,
         }))
     }
     destroy() {

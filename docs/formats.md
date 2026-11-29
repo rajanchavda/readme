@@ -62,3 +62,17 @@ The web renderers are `Readme/Web/renderers/reflowable.js` and `Readme/Web/rende
 | `selectionFraction(view, index, range)` | How far into the book a selection in section `index` starts. |
 | `tocFraction(href)` | Where a contents entry leads, as a fraction of the book. Throws for a link that leads nowhere. |
 | `search(view, query, limit, isCurrent)` | `{ matches, isCapped }`, or null once `isCurrent()` is false. |
+
+A format of fixed pages (PDF) adds these, each optional; `bridge.js` uses its own way where one is missing:
+
+| Rule | Answers |
+| --- | --- |
+| `pageLabel(detail)` | The printed label of the spread's first page ("iii"), or null when it's just the page's number. Shown in the page's corner and given to the app as `ReaderLocation.pageLabel`. |
+| `pageLabels()` | Every page's label, in order, for Go to Page, or null. |
+| `indexOfPage(page)` | The section that is page `page`, so Go to Page goes straight there instead of measuring. |
+| `holdsMarker(view, marker, { indexes, atEnd })` | Whether the spread showing sections `indexes` holds the marker, instead of comparing CFIs. |
+| `pageAspect` | Not a function: the first page's width over its height, which `bookInfo()` passes on and the app sizes the book by (`BookFrame`). |
+
+An adapter that exports `readsInRanges = true` (PDF) is opened with an object that reads the book in parts as they're asked for (`Readme/Web/bookfile.js`), with the `size` and `slice(a, b).arrayBuffer()` of a `File`, rather than the whole file. The book scheme answers `?length` and `?from=a&to=b` for it.
+
+A PDF's place, as the app stores it, is foliate's locator for its page, `epubcfi(/6/2n)` for page n, and a spread of two pages is at its first page. Two pages side by side start with the first alone on the right; `renderer.setColumns(n)` shows two or one.

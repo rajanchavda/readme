@@ -1,0 +1,104 @@
+import AppKit
+import Foundation
+import Testing
+@testable import Readme
+
+private final class FixtureToken {}
+
+private func fixture(_ name: String) throws -> URL {
+    let root = try #require(Bundle(for: FixtureToken.self).url(forResource: "Fixtures", withExtension: nil))
+    return root.appendingPathComponent(name)
+}
+
+/// A PDF in the reading window (Phase 3 of the PDF plan): laid out by its pages' shape, turned,
+/// gone to by its printed page labels, and finished at its last spread.
+@MainActor
+@Suite(.serialized, .timeLimit(.minutes(5))) struct PDFWindowTests {
+    private func reader(width: CGFloat = 1400, height: CGFloat = 900) -> ReaderWindowController {
+        let reader = ReaderWindowController()
+        reader.window?.setContentSize(NSSize(width: width, height: height))
+        return reader
+    }
+
+    @Test func aLandscapeWindowShowsTwoPagesAndAPortraitOneOne() async throws {
+        let wide = reader()
+        defer { wide.window?.close() }
+        await wide.open(try fixture("pdf-book.pdf"), at: nil)
+        await wide.settled()
+        #expect(wide.layoutColumns == 2)
+        #expect(wide.capabilities.zoom)
+        #expect(!wide.capabilities.textSettings)
+
+        let tall = reader(width: 800, height: 1000)
+        defer { tall.window?.close() }
+        await tall.open(try fixture("pdf-book.pdf"), at: nil)
+        await tall.settled()
+        #expect(tall.layoutColumns == 1)
+    }
+
+    @Test func turningGoesASpreadAtATime() async throws {
+        let reader = reader()
+        defer { reader.window?.close() }
+        await reader.open(try fixture("pdf-book.pdf"), at: nil)
+        await reader.settled()
+        #expect(reader.location?.page == 1)
+        #expect(try await turn(reader, .forward) == 2)
+        #expect(try await turn(reader, .forward) == 4)
+        #expect(try await turn(reader, .backward) == 2)
+    }
+
+    /// Turns once and answers the page landed on, once the turn has.
+    private func turn(_ reader: ReaderWindowController, _ direction: TurnDirection) async throws -> Int? {
+        let before = reader.location?.page
+        reader.turn(direction)
+        for _ in 0..<150 where reader.location?.page == before {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        await reader.placesKept()
+        return reader.location?.page
+    }
+
+    @Test func goToPageTakesPrintedLabels() async throws {
+        let reader = reader(width: 800, height: 1000)
+        defer { reader.window?.close() }
+        await reader.open(try fixture("pdf-book.pdf"), at: nil)
+        await reader.settled()
+        #expect(reader.goToPage(typed: "iii"))
+        await reader.settled()
+        #expect(reader.location?.page == 3)
+        #expect(reader.goToPage(typed: "7"))
+        await reader.settled()
+        #expect(reader.location?.page == 11)
+        #expect(!reader.goToPage(typed: "xv"))
+    }
+
+    @Test func goToEndFinishesTheBook() async throws {
+        let reader = reader()
+        defer { reader.window?.close() }
+        await reader.open(try fixture("pdf-short.pdf"), at: nil)
+        await reader.settled()
+        reader.perform(.goToEnd)
+        await reader.settled()
+        #expect(reader.location?.isAtEnd == true)
+        #expect(reader.location?.page == 10)
+    }
+
+    @Test func reopeningAfterAResizeLandsOnTheSamePage() async throws {
+        let first = reader(width: 800, height: 1000)
+        await first.open(try fixture("pdf-book.pdf"), at: nil)
+        await first.settled()
+        #expect(first.goToPage(typed: "7"))
+        await first.settled()
+        let place = try #require(first.location)
+        #expect(place.page == 11)
+        first.window?.setContentSize(NSSize(width: 1400, height: 900))
+        await first.settled()
+        first.window?.close()
+
+        let again = reader(width: 800, height: 1000)
+        defer { again.window?.close() }
+        await again.open(try fixture("pdf-book.pdf"), at: place.cfi)
+        await again.settled()
+        #expect(again.location?.page == 11)
+    }
+}

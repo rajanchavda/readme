@@ -553,6 +553,15 @@ final class BookWebView: NSView {
         var author: String?
         var format: String? = nil
         var capabilities: BookCapabilities? = nil
+        /// For a book of fixed pages (a PDF), its first page's width over its height, which the
+        /// window sizes the book by. Nil for flowing text.
+        var pageAspect: Double? = nil
+    }
+
+    /// Every page's printed label, in order, for Go to Page, or nil when the book's pages have none.
+    func pageLabels() async -> [String]? {
+        guard isOpen else { return nil }
+        return try? await call("return readmeBridge.pageLabels()", as: [String].self)
     }
 
     func info() async -> Info? {

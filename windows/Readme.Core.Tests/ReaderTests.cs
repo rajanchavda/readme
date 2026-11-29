@@ -156,6 +156,45 @@ public sealed class BookFrameTests
         Assert.AreEqual(SpreadLayout.ColumnWidth(18, BookFont.EbGaramond, LineWidth.Regular), layout.ColumnWidth);
     }
 
+    const double Letter = 612.0 / 792.0;
+
+    [TestMethod]
+    public void FixedPagesGoTwoAcrossWhenEachStaysTallEnough()
+    {
+        Assert.AreEqual(2, SpreadLayout.PdfColumns(560, 600, Letter));
+        Assert.AreEqual(1, SpreadLayout.PdfColumns(550, 600, Letter));
+        Assert.AreEqual(2, SpreadLayout.PdfColumns(1400, 800, Letter));
+        Assert.AreEqual(1, SpreadLayout.PdfColumns(700, 1000, Letter));
+        Assert.AreEqual(1, SpreadLayout.PdfColumns(1400, 800, 2));
+        Assert.AreEqual(1, SpreadLayout.PdfColumns(0, 800, Letter));
+    }
+
+    [TestMethod]
+    public void FixedPagesFillTheDesksHeight()
+    {
+        var layout = new BookFrame(1600, 900, Defaults, false, Letter);
+        Assert.AreEqual(2, layout.Columns);
+        Assert.AreEqual(832, layout.Frame.Height);
+        Assert.AreEqual(Math.Round(2 * Letter * 832, MidpointRounding.AwayFromZero), layout.Frame.Width);
+        Assert.IsTrue(Math.Abs(layout.Frame.X + layout.Frame.Width / 2 - 800) <= 1);
+    }
+
+    [TestMethod]
+    public void OneFixedPageInATallWindow()
+    {
+        var layout = new BookFrame(1000, 1200, Defaults, false, Letter);
+        Assert.AreEqual(1, layout.Columns);
+        Assert.AreEqual(Math.Round(Letter * 1132, MidpointRounding.AwayFromZero), layout.Frame.Width);
+    }
+
+    [TestMethod]
+    public void FixedPagesFitANarrowWindow()
+    {
+        var layout = new BookFrame(500, 1200, Defaults, false, Letter);
+        Assert.AreEqual(1, layout.Columns);
+        Assert.AreEqual(432, layout.Frame.Width);
+    }
+
     [TestMethod]
     public void AWideWindowKeepsTheBookCentred()
     {

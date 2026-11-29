@@ -297,6 +297,8 @@ export class View extends HTMLElement {
     close() {
         this.renderer?.destroy()
         this.renderer?.remove()
+        // Readme: the book lets go of what it holds, such as a PDF's pages and its worker.
+        this.book?.destroy?.()
         this.#sectionProgress = null
         this.#tocProgress = null
         this.#pageProgress = null

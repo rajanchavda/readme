@@ -238,7 +238,7 @@ public sealed partial class ReaderView
     {
         HidePlaceholder();
         await LoadedAsync();
-        _layout = new BookFrame(_root.ActualWidth > 0 ? _root.ActualWidth : 1048, _root.ActualHeight > 0 ? _root.ActualHeight : 620, _settings, _isFullscreen);
+        _layout = FrameFor(_root.ActualWidth > 0 ? _root.ActualWidth : 1048, _root.ActualHeight > 0 ? _root.ActualHeight : 620);
         var wanted = SpreadSignature();
         Log.Write($"last spread wanted: {wanted[..Math.Min(40, wanted.Length)]}");
         if (_spreads.Image(record.Id, wanted) is not { } png) return;
@@ -320,7 +320,9 @@ public sealed partial class ReaderView
         _book.Control.Opacity = 0;
         HideNotice();
         ResetTools();
-        _layout = new BookFrame(_root.ActualWidth > 0 ? _root.ActualWidth : 1048, _root.ActualHeight > 0 ? _root.ActualHeight : 620, _settings, _isFullscreen);
+        _pageAspect = null;
+        _pageLabels = null;
+        _layout = FrameFor(_root.ActualWidth > 0 ? _root.ActualWidth : 1048, _root.ActualHeight > 0 ? _root.ActualHeight : 620);
         PlaceViews();
         ApplyColors();
         try
@@ -337,6 +339,20 @@ public sealed partial class ReaderView
             BookId = bookId;
             _capabilities = await _book.CapabilitiesAsync();
             if (!Current()) return false;
+            // Fixed pages are laid out by their shape, which only the open book knows: as big as the
+            // desk allows, one or two across.
+            if (await _book.PageAspectAsync() is { } aspect)
+            {
+                if (!Current()) return false;
+                _pageAspect = aspect;
+                _pageLabels = await _book.PageLabelsAsync();
+                if (!Current()) return false;
+                _layout = FrameFor(_root.ActualWidth > 0 ? _root.ActualWidth : 1048, _root.ActualHeight > 0 ? _root.ActualHeight : 620);
+                PlaceViews();
+                ApplyColors();
+                await _book.ApplyStylesAsync(Css(), _layout.Columns, _layout.ColumnWidth);
+                if (!Current()) return false;
+            }
             await LoadMarksAsync(bookId, Current);
             if (!Current()) return false;
             // The book opens on the page that holds its place, which starts before it. A place it
@@ -630,9 +646,20 @@ public sealed partial class ReaderView
         }
     }
 
+    /// <summary>
+    /// For a book of fixed pages (a PDF), its first page's width over its height, which the book is
+    /// sized by (<see cref="BookFrame"/>); null for flowing text, and until the book has said.
+    /// </summary>
+    double? _pageAspect;
+    /// <summary>The open book's printed page labels, which Go to Page goes by first, or null if it has none.</summary>
+    IReadOnlyList<string>? _pageLabels;
+
+    /// <summary>Where the book lies on a desk this big, and how many pages across.</summary>
+    BookFrame FrameFor(double width, double height) => new(width, height, _settings, _isFullscreen, _pageAspect);
+
     async Task ApplyLayoutAsync(bool animated, PlaceKeeper.Capture? capture)
     {
-        _layout = new BookFrame(_root.ActualWidth, _root.ActualHeight, _settings, _isFullscreen);
+        _layout = FrameFor(_root.ActualWidth, _root.ActualHeight);
         var css = Css();
         if (!_book.IsOpen)
         {
@@ -778,7 +805,7 @@ public sealed partial class ReaderView
             _places.BeginLayoutChange(Place);
             _isResizeOwnChange = true;
         }
-        var wanted = new BookFrame(_root.ActualWidth, _root.ActualHeight, _settings, _isFullscreen);
+        var wanted = FrameFor(_root.ActualWidth, _root.ActualHeight);
         if (wanted.Columns != _layout.Columns) Restyle(animated: false, _places.LayoutChangeCapture);
         else
         {

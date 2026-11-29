@@ -825,6 +825,86 @@ def import_pdfs():
     (OUT / "pdf-renamed-text.pdf").write_text("Notes for the trip.\nTake the blue bag.\n")
 
 
+def roman(number):
+    numerals = [(10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")]
+    out = ""
+    for value, letters in numerals:
+        while number >= value:
+            out += letters
+            number -= value
+    return out
+
+
+def reading_pdf(name, pages, title, front_matter=0, outline=False, links=False):
+    """Pages of Helvetica for the reading tests, each saying which sheet it is and its printed label.
+
+    With `front_matter`, the first pages are labelled i, ii, ... and the rest 1, 2, ... (/PageLabels).
+    With `outline`, a three-level outline: Front Matter (sheet 1), Part One (sheet 5) holding
+    Chapter 1 (sheet 5) holding Section 1.1 (sheet 6), then Chapter 2 (sheet 9, by the named
+    destination `chapter-two`). With `links`, sheet 2 links to sheet 7 directly, to `chapter-two` by
+    name, and to a web address, which the reader must not follow.
+    """
+    labels = [roman(n + 1) if n < front_matter else str(n + 1 - front_matter) for n in range(pages)]
+    contents = []
+    for n in range(pages):
+        lines = [b"BT /F1 28 Tf 72 700 Td (Sheet %d, page %s) Tj ET" % (n + 1, labels[n].encode())]
+        for row in range(4):
+            lines.append(b"BT /F1 14 Tf 72 %d Td (Line %d of sheet %d. The tide came in slowly over the flats.) Tj ET"
+                         % (640 - 24 * row, row + 1, n + 1))
+        if links and n == 1:
+            lines.append(b"BT /F1 14 Tf 72 500 Td (Go to sheet seven) Tj ET")
+            lines.append(b"BT /F1 14 Tf 72 460 Td (Go to chapter two) Tj ET")
+            lines.append(b"BT /F1 14 Tf 72 420 Td (Visit the harbour website) Tj ET")
+        contents.append(b"\n".join(lines))
+    font = first_after_pages(pages)
+    objects = pdf_pages(contents, b"<< /Font << /F1 %d 0 R >> >>" % font)
+    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
+    page_ref = lambda n: b"%d 0 R" % (3 + 2 * n)
+    catalog = b"/Type /Catalog /Pages 2 0 R"
+    if front_matter:
+        catalog += b" /PageLabels << /Nums [0 << /S /r >> %d << /S /D >>] >>" % front_matter
+    if links:
+        annotations = []
+        for rect, action in [
+            (b"[72 495 260 515]", b"/Dest [%s /Fit]" % page_ref(6)),
+            (b"[72 455 260 475]", b"/Dest (chapter-two)"),
+            (b"[72 415 300 435]", b"/A << /S /URI /URI (https://example.com/harbour) >>"),
+        ]:
+            objects.append(b"<< /Type /Annot /Subtype /Link /Rect %s /Border [0 0 0] %s >>" % (rect, action))
+            annotations.append(b"%d 0 R" % len(objects))
+        page = 2 + 2 * 1
+        objects[page] = objects[page][:-2] + b" /Annots [%s] >>" % b" ".join(annotations)
+    if outline or links:
+        catalog += b" /Names << /Dests << /Names [(chapter-two) [%s /Fit]] >> >>" % page_ref(8)
+    if outline:
+        # Numbered after the font and any links: root, then each item.
+        root = len(objects) + 1
+        items = ["front", "part", "chapter1", "section", "chapter2"]
+        number = {item: root + 1 + i for i, item in enumerate(items)}
+        ref = lambda item: b"%d 0 R" % number[item]
+        objects.append(b"<< /Type /Outlines /First %s /Last %s /Count 2 >>" % (ref("front"), ref("part")))
+        objects.append(b"<< /Title (Front Matter) /Parent %d 0 R /Next %s /Dest [%s /Fit] >>"
+                       % (root, ref("part"), page_ref(0)))
+        objects.append(b"<< /Title (Part One) /Parent %d 0 R /Prev %s /First %s /Last %s /Count 2 /Dest [%s /Fit] >>"
+                       % (root, ref("front"), ref("chapter1"), ref("chapter2"), page_ref(4)))
+        objects.append(b"<< /Title (Chapter 1) /Parent %s /Next %s /First %s /Last %s /Count 1 /Dest [%s /Fit] >>"
+                       % (ref("part"), ref("chapter2"), ref("section"), ref("section"), page_ref(4)))
+        objects.append(b"<< /Title (Section 1.1) /Parent %s /Dest [%s /XYZ 72 640 null] >>"
+                       % (ref("chapter1"), page_ref(5)))
+        objects.append(b"<< /Title (Chapter 2) /Parent %s /Prev %s /Dest (chapter-two) >>"
+                       % (ref("part"), ref("chapter1")))
+        catalog += b" /Outlines %d 0 R" % root
+    objects[0] = b"<< " + catalog + b" >>"
+    write_pdf(OUT / name, objects, b"<< /Title (%s) /Author (Ada Mariner) >>" % title)
+
+
+def reading_pdfs():
+    """The PDFs the reading tests turn through: a 12-page book with labels, an outline and links,
+    and a plain 10-page one, whose last spread is a single page well short of 95% of the way."""
+    reading_pdf("pdf-book.pdf", 12, b"Tides and Flats", front_matter=4, outline=True, links=True)
+    reading_pdf("pdf-short.pdf", 10, b"Ten Sheets")
+
+
 def measure_text_pdf(path, pages, rng):
     """A long text PDF: 40 lines of Times on each page."""
     contents = []
@@ -912,6 +992,7 @@ def main():
     cjk_pdf()
     jpx_pdf()
     import_pdfs()
+    reading_pdfs()
 
 
 if __name__ == "__main__":

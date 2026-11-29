@@ -225,22 +225,22 @@ Read a PDF end to end, without the curl's extras. The web steps land in `formats
 
 ### Task 3.1: `formats/pdf.js`
 
-- [ ] `open()`: `PDFDataRangeTransport` on the ranged reads.
-- [ ] Place rules: `page` = index + 1, `pageCount` = page count, `fraction` = index / page count, one location per page, marker comparison by page index, no time left.
-- [ ] Contents: await `book.resolveHref(href)`; fraction = index / page count.
-- [ ] Expose `pdf.getPageLabels()` as page labels.
+- [x] `open()`: `PDFDataRangeTransport` on the ranged reads.
+- [x] Place rules: `page` = index + 1, `pageCount` = page count, `fraction` = index / page count, one location per page, marker comparison by page index, no time left.
+- [x] Contents: await `book.resolveHref(href)`; fraction = index / page count.
+- [x] Expose `pdf.getPageLabels()` as page labels.
 
 ### Task 3.2: Patch foliate `pdf.js`
 
-- [ ] Clear canvas, `.textLayer` and `.annotationLayer` before each redraw; cancel the previous `RenderTask`.
-- [ ] Keep at most 12 pages; revoke their URLs and call `page.cleanup()`; `book.destroy()` from `view.close()`.
-- [ ] Annotation layer: a real `linkService.goToDestination` through `bridge.js` navigation; external links stay blocked.
-- [ ] A page that fails to render shows "This page could not be displayed".
-- [ ] Test: zoom, resize, zoom: one span per text item.
+- [x] Clear canvas, `.textLayer` and `.annotationLayer` before each redraw; cancel the previous `RenderTask`.
+- [x] Keep at most 12 pages; revoke their URLs and call `page.cleanup()`; `book.destroy()` from `view.close()`.
+- [x] Annotation layer: a real `linkService.goToDestination` through `bridge.js` navigation; external links stay blocked.
+- [x] A page that fails to render shows "This page could not be displayed".
+- [x] Test: zoom, resize, zoom: one span per text item.
 
 ### Task 3.3: Patch `fixed-layout.js` and finish `renderers/fixed.js`
 
-- [ ] `atStart`, `atEnd`, public `render()`, a `rendered` promise that resolves when each frame's `onZoom` drawing is done, `getContents()` with `index` and `overlayer`, a `create-overlayer` event per frame, a footer cell for the page number, `setSpread()`.
+- [x] `atStart`, `atEnd`, public `render()`, a `rendered` promise that resolves when each frame's `onZoom` drawing is done, `getContents()` with `index` and `overlayer`, a `create-overlayer` event per frame, a footer cell for the page number, `setSpread()`.
 
 ### Task 3.4: Native reading
 
@@ -248,9 +248,11 @@ Read a PDF end to end, without the curl's extras. The web steps land in `formats
 - Modify: `Readme/Reader/SpreadLayout.swift` (new `pdfColumns`: two pages when each is at least 60% of the window's height at fit page **[guess]**), `Readme/Reader/ReaderWindowController.swift`, `GoToPageField.swift` (labels such as "iii"), spine shadow over a single centred page (find the file with `rg -l Spine Readme`), Windows `ReaderView.cs` and tools
 - Test: `BookWebViewTests`, `PositionStabilityTests` PDF cases
 
-- [ ] Page 1 alone on the right, then 2–3, 4–5. One column or a portrait window shows one page.
+- [x] Page 1 alone on the right, then 2–3, 4–5. One column or a portrait window shows one page.
 
 **Acceptance:** turning by key, click and swipe. Reopen lands on the same page after a resize. Contents and in-PDF links jump. Go to Page reaches 7 and "iii". Go to End finishes the book; the 10-page fixture's last spread finishes too. Marker on page 5 is found. All EPUB tests still pass.
+
+**Status (Phase 3, on `feature/pdf-support`):** met on the latest macOS. `PDFReadingTests` (21: spreads with page 1 alone, one column, ends, Go to End, the 10-page fixture finishing at 0.9, reopen after a resize, labels, contents levels and pages, page, named and web links, the marker by page, zoom–resize–zoom drawing the text once, the 12-page cache, settling hidden), `PDFWindowTests` (5: two pages in a landscape window and one in a portrait one, turning, Go to Page by label, Go to End, reopen after a resize), `BookFrameTests` and `GoToPageTests` cover it. Written after the code, so seen failing by breaking `atEnd` and the text layer's clearing (5 failures). Mac `scripts/test.sh`: 799 run; besides the two `BookFrameTests` width checks since fixed (their comparison, not the frame), fails only the curl, swipe, frame-timing and `PageShortcutTests` tests that fail on this machine before this phase, and a timing test that passes alone. `Readme.Core.Tests`: 344/344; `Readme.App` type-checks. Differs from the plan: the fixtures this phase needs (`pdf-book.pdf`, `pdf-short.pdf`) are made now, by `scripts/make_fixtures.py`; links follow through foliate's own click handler rather than `goToDestination`; a spread of two pages is at its first page; import still reads a PDF through `readmeBridge.details`. Not run: the Windows app and its self-checks (no PDF steps yet, Task 6.2), and a single page that fails to draw (Phase 6's broken fixtures).
 
 ---
 
