@@ -580,8 +580,12 @@ const open = async (url, cfi, css, columns, width, theme) => {
             return g
         }, { color: flashColor })
     })
-    view.addEventListener('create-overlay', () => {
-        for (const cfi of highlights) view.addAnnotation({ value: cfi }).catch(error => console.warn(error))
+    // Also when a PDF page's text is made anew, with `waits` for the renderer's `rendered` to wait on.
+    view.addEventListener('create-overlay', ({ detail: { waits } }) => {
+        for (const cfi of highlights) {
+            const drawn = view.addAnnotation({ value: cfi }).catch(error => console.warn(error))
+            waits?.push(drawn)
+        }
     })
     view.addEventListener('show-annotation', ({ detail: { value, range } }) => {
         if (!highlights.has(value)) return

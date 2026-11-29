@@ -122,12 +122,11 @@ const renderLayers = async (page, doc, zoom, state, isCurrent) => {
 
     // fix text selection
     // https://github.com/mozilla/pdf.js/blob/642b9a5ae67ef642b9a8808fd9efd447e8c350e2/web/text_layer_builder.js#L105-L107
-    const endOfContent = document.createElement('div')
+    const endOfContent = doc.createElement('div')
     endOfContent.className = 'endOfContent'
     container.append(endOfContent)
-    // TODO: this only works in Firefox; see https://github.com/mozilla/pdf.js/pull/17923
-    container.onpointerdown = () => container.classList.add('selecting')
-    container.onpointerup = () => container.classList.remove('selecting')
+    // Readme: PDF.js's own selection handling, for WebKit and Chromium (see `handleSelection`).
+    handleSelection(doc)
 
     const div = doc.querySelector('.annotationLayer')
     // Readme: a link inside the book is an `<a>` whose href is its destination as JSON, and foliate's
@@ -144,6 +143,77 @@ const renderLayers = async (page, doc, zoom, state, isCurrent) => {
     div.replaceChildren()
     await new pdfjsLib.AnnotationLayer({ page, viewport, div, linkService })
         .render({ annotations })
+}
+
+// Readme: PDF.js's selection handling, from its TextLayerBuilder (web/text_layer_builder.js at
+// v5.5.207), for one page's document. Outside Firefox, a pointer over a gap between the words
+// (over `.endOfContent`) stretches the selection to the end of the page. So while a selection is
+// being made, `.endOfContent` sits just after the words whose end is moving (or before them, when it's
+// the start), which holds the jump to those words, and goes back to the end of the layer when the
+// pointer or key lets go. The layer is the same element through every redraw; `.endOfContent` is
+// made anew each time, so both are looked up when needed.
+const selectionHandled = new WeakSet()
+const handleSelection = doc => {
+    if (selectionHandled.has(doc)) return
+    selectionHandled.add(doc)
+    const layerOf = () => doc.querySelector('.textLayer')
+    const reset = () => {
+        const layer = layerOf()
+        if (!layer) return
+        const end = layer.querySelector('.endOfContent')
+        if (end) {
+            layer.append(end)
+            end.style.width = ''
+            end.style.height = ''
+        }
+        layer.classList.remove('selecting')
+    }
+    let isPointerDown = false
+    let previous = null
+    doc.addEventListener('pointerdown', event => {
+        isPointerDown = true
+        const layer = layerOf()
+        if (layer?.contains(event.target)) layer.classList.add('selecting')
+    })
+    doc.addEventListener('pointerup', () => {
+        isPointerDown = false
+        reset()
+    })
+    doc.defaultView?.addEventListener('blur', () => {
+        isPointerDown = false
+        reset()
+    })
+    doc.addEventListener('keyup', () => {
+        if (!isPointerDown) reset()
+    })
+    doc.addEventListener('selectionchange', () => {
+        const layer = layerOf()
+        const selection = doc.getSelection()
+        if (!layer || !selection?.rangeCount) return reset()
+        const range = selection.getRangeAt(0)
+        if (!range.intersectsNode(layer)) return reset()
+        layer.classList.add('selecting')
+        const end = layer.querySelector('.endOfContent')
+        if (!end) return
+        // Which end of the selection moved since the last change.
+        const movesStart = previous && (range.compareBoundaryPoints(Range.END_TO_END, previous) === 0
+            || range.compareBoundaryPoints(Range.START_TO_END, previous) === 0)
+        let anchor = movesStart ? range.startContainer : range.endContainer
+        if (anchor.nodeType === Node.TEXT_NODE) anchor = anchor.parentNode
+        // A selection ending at the very start of a node ends, as shown, in the text before it.
+        if (!movesStart && range.endOffset === 0) {
+            do {
+                while (anchor && anchor !== layer && !anchor.previousSibling) anchor = anchor.parentNode
+                if (!anchor || anchor === layer) break
+                anchor = anchor.previousSibling
+            } while (!anchor.childNodes.length)
+        }
+        previous = range.cloneRange()
+        if (!anchor || anchor === layer || anchor === end || anchor.parentElement?.closest('.textLayer') !== layer) return
+        end.style.width = layer.style.width
+        end.style.height = layer.style.height
+        anchor.parentElement.insertBefore(end, movesStart ? anchor : anchor.nextSibling)
+    })
 }
 
 // Readme: `scale`, for the cover.
