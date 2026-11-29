@@ -32,7 +32,7 @@
       "bundleEntry": "book.pdf",
       "layout": "fixed",
       "capabilities": {
-        "search": true,
+        "search": false,
         "highlights": true,
         "textSettings": false,
         "zoom": true,

@@ -300,6 +300,55 @@ private func fixture(_ name: String) throws -> URL {
         #expect(kept.contains(11))
     }
 
+    /// A page whose part of the file can't be read (the file moved away, say) shows as a page that
+    /// couldn't be displayed, rather than leaving the reader waiting for it for good.
+    @Test func aPageThatCantBeReadShowsAsSuch() async throws {
+        _ = try await open("pdf-short.pdf")
+        let result = try await view.call("""
+            const { makePDF } = await import('./foliate/pdf.js')
+            // Three pages, each under a page tree node of its own, so opening reads the first and
+            // last but never the second, which lies far from both. The fixtures are small enough
+            // that PDF.js reads all of them as they open.
+            let text = '%PDF-1.7\\n'
+            const offsets = []
+            const add = (n, body) => { offsets[n] = text.length; text += `${n} 0 obj\\n${body}\\nendobj\\n` }
+            const page = parent => `<< /Type /Page /Parent ${parent} 0 R /MediaBox [0 0 612 792] /Contents 9 0 R >>`
+            add(1, '<< /Type /Catalog /Pages 2 0 R >>')
+            add(2, '<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>')
+            for (const n of [3, 4, 5]) add(n, `<< /Type /Pages /Parent 2 0 R /Kids [${n + 3} 0 R] /Count 1 >>`)
+            add(9, '<< /Length 0 >>\\nstream\\n\\nendstream')
+            add(6, page(3))
+            text += `%${'x'.repeat(40000)}\\n`
+            add(7, page(4))
+            text += `%${'x'.repeat(40000)}\\n`
+            add(8, page(5))
+            const xref = text.length
+            text += 'xref\\n0 10\\n0000000000 65535 f \\n'
+                + offsets.slice(1).map(offset => `${String(offset).padStart(10, '0')} 00000 n \\n`).join('')
+                + `trailer\\n<< /Size 10 /Root 1 0 R >>\\nstartxref\\n${xref}\\n%%EOF\\n`
+            const blob = new Blob([text])
+            let failing = false, failed = 0
+            const file = {
+                size: blob.size,
+                slice: (from, to) => ({ arrayBuffer: () => {
+                    if (!failing) return blob.slice(from, to).arrayBuffer()
+                    failed++
+                    return Promise.reject(new Error('The file is gone'))
+                } }),
+            }
+            const book = await makePDF(file, { rangeChunkSize: 1024, pageMs: 500 })
+            const pages = book.sections.length
+            failing = true
+            const { src } = await book.sections[1].load()
+            const shown = await (await fetch(src)).text()
+            book.destroy()
+            return { pages, failed, shownAsSuch: shown.includes('could not be displayed') ? 1 : 0 }
+            """, as: [String: Int].self)
+        #expect(result?["pages"] == 3)
+        #expect((result?["failed"] ?? 0) > 0)
+        #expect(result?["shownAsSuch"] == 1)
+    }
+
     @Test func settlingAHiddenPDFFinishes() async throws {
         _ = try await open("pdf-book.pdf")
         _ = await view.next()

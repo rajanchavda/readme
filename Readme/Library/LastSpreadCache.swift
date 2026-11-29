@@ -7,7 +7,8 @@ import UniformTypeIdentifiers
 /// A picture of the spread each book was last left on, so launching into a book can show it at once
 /// while the book itself opens behind it. Each is kept with a signature of the look it was taken in,
 /// the window's size, its scale and the book's styles, and is only given back for the same look:
-/// a picture of the wrong size or theme is worse than none.
+/// a picture of the wrong size or theme is worse than none. A book of fixed pages (a PDF) has its
+/// pages' shape kept too, as its look can't be worked out before the book has opened without it.
 ///
 /// Pictures are written off the main thread. Of a book's pictures waiting, only the newest is
 /// written; `written()` returns once they all are.
@@ -21,6 +22,7 @@ final class LastSpreadCache {
     private struct Entry: @unchecked Sendable {
         var image: CGImage
         var signature: String
+        var pageAspect: Double?
     }
 
     nonisolated init(directory: URL) {
@@ -42,16 +44,32 @@ final class LastSpreadCache {
         directory.appendingPathComponent(Self.name(bookID) + ".look", isDirectory: false)
     }
 
+    /// What a book's look file holds: the signature, then, for fixed pages, their width over their
+    /// height on a line of its own.
+    nonisolated private func look(bookID: String) -> (signature: String, pageAspect: Double?)? {
+        guard let kept = try? String(contentsOf: signatureURL(bookID: bookID), encoding: .utf8) else { return nil }
+        let lines = kept.split(separator: "\n", omittingEmptySubsequences: false)
+        let aspect = lines.count > 1 ? Double(lines[1]) : nil
+        return (String(lines.first ?? ""), aspect.flatMap { $0.isFinite && $0 > 0 ? $0 : nil })
+    }
+
+    /// The width over the height of the pages of the book whose spread was kept, if they're fixed
+    /// pages, to work out the look its picture would have now.
+    nonisolated func pageAspect(bookID: String) -> Double? {
+        look(bookID: bookID)?.pageAspect
+    }
+
     /// The book's last spread, if one was kept for exactly this look. Read from disk at once.
     nonisolated func image(bookID: String, signature: String) -> CGImage? {
-        guard let kept = try? String(contentsOf: signatureURL(bookID: bookID), encoding: .utf8), kept == signature,
+        guard look(bookID: bookID)?.signature == signature,
               let source = CGImageSourceCreateWithURL(imageURL(bookID: bookID) as CFURL, nil)
         else { return nil }
         return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
-    func save(_ image: CGImage, signature: String, bookID: String) {
-        unsaved[bookID] = Entry(image: image, signature: signature)
+    /// `pageAspect` is the width over the height of a book of fixed pages, nil for flowing text.
+    func save(_ image: CGImage, signature: String, pageAspect: Double? = nil, bookID: String) {
+        unsaved[bookID] = Entry(image: image, signature: signature, pageAspect: pageAspect)
         guard saving == nil else { return }
         saving = Task { [weak self] in
             while let self, let (bookID, entry) = self.unsaved.first {
@@ -93,7 +111,8 @@ final class LastSpreadCache {
                 CGImageDestinationAddImage(destination, entry.image, nil)
                 guard CGImageDestinationFinalize(destination) else { return }
                 try (output as Data).write(to: imageFile, options: .atomic)
-                try Data(entry.signature.utf8).write(to: signatureFile, options: .atomic)
+                let look = entry.signature + (entry.pageAspect.map { "\n\($0)" } ?? "")
+                try Data(look.utf8).write(to: signatureFile, options: .atomic)
             } catch {
                 Self.log.error("Keeping the last spread failed: \(String(describing: error), privacy: .public)")
             }

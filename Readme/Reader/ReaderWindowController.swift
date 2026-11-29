@@ -506,7 +506,9 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         searchSelection = nil
         contentsLoading?.cancel()
         tableOfContents = nil
-        pageAspect = nil
+        // The shape kept with the book's last spread, so the book and that picture are laid out as
+        // they'll be once it has opened. The open book has the last word.
+        pageAspect = record.flatMap { spreads?.pageAspect(bookID: $0.id) }
         pageLabels = nil
 
         layout = bookFrame()
@@ -591,10 +593,13 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
                 self.capabilities = info?.capabilities ?? .reflowable
                 // Fixed pages are laid out by their shape, which only the open book knows: as big as
                 // the desk allows, one or two across.
-                if let aspect = info?.pageAspect {
+                let aspect = info?.pageAspect
+                if aspect != nil || self.pageAspect != nil {
                     self.pageAspect = aspect
-                    self.pageLabels = await book.pageLabels()
-                    guard !Task.isCancelled, self.session?.book === book else { return }
+                    if aspect != nil {
+                        self.pageLabels = await book.pageLabels()
+                        guard !Task.isCancelled, self.session?.book === book else { return }
+                    }
                     self.layout = self.bookFrame()
                     self.placeViews()
                     self.applyColors(animated: false)
@@ -763,6 +768,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     @discardableResult
     func showLastSpread(of book: Book) -> Bool {
         guard let spreads else { return false }
+        // The book's pages' shape, kept with its picture: the book before it may have had others.
+        pageAspect = spreads.pageAspect(bookID: book.id)
         layout = bookFrame()
         guard let image = spreads.image(bookID: book.id, signature: spreadSignature()) else { return false }
         placeholderBookID = book.id
@@ -835,7 +842,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         guard let image, self.session?.book === session.book, session.book.currentLocation?.cfi == here.cfi,
               !isLayingOut, !isResizeSettling
         else { return }
-        spreads.save(image, signature: signature(of: image, in: session.book), bookID: bookID)
+        spreads.save(image, signature: signature(of: image, in: session.book), pageAspect: pageAspect, bookID: bookID)
     }
 
     /// Takes the picture that's waiting now, and returns once it's written.

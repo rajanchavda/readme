@@ -394,6 +394,21 @@ public sealed class LastSpreadCacheTests
     }
 
     [TestMethod]
+    public void AFixedPageBooksShapeIsKeptWithItsSpread()
+    {
+        using var folder = new TempFolder();
+        var cache = new LastSpreadCache(folder.Path);
+        var look = LastSpreadCache.Signature(980, 552, 1.25, 2, null, "css");
+        cache.Save([1], look, "pdf", 0.7727272727272727);
+        cache.Save([2], look, "epub");
+        Assert.AreEqual(0.7727272727272727, cache.PageAspect("pdf"));
+        CollectionAssert.AreEqual(new byte[] { 1 }, cache.Image("pdf", look));
+        Assert.IsNull(cache.PageAspect("epub"));
+        CollectionAssert.AreEqual(new byte[] { 2 }, cache.Image("epub", look));
+        Assert.IsNull(cache.PageAspect("other"));
+    }
+
+    [TestMethod]
     public void RemovingABookFromTheLibraryCanDropItsSpread()
     {
         using var folder = new TempFolder();

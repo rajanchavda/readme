@@ -140,7 +140,8 @@ public sealed class BookImporter(LibraryStore store, Func<string, Task<BookDetai
 /// A picture of the spread each book was last left on (LastSpreadCache.swift), so launching into a
 /// book can show it at once while the book opens behind it. Each is kept with a signature of the look
 /// it was taken in, and only given back for the same look: a picture of the wrong size or theme is
-/// worse than none.
+/// worse than none. A book of fixed pages (a PDF) has its pages' shape kept too, as its look can't be
+/// worked out before the book has opened without it.
 /// </summary>
 public sealed class LastSpreadCache(string directory)
 {
@@ -159,6 +160,27 @@ public sealed class LastSpreadCache(string directory)
     public string ImagePath(string bookId) => Path.Combine(Directory, Files.SafeName(bookId) + ".png");
     string SignaturePath(string bookId) => Path.Combine(Directory, Files.SafeName(bookId) + ".look");
 
+    /// <summary>What a book's look file holds: the signature, then, for fixed pages, their width over their height on a line of its own.</summary>
+    (string Signature, double? PageAspect)? Look(string bookId)
+    {
+        if (!File.Exists(SignaturePath(bookId))) return null;
+        var lines = File.ReadAllText(SignaturePath(bookId)).Split('\n');
+        double? aspect = lines.Length > 1
+            && double.TryParse(lines[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var value)
+            && double.IsFinite(value) && value > 0 ? value : null;
+        return (lines[0], aspect);
+    }
+
+    /// <summary>The width over the height of the pages of the book whose spread was kept, if they're fixed pages, to work out the look its picture would have now.</summary>
+    public double? PageAspect(string bookId)
+    {
+        lock (_lock)
+        {
+            try { return Look(bookId)?.PageAspect; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
+        }
+    }
+
     /// <summary>The PNG of the book's last spread, if one was kept for exactly this look.</summary>
     public byte[]? Image(string bookId, string signature)
     {
@@ -166,14 +188,15 @@ public sealed class LastSpreadCache(string directory)
         {
             try
             {
-                if (!File.Exists(SignaturePath(bookId)) || File.ReadAllText(SignaturePath(bookId)) != signature) return null;
+                if (Look(bookId)?.Signature != signature) return null;
                 return File.ReadAllBytes(ImagePath(bookId));
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
         }
     }
 
-    public void Save(byte[] png, string signature, string bookId)
+    /// <summary><paramref name="pageAspect"/> is the width over the height of a book of fixed pages, null for flowing text.</summary>
+    public void Save(byte[] png, string signature, string bookId, double? pageAspect = null)
     {
         lock (_lock)
         {
@@ -182,7 +205,10 @@ public sealed class LastSpreadCache(string directory)
                 // The picture first: a look without its picture is never left pointing at an old one.
                 Files.DeleteIfPresent(SignaturePath(bookId));
                 Files.WriteAtomically(ImagePath(bookId), png);
-                Files.WriteAtomically(SignaturePath(bookId), System.Text.Encoding.UTF8.GetBytes(signature));
+                var look = pageAspect is { } aspect
+                    ? signature + "\n" + aspect.ToString("R", System.Globalization.CultureInfo.InvariantCulture)
+                    : signature;
+                Files.WriteAtomically(SignaturePath(bookId), System.Text.Encoding.UTF8.GetBytes(look));
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }

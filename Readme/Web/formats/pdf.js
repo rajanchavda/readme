@@ -9,8 +9,9 @@ export const id = 'pdf'
 export const layout = 'fixed'
 export const extension = 'pdf'
 export const mimeType = 'application/pdf'
+// No search until Phase 5 of the PDF plan brings it, so Find is off for a PDF rather than finding nothing.
 export const capabilities = Object.freeze({
-    search: true, highlights: true, textSettings: false, zoom: true, timeLeft: false, spreads: true,
+    search: false, highlights: true, textSettings: false, zoom: true, timeLeft: false, spreads: true,
 })
 // PDF.js asks for the parts of the file it needs, so a big PDF is never read whole (see bookfile.js).
 export const readsInRanges = true
@@ -89,7 +90,7 @@ export const open = async file => {
             if (!Number.isInteger(index) || index < 0 || index >= count) throw new Error(`No page for ${href}`)
             return index / count
         },
-        // Search comes in Phase 5 of the PDF plan.
+        // Search comes in Phase 5 of the PDF plan; until then `capabilities.search` keeps Find off.
         search: async () => ({ matches: [], isCapped: false }),
         // The width over the height of the first page, which the app lays the book out by.
         pageAspect: book.pageAspect ?? null,

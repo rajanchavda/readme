@@ -1,3 +1,5 @@
+import { withTimeout } from '../util.js'
+
 const pdfjsPath = path => new URL(`vendor/pdfjs/${path}`, import.meta.url).toString()
 
 import './vendor/pdfjs/pdf.mjs'
@@ -192,15 +194,24 @@ const makeTOCItem = item => ({
     subitems: item.items.length ? item.items.map(makeTOCItem) : null,
 })
 
-export const makePDF = async file => {
+// Readme: how long a page has to be read before it shows as one that couldn't be. A part of the
+// file that can't be read (the file moved away, the scheme answering an error) never reaches PDF.js,
+// which goes on waiting for it, so without this the page, and the reader with it, would wait forever.
+// Under bridge.js's COMMAND_MS, so a page turn ends on the error page rather than timing out.
+export const PAGE_MS = 10000
+
+// Readme: `options` are for tests: `rangeChunkSize`, to read a small file in several parts, and
+// `pageMs`, in place of PAGE_MS.
+export const makePDF = async (file, { rangeChunkSize, pageMs = PAGE_MS } = {}) => {
     const transport = new pdfjsLib.PDFDataRangeTransport(file.size, [])
     transport.requestDataRange = (begin, end) => {
         file.slice(begin, end).arrayBuffer().then(chunk => {
             transport.onDataRange(begin, chunk)
-        })
+        }, error => console.warn('Could not read part of the book', error))
     }
     const pdf = await pdfjsLib.getDocument({
         range: transport,
+        ...(rangeChunkSize ? { rangeChunkSize } : {}),
         cMapUrl: pdfjsPath('cmaps/'),
         standardFontDataUrl: pdfjsPath('standard_fonts/'),
         isEvalSupported: false,
@@ -262,7 +273,7 @@ export const makePDF = async file => {
             }
             let page
             try {
-                page = await pdf.getPage(i + 1)
+                page = await withTimeout(pdf.getPage(i + 1), pageMs, 'page')
             } catch (error) {
                 console.warn('Could not read a page', error)
                 return errorPage()

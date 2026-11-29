@@ -238,6 +238,8 @@ public sealed partial class ReaderView
     {
         HidePlaceholder();
         await LoadedAsync();
+        // The book's pages' shape, kept with its picture: the book before it may have had others.
+        _pageAspect = _spreads.PageAspect(record.Id);
         _layout = FrameFor(_root.ActualWidth > 0 ? _root.ActualWidth : 1048, _root.ActualHeight > 0 ? _root.ActualHeight : 620);
         var wanted = SpreadSignature();
         Log.Write($"last spread wanted: {wanted[..Math.Min(40, wanted.Length)]}");
@@ -289,6 +291,7 @@ public sealed partial class ReaderView
         // Only a settled page, in the look it's kept under.
         if (BookId is not { } id || !_book.IsOpen || _isCovered || IsLayingOut || _book.Control.Opacity < 1) return;
         var signature = LastSpreadCache.Signature(_layout.Frame.Width, _layout.Frame.Height, Scale, _book.Columns, _book.ColumnWidth, _book.Css);
+        var pageAspect = _pageAspect;
         using var png = await _book.SnapshotAsync();
         if (png == null || BookId != id) return;
         Log.Write($"last spread kept: {signature[..Math.Min(40, signature.Length)]}");
@@ -298,7 +301,7 @@ public sealed partial class ReaderView
             await reader.LoadAsync((uint)png.Size);
             reader.ReadBytes(bytes);
         }
-        await Task.Run(() => _spreads.Save(bytes, signature, id));
+        await Task.Run(() => _spreads.Save(bytes, signature, id, pageAspect));
     }
 
     /// <summary>Returns once the place is written, then the picture of its spread.</summary>
@@ -320,7 +323,9 @@ public sealed partial class ReaderView
         _book.Control.Opacity = 0;
         HideNotice();
         ResetTools();
-        _pageAspect = null;
+        // The shape kept with the book's last spread, so the book and that picture are laid out as
+        // they'll be once it has opened. The open book has the last word.
+        _pageAspect = record != null ? _spreads.PageAspect(record.Id) : null;
         _pageLabels = null;
         _layout = FrameFor(_root.ActualWidth > 0 ? _root.ActualWidth : 1048, _root.ActualHeight > 0 ? _root.ActualHeight : 620);
         PlaceViews();
@@ -341,12 +346,16 @@ public sealed partial class ReaderView
             if (!Current()) return false;
             // Fixed pages are laid out by their shape, which only the open book knows: as big as the
             // desk allows, one or two across.
-            if (await _book.PageAspectAsync() is { } aspect)
+            var aspect = await _book.PageAspectAsync();
+            if (!Current()) return false;
+            if (aspect != null || _pageAspect != null)
             {
-                if (!Current()) return false;
                 _pageAspect = aspect;
-                _pageLabels = await _book.PageLabelsAsync();
-                if (!Current()) return false;
+                if (aspect != null)
+                {
+                    _pageLabels = await _book.PageLabelsAsync();
+                    if (!Current()) return false;
+                }
                 _layout = FrameFor(_root.ActualWidth > 0 ? _root.ActualWidth : 1048, _root.ActualHeight > 0 ? _root.ActualHeight : 620);
                 PlaceViews();
                 ApplyColors();
