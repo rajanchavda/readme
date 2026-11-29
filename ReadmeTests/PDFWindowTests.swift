@@ -174,4 +174,29 @@ private func fixture(_ name: String) throws -> URL {
         await again.settled()
         #expect(again.location?.page == 11)
     }
+
+    /// Task 5.5 of the PDF plan.
+    @Test func aScannedPDFSaysItHasNoTextOnce() async throws {
+        let reader = reader()
+        defer { reader.window?.close() }
+        await reader.open(try fixture("pdf-scan.pdf"), at: nil)
+        await reader.settled()
+        #expect(reader.noticeText == "This PDF is scanned pages, so it has no text to search or highlight.")
+
+        reader.showNotice("Something else")
+        await reader.open(try fixture("pdf-book.pdf"), at: nil)
+        await reader.settled()
+        await reader.open(try fixture("pdf-scan.pdf"), at: nil)
+        await reader.settled()
+        #expect(reader.noticeText == "Something else")
+    }
+
+    @Test func aPDFWithTextSaysNothing() async throws {
+        let reader = reader()
+        defer { reader.window?.close() }
+        reader.showNotice("Something else")
+        await reader.open(try fixture("pdf-scan-ocr.pdf"), at: nil)
+        await reader.settled()
+        #expect(reader.noticeText == "Something else")
+    }
 }

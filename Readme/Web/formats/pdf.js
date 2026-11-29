@@ -87,6 +87,9 @@ const rangeOfWords = (doc, root, start, length) => {
     return null
 }
 
+// How many pages from the start are read to tell whether a PDF has text (see `hasText`).
+const TEXT_PAGES = 5
+
 // The page index a place is on: foliate's locator for a page, `epubcfi(/6/2n)`, is page n - 1.
 const indexOfPlace = (view, cfi) => {
     try {
@@ -121,8 +124,23 @@ export const open = async file => {
         return label && label !== String(index + 1) ? label : null
     }
 
+    // Whether the first pages have any text. A PDF of scanned pages has none, so nothing to search or
+    // highlight; one that's been through OCR has its words as invisible text, which counts.
+    let hasText = null
+    const readText = async () => {
+        for (let index = 0; index < Math.min(TEXT_PAGES, count); index++) {
+            try {
+                if ((await book.pageText(index)).some(({ str }) => /\S/.test(str))) return true
+            } catch (error) {
+                console.warn('Could not read a page\'s text', error)
+            }
+        }
+        return false
+    }
+
     return {
         book,
+        hasText: () => hasText ??= readText(),
         // The share of the book before the spread's first page, so the first page is 0 and the
         // last spread is below 1, as for an EPUB. `isAtEnd` says when the book is finished.
         fraction: detail => indexOf(detail) / count,

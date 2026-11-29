@@ -905,6 +905,36 @@ def reading_pdfs():
     reading_pdf("pdf-short.pdf", 10, b"Ten Sheets")
 
 
+def scan_pdf(name, pages, title, ocr=False):
+    """Pages that are each one picture, as a scanner makes them, and no text: the reader says it
+    has none to search or highlight (Phase 5.5). With `ocr`, each page also has the words on it as
+    invisible text over the picture (render mode 3), as OCR software adds, which search finds."""
+    width, height = 170, 220
+    rows = b""
+    for y in range(height):
+        rows += bytes(235 - (40 if (y // 12) % 3 == 0 and 20 < x < width - 20 else 0) for x in range(width) for _ in range(3))
+    image = zlib.compress(rows, 9)
+    contents = []
+    for n in range(pages):
+        content = b"q 612 0 0 792 0 0 cm /Im0 Do Q"
+        if ocr:
+            content += (b"\nBT 3 Tr /F1 14 Tf 72 700 Td (Scanned sheet %d. The harbour lights came on at dusk.) Tj ET"
+                        % (n + 1))
+        contents.append(content)
+    image_number = first_after_pages(pages)
+    resources = b"<< /XObject << /Im0 %d 0 R >> /Font << /F1 %d 0 R >> >>" % (image_number, image_number + 1)
+    objects = pdf_pages(contents, resources)
+    objects.append(pdf_stream(image, b"/Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceRGB "
+                              b"/BitsPerComponent 8 /Filter /FlateDecode " % (width, height)))
+    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
+    write_pdf(OUT / name, objects, b"<< /Title (%s) >>" % title)
+
+
+def scan_pdfs():
+    scan_pdf("pdf-scan.pdf", 6, b"Harbour Scans")
+    scan_pdf("pdf-scan-ocr.pdf", 6, b"Harbour Scans Read", ocr=True)
+
+
 def poster_pdf():
     """One poster-sized page, 36 by 48 inches, for the render cap (Phase 4.3): drawn whole at 400% it
     would be a canvas of hundreds of millions of pixels. A dark band across its top and words in two
@@ -1017,6 +1047,7 @@ def main():
     import_pdfs()
     reading_pdfs()
     poster_pdf()
+    scan_pdfs()
 
 
 if __name__ == "__main__":

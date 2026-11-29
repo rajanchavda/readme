@@ -666,6 +666,9 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
                 // The book opens where it was left. If the reader marked a page elsewhere, it says so.
                 if let marker = self.bookMarker, book.currentLocation?.isMarked == false {
                     self.showNotice("Marker on page \(marker.page) — ⌘⇧D to go there")
+                } else if ScanNotice.shouldSay(hasText: info?.hasText, key: bookID ?? url.path) {
+                    // A scanned PDF can be read, but not searched or highlighted.
+                    self.showNotice(ScanNotice.text)
                 }
                 // Over the last spread, if that's showing, so the page never dims on its way in.
                 NSAnimationContext.runAnimationGroup({ context in

@@ -366,4 +366,38 @@ private func fixture(_ name: String) throws -> URL {
         #expect(line?.hasPrefix("Line 3 of sheet 7.") == true)
         #expect(try await view.call("return readmeBridge.flashDrawn()?.fill ?? ''", as: String.self) == "#4aa3df")
     }
+
+    // MARK: Scans (Task 5.5)
+
+    @Test func aScanHasNoText() async throws {
+        _ = try await open("pdf-scan.pdf")
+        #expect(await view.info()?.hasText == false)
+        _ = try await open("pdf-book.pdf")
+        #expect(await view.info()?.hasText == true)
+        _ = try await open("pdf-scan-ocr.pdf")
+        #expect(await view.info()?.hasText == true)
+    }
+
+    @Test func anEPUBHasText() async throws {
+        _ = try await view.open(fixture("long.epub"), at: nil)
+        #expect(await view.info()?.hasText == true)
+    }
+
+    @Test func aReadScanIsSearchedAndHighlighted() async throws {
+        _ = try await open("pdf-scan-ocr.pdf")
+        let outcome = try #require(await view.search("harbour lights", limit: 500))
+        #expect(outcome.matches.map(\.page) == [1, 2, 3, 4, 5, 6])
+        let cfi = try #require(try await view.call("""
+            \(Self.page)
+            const node = textOf(spans.find(span => span.textContent.startsWith('Scanned sheet 1.')))
+            const range = doc.createRange()
+            range.setStart(node, node.data.indexOf('harbour'))
+            range.setEnd(node, node.data.indexOf('harbour') + 'harbour lights'.length)
+            return document.querySelector('foliate-view').getCFI(index, range)
+            """, as: String.self))
+        await view.addHighlight(cfi, text: "harbour lights")
+        let drawn = try await marks(cfi)
+        #expect(drawn.onWords)
+        #expect(drawn.text == "harbour lights")
+    }
 }

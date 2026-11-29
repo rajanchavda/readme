@@ -433,6 +433,18 @@ public sealed class BookWebView
         catch (Exception error) when (error is BookWebViewException or TimeoutException) { return BookCapabilities.Reflowable; }
     }
 
+    /// <summary>False for a book with no text to search or highlight, such as a PDF of scanned pages; null if it doesn't say.</summary>
+    public async Task<bool?> HasTextAsync()
+    {
+        try
+        {
+            var info = await CallAsync("readmeBridge.bookInfo()");
+            return info.TryGetProperty("hasText", out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False
+                ? value.GetBoolean() : null;
+        }
+        catch (Exception error) when (error is BookWebViewException or TimeoutException) { return null; }
+    }
+
     /// <summary>
     /// For a book of fixed pages (a PDF), its first page's width over its height, which the window
     /// sizes the book by; null for flowing text (BookWebView.Info.pageAspect on the Mac).

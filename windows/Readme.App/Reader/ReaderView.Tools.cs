@@ -148,11 +148,12 @@ public sealed partial class ReaderView
         await _book.SetMarkerAsync(marker?.Cfi);
     }
 
-    /// <summary>Once open: a marker elsewhere in the book is pointed out.</summary>
-    void MentionMarker()
+    /// <summary>Once open: a marker elsewhere in the book is pointed out. Answers whether it was.</summary>
+    bool MentionMarker()
     {
-        if (_bookMarker is { } marker && _book.CurrentLocation?.IsMarked == false)
-            ShowNotice($"Marker on page {marker.Page} — {ReaderCommand.GoToMarker.Shortcut().Label} to go there");
+        if (_bookMarker is not { } marker || _book.CurrentLocation?.IsMarked != false) return false;
+        ShowNotice($"Marker on page {marker.Page} — {ReaderCommand.GoToMarker.Shortcut().Label} to go there");
+        return true;
     }
 
     // MARK: The toolbar

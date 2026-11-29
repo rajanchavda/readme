@@ -767,7 +767,9 @@ const infoOf = (book, format, rules) => {
         pageAspect: finite(rules?.pageAspect, NaN) > 0 ? rules.pageAspect : null,
     }
 }
-const bookInfo = () => infoOf(book, format, reading)
+// With whether the book has any text to search or highlight, which a format that can be without
+// (a PDF of scanned pages) says by its `hasText`.
+const bookInfo = async () => ({ ...infoOf(book, format, reading), hasText: await (reading?.hasText?.() ?? true) })
 
 // The cover as base64, or null for a book that has none or whose cover can't be read.
 const coverOf = async book => {

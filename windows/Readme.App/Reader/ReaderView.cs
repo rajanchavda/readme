@@ -347,6 +347,8 @@ public sealed partial class ReaderView
             BookId = bookId;
             _capabilities = await _book.CapabilitiesAsync();
             if (!Current()) return false;
+            var hasText = await _book.HasTextAsync();
+            if (!Current()) return false;
             // Fixed pages are laid out by their shape, which only the open book knows: as big as the
             // desk allows, one or two across.
             var aspect = await _book.PageAspectAsync();
@@ -399,7 +401,8 @@ public sealed partial class ReaderView
             });
             _book.Control.Focus(FocusState.Programmatic);
             UpdateRibbon(animated: false);
-            MentionMarker();
+            // The marker's notice comes first; a scanned PDF says it has no text to search or highlight.
+            if (!MentionMarker() && ScanNotice.Shared.ShouldSay(hasText, bookId)) ShowNotice(ScanNotice.Text);
             RefreshSpreads();
             return true;
         }

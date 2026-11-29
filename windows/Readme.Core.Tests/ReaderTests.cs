@@ -582,3 +582,25 @@ public sealed class EdgeClickTests
         Assert.IsNull(click.Release(40, 300));
     }
 }
+
+[TestClass]
+public sealed class ScanNoticeTests
+{
+    [TestMethod]
+    public void ABookWithNoTextIsToldOnce()
+    {
+        var notice = new ScanNotice();
+        Assert.IsTrue(notice.ShouldSay(hasText: false, key: "scan"));
+        Assert.IsFalse(notice.ShouldSay(hasText: false, key: "scan"));
+        Assert.IsTrue(notice.ShouldSay(hasText: false, key: "another scan"));
+    }
+
+    [TestMethod]
+    public void ABookWithTextOrThatDoesNotSayIsNotTold()
+    {
+        var notice = new ScanNotice();
+        Assert.IsFalse(notice.ShouldSay(hasText: true, key: "book"));
+        Assert.IsFalse(notice.ShouldSay(hasText: null, key: "book"));
+        Assert.AreEqual("This PDF is scanned pages, so it has no text to search or highlight.", ScanNotice.Text);
+    }
+}
