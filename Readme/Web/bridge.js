@@ -443,7 +443,10 @@ const settled = async () => {
             await withTimeout(Promise.allSettled([doc.fonts.ready, ...decodedImages(doc)]),
                 RESOURCES_MS, 'resources').catch(() => {})
             // foliate paginates again from a resize observer, which a hidden page runs late if at all.
+            // Then the pages on show are drawn: a fixed page's canvas and text come after its layout,
+            // and the curl photographs them (renderers/fixed.js `rendered`).
             if (document.hidden) renderer.render()
+            await withTimeout(renderer.rendered, RESOURCES_MS, 'drawing').catch(() => {})
             // A move has already waited its full time, and the offscreen view has to keep up with a
             // reader turning pages.
             await settle(HIDDEN_SETTLE_MS)

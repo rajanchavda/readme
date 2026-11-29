@@ -355,4 +355,31 @@ private func fixture(_ name: String) throws -> URL {
         await view.settle()
         #expect(try await sheetsShown() == [2, 3])
     }
+
+    /// The curl photographs the offscreen view once it has settled, so settling waits for the pages
+    /// on show to be drawn, their canvas and their text, however long that takes (Phase 4.1).
+    @Test func settlingWaitsForThePagesToBeDrawn() async throws {
+        _ = try await open("pdf-book.pdf")
+        // Sheets 2 and 3 take 400 ms to draw, longer than any move or settle waits by itself.
+        _ = try await view.call("""
+            const book = document.querySelector('foliate-view').book
+            for (const index of [1, 2]) {
+                const page = await book.sections[index].load()
+                const draw = page.onZoom
+                page.onZoom = async options => {
+                    await new Promise(resolve => setTimeout(resolve, 400))
+                    return draw(options)
+                }
+            }
+            return true
+            """, as: Bool.self)
+        _ = await view.next()
+        await view.settle()
+        let drawn = try await view.call("""
+            return document.querySelector('foliate-view').renderer.getContents().map(({ doc }) =>
+                !!doc.querySelector('#canvas canvas')
+                    && doc.querySelector('.textLayer').textContent.includes('Line 1 of sheet'))
+            """, as: [Bool].self)
+        #expect(drawn == [true, true])
+    }
 }
