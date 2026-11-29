@@ -284,26 +284,28 @@ Read a PDF end to end, without the curl's extras. The web steps land in `formats
 
 ### Task 5.1: Selection
 
-- [ ] Port PDF.js's own text layer selection handling into foliate `pdf.js`; visible `::selection` over the canvas.
+- [x] Port PDF.js's own text layer selection handling into foliate `pdf.js`; visible `::selection` over the canvas.
 
 ### Task 5.2: Highlights
 
-- [ ] With the overlayer from Phase 3, `addAnnotation` draws on PDF pages; redraw after each text layer redraw.
+- [x] With the overlayer from Phase 3, `addAnnotation` draws on PDF pages; redraw after each text layer redraw.
 
 ### Task 5.3: Re-anchoring
 
-- [ ] `bridge.js` `resolveHighlight(cfi, text)`: if the CFI fails or its words differ, find `text` on that page, use the first match, post `highlight-moved` so `HighlightStore` saves the new CFI.
+- [x] `bridge.js` `resolveHighlight(cfi, text)`: if the CFI fails or its words differ, find `text` on that page, use the first match, post `highlight-moved` so `HighlightStore` saves the new CFI.
 
 ### Task 5.4: Search
 
-- [ ] `formats/pdf.js` `search()`: per page, `getTextContent()`, join items, run `searchMatcher`. Each result keeps page, outline chapter and matched words with context.
-- [ ] Going to a result renders the page, then finds those words in its text layer to make the range to flash. Keep the generation check and limit.
+- [x] `formats/pdf.js` `search()`: per page, `getTextContent()`, join items, run `searchMatcher`. Each result keeps page, outline chapter and matched words with context.
+- [x] Going to a result renders the page, then finds those words in its text layer to make the range to flash. Keep the generation check and limit.
 
 ### Task 5.5: Scans
 
-- [ ] No text on the first 5 pages → `hasText: false`; the app says once, "This PDF is scanned pages, so it has no text to search or highlight."
+- [x] No text on the first 5 pages → `hasText: false`; the app says once, "This PDF is scanned pages, so it has no text to search or highlight."
 
 **Acceptance:** on both platforms a sentence across a line break can be highlighted and comes back on the same words after reopen, zoom, resize and theme change. Search finds every match in the text fixture with the right pages. The scan gives the notice; the OCR'd scan searches and highlights.
+
+**Status (Phase 5, on `feature/pdf-support`):** met on the latest macOS. `PDFTextTests` (19: a selection across a line break reports its words, shows over the page, and keeps PDF.js's end-of-content block after the words being stretched; a highlight is on its words, after a zoom and back, after turning away and back, given before open, and made at fit then reopened at 200% in Night in its own colour; one on other words or at a place that's gone is found by its words and the app told, one on its words or whose words aren't on the page stays; search finds all 48 matches with pages and outline entries, across a line break, stops at the limit, and a match glows on its words; a scan has no text, an EPUB and the OCR'd scan do, and the OCR'd scan searches and highlights), `PDFWindowTests` (10: the scan's notice once, none for the OCR'd scan), `HighlightWindowTests/aPDFHighlightFoundByItsWordsIsSavedThere`, `HighlightStoreTests` (move ×2). Mac `scripts/test.sh`: 845 run; fails `PageShortcutTests/aPageNumberSurvivesAFontSizeChange` (failed before this work) and three `CurlViewTests` press-during-curl tests, which fail the same on the Phase 4 commit on this machine today. `Readme.Core.Tests` 355/355 (`HighlightStore.Move`, `ScanNotice`); `Readme.App` type-checks. Differs from the plan: the app gives the page each highlight's words beside its CFI (`setHighlights(cfis, color, texts)`, `addHighlight(cfi, text)`) instead of a `resolveHighlight` call, and only a format with `findsHighlightsByText` (PDF) is re-anchored, as an EPUB selection's text can differ from its range's; a search match's place carries where its words are (`epubcfi(/6/14[readme-words-41-4])`) and `flash()` finds them in the drawn text layer (`matchRange`); "says once" is once per book per launch, and not when the marker's notice is shown; Find and highlights stay on for a scan; the fixtures are `pdf-scan.pdf` and `pdf-scan-ocr.pdf`, made by `scripts/make_fixtures.py` (OCR text as render mode 3, not by ocrmypdf); PDF.js's copy-text normalisation isn't ported. Not run: the Windows app and its self-checks, real mouse selection in WebKit and WebView2, macOS 14.0.
 
 ---
 

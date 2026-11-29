@@ -72,7 +72,11 @@ A format of fixed pages (PDF) adds these, each optional; `bridge.js` uses its ow
 | `indexOfPage(page)` | The section that is page `page`, so Go to Page goes straight there instead of measuring. |
 | `holdsMarker(view, marker, { indexes, atEnd })` | Whether the spread showing sections `indexes` holds the marker, instead of comparing CFIs. |
 | `pageAspect` | Not a function: the first page's width over its height, which `bookInfo()` passes on and the app sizes the book by (`BookFrame`). |
+| `hasText()` | Resolves to whether the book has any text to search or highlight (a PDF: any on its first five pages). `bookInfo()` gives it as `hasText`, true where it's missing; the app says once when a book has none. |
+| `matchRange(cfi, doc)` | For a search match's place, the words it leads to in `doc`, the section as drawn, so the match glows on them; null for any other place. For a format whose search runs without laying pages out. |
+
+An adapter that exports `findsHighlightsByText = true` (PDF) has a highlight whose CFI no longer leads to the words it was made on found again by them on the same page, the first place they're on it, spacing aside; the app is told (`highlight-moved`) and keeps the new CFI. The app gives the page each highlight's words beside its CFI for this.
 
 An adapter that exports `readsInRanges = true` (PDF) is opened with an object that reads the book in parts as they're asked for (`Readme/Web/bookfile.js`), with the `size` and `slice(a, b).arrayBuffer()` of a `File`, rather than the whole file. The book scheme answers `?length` and `?from=a&to=b` for it.
 
-A PDF's place, as the app stores it, is foliate's locator for its page, `epubcfi(/6/2n)` for page n, and a spread of two pages is at its first page. Two pages side by side start with the first alone on the right; `renderer.setColumns(n)` shows two or one.
+A PDF's place, as the app stores it, is foliate's locator for its page, `epubcfi(/6/2n)` for page n, and a spread of two pages is at its first page. A place in its text (a selection, a highlight) is a CFI into the page's text layer, which PDF.js 5.5.207 builds. A search match's place is its page's locator with where the words are in the page's text as an id: `epubcfi(/6/14[readme-words-41-4])` is the 4 characters other than white space from the 42nd on page 7. Two pages side by side start with the first alone on the right; `renderer.setColumns(n)` shows two or one.
