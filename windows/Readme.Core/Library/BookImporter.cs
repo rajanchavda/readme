@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Readme.Core.Formats;
 using Readme.Core.Model;
 using Readme.Core.Storage;
 using Readme.Core.Zip;
@@ -12,16 +13,23 @@ public sealed record BookDetails(string? Title, string? Author, byte[]? CoverPng
 /// Adds books to a library (BookImporter.swift): checks the file, copies it in, reads its title,
 /// author and cover with a view nobody sees, and records it. The same book twice is one book.
 /// The view is the app's: it's passed in as <c>details</c>, which throws for a book that won't open.
+/// The formats it takes are <see cref="BookFormats.Standard"/> unless others are given.
 /// </summary>
-public sealed class BookImporter(LibraryStore store, Func<string, Task<BookDetails>> details)
+public sealed class BookImporter(LibraryStore store, Func<string, Task<BookDetails>> details, BookFormats? formats = null)
 {
+    readonly BookFormats _formats = formats ?? BookFormats.Standard;
     readonly Dictionary<string, Task<Book>> _running = [];
     readonly Lock _lock = new();
 
     public async Task<Book> ImportAsync(string path)
     {
         if (!File.Exists(path)) throw new ImportException(ImportError.Unreadable);
-        await Task.Run(() => EpubInspector.Check(path));
+        var format = await Task.Run(() =>
+        {
+            var found = _formats.Detect(path) ?? throw new ImportException(ImportError.NotAnEpub);
+            found.Inspect(path);
+            return found;
+        });
 
         var staged = Path.Combine(store.BooksDirectory, $".importing-{Guid.NewGuid():N}");
         try
@@ -50,7 +58,7 @@ public sealed class BookImporter(LibraryStore store, Func<string, Task<BookDetai
                 // The same book arriving twice at once waits for the first.
                 if (!_running.TryGetValue(id, out task!))
                 {
-                    task = FinishAsync(staged, id, Path.GetFileNameWithoutExtension(path));
+                    task = FinishAsync(staged, id, format, Path.GetFileNameWithoutExtension(path));
                     _running[id] = task;
                     staged = null!;
                 }
@@ -65,7 +73,7 @@ public sealed class BookImporter(LibraryStore store, Func<string, Task<BookDetai
     }
 
     /// <summary>Reads the staged copy's details, moves it into place and records the book.</summary>
-    async Task<Book> FinishAsync(string staged, string id, string fallbackTitle)
+    async Task<Book> FinishAsync(string staged, string id, IBookFormat format, string fallbackTitle)
     {
         try
         {
@@ -77,9 +85,9 @@ public sealed class BookImporter(LibraryStore store, Func<string, Task<BookDetai
             var book = new Book
             {
                 Id = id,
-                Title = string.IsNullOrWhiteSpace(found.Title) ? fallbackTitle : found.Title.Trim(),
+                Title = format.CleanTitle(found.Title, fallbackTitle),
                 Author = string.IsNullOrWhiteSpace(found.Author) ? null : found.Author.Trim(),
-                FileName = id + ".epub",
+                FileName = id + "." + format.StoredExtension,
                 HasCover = false,
                 AddedAt = DateTimeOffset.UtcNow,
             };

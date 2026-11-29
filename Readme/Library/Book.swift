@@ -6,7 +6,7 @@ struct Book: Codable, Identifiable, Equatable, Sendable {
     var id: String
     var title: String
     var author: String?
-    /// The copy's name in the library's Books folder, which is `<id>.epub`, not what the file was called.
+    /// The copy's name in the library's Books folder, which is `<id>.<storedExtension>` for its format, not what the file was called.
     var fileName: String
     var hasCover: Bool
     var addedAt: Date

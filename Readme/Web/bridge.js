@@ -1,28 +1,33 @@
 // Drives <foliate-view> for BookWebView.swift on Mac and BookWebView.cs on Windows. Every method on
-// `readmeBridge` is called from the app and answers with plain JSON-safe values.
-import { makeBook } from './foliate/view.js'
-import { SectionProgress } from './foliate/progress.js'
+// `readmeBridge` is called from the app and answers with plain JSON-safe values. What differs between
+// formats is the format adapter's (formats/) and the renderer's (renderers/); this file talks only to
+// them. See docs/formats.md.
+import './foliate/view.js'
 import { Overlayer } from './foliate/overlayer.js'
 import { collapse, compare } from './foliate/epubcfi.js'
-import { searchMatcher } from './foliate/search.js'
-import { textWalker } from './foliate/text-walker.js'
+import { formatOf } from './formats/index.js'
+import * as reflowable from './renderers/reflowable.js'
+import * as fixed from './renderers/fixed.js'
+import { withTimeout, finite } from './util.js'
+
+const RENDERERS = { reflowable: reflowable.makeRenderer, fixed: fixed.makeRenderer }
 
 const COMMAND_MS = 15000
-const SECTION_MS = 10000
 const SETTLE_MS = 100
 const HIDDEN_SETTLE_MS = 40
 const RELAYOUT_MS = 150
 const RESOURCES_MS = 5000
 const DEFAULT_INLINE_SIZE = 720
-// The bytes of text in one of foliate's locations, which are the reader's pages. foliate's view
-// uses the same for its own `location`.
-const LOCATION_SIZE = 1500
 // foliate's #container is the view less a 3.5% gutter on each side.
 const CONTAINER_SHARE = 0.93
 
 let view = null
 let book = null
-let progress = null
+// The book's format adapter, its reading rules for this book (see formats/epub.js `open`), and the
+// renderer for its layout.
+let format = null
+let reading = null
+let renderer = null
 let latest = null // the last `relocate` detail from foliate
 let relocations = 0
 let busy = false // true during a command, so its in-between stops aren't reported
@@ -140,7 +145,7 @@ const isOnText = (doc, x, y) => {
 // the double-click time for 'text', and never for 'own'. Asked as the button goes down, before
 // the click clears any selection.
 const spotAt = (x, y) => {
-    const contents = view?.renderer?.getContents?.() ?? []
+    const contents = renderer?.contents() ?? []
     if (contents.some(({ doc }) => doc?.getSelection()?.isCollapsed === false)) return 'own'
     for (const { doc, overlayer } of contents) {
         const frame = doc?.defaultView?.frameElement
@@ -165,24 +170,14 @@ const holdsMarker = () => {
         const start = collapse(latest.cfi)
         const end = collapse(latest.cfi, true)
         if (compare(marker, start) < 0) return false
-        return compare(marker, end) < 0 || compare(start, end) === 0 || !!view?.renderer?.atEnd
+        return compare(marker, end) < 0 || compare(start, end) === 0 || !!renderer?.atEnd
     } catch (error) {
         console.warn(error)
         return false
     }
 }
 
-const withTimeout = (promise, ms, label) => {
-    let timer
-    const timeout = new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${label} timed out`)), ms)
-    })
-    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
-}
-
-const finite = (value, fallback = 0) => Number.isFinite(value) ? value : fallback
-
-const currentDocument = () => view?.renderer?.getContents?.()[0]?.doc ?? null
+const currentDocument = () => renderer?.contents()[0]?.doc ?? null
 
 // Lets layout that follows a move land: fonts, then the resize observers, which run in a
 // rendering update. A page that isn't visible gets no animation frames, hence the timer.
@@ -209,23 +204,16 @@ const decodedImages = doc => [...doc.querySelectorAll('img, image')].map(element
 
 const location = () => {
     if (!latest) return null
-    const { renderer } = view
-    // foliate's own `fraction` is where the visible spread ends, so it's above zero on the
-    // first page. `time.total` tracks where the spread starts, which is what we report.
-    const wholeBook = progress.getProgress(0, 0, 0).time.total
-    const startOfSection = progress.sectionFractions[latest.section?.current] ?? 0
-    const fraction = wholeBook > 0 ? 1 - finite(latest.time?.total, NaN) / wholeBook : NaN
+    // Where the spread starts, and its pages, by the format's rules.
     return {
         cfi: latest.cfi,
-        fraction: Math.min(1, Math.max(0, finite(fraction, startOfSection))),
+        fraction: reading.fraction(latest),
         chapterTitle: latest.tocItem?.label?.trim() || null,
-        chapterMinutesLeft: Math.max(0, finite(latest.time?.section)),
-        isAtStart: !!renderer.atStart,
-        isAtEnd: !!renderer.atEnd,
-        // foliate's locations: fixed runs of LOCATION_SIZE bytes of text, the same whatever the
-        // font or window, which the reader sees as pages. `current` is the one the spread starts in.
-        page: Math.max(1, Math.trunc(finite(latest.location?.current)) + 1),
-        pageCount: Math.max(1, Math.trunc(finite(latest.location?.total))),
+        chapterMinutesLeft: reading.chapterMinutesLeft(latest),
+        isAtStart: renderer.atStart,
+        isAtEnd: renderer.atEnd,
+        page: Math.max(1, reading.page(latest)),
+        pageCount: Math.max(1, Math.trunc(reading.pageCount(latest))),
         isMarked: holdsMarker(),
     }
 }
@@ -267,78 +255,6 @@ const navigate = (move, target) => enqueue(async () => {
     return location()
 })
 
-const placeholder = (() => {
-    const html = '<!doctype html><html><head><title></title></head><body>'
-        + '<p style="text-align:center;opacity:.6">This chapter could not be displayed.</p>'
-        + '</body></html>'
-    return URL.createObjectURL(new Blob([html], { type: 'text/html' }))
-})()
-
-const PARSEABLE = ['text/html', 'application/xhtml+xml', 'image/svg+xml', 'text/xml', 'application/xml']
-
-// A section foliate can't display must never reach it. An error while loading leaves its
-// paginator without an index, no URL rejects without releasing its turn lock, and a document
-// with no <body> makes it throw inside the iframe's load event, so it waits forever.
-const isDisplayable = async url => {
-    if (typeof url !== 'string' || !url) return false
-    const blob = await (await fetch(url)).blob()
-    if (PARSEABLE.includes(blob.type)) {
-        const doc = new DOMParser().parseFromString(await blob.text(), blob.type)
-        return !!doc.body
-    }
-    return blob.type.startsWith('image/') || blob.type.startsWith('text/')
-}
-
-const guardSection = section => {
-    const load = section.load
-    section.load = async () => {
-        try {
-            const url = await withTimeout(Promise.resolve().then(load), SECTION_MS, 'section')
-            return await isDisplayable(url) ? url : placeholder
-        } catch (error) {
-            console.warn('Skipping a section', error)
-            return placeholder
-        }
-    }
-}
-
-// Hints that could open a connection without passing the app's content rule list. They're
-// removed rather than relied on to be blocked. This sees every document foliate loads for a
-// section, including ones nested inside it.
-const CONNECTION_HINTS = ['preconnect', 'dns-prefetch', 'prefetch', 'preload', 'modulepreload', 'prerender']
-
-const withoutConnectionHints = (data, type) => {
-    const doc = new DOMParser().parseFromString(data, type)
-    const hints = [...doc.querySelectorAll('link[rel]')].filter(link => link.getAttribute('rel')
-        .toLowerCase().split(/\s+/).some(rel => CONNECTION_HINTS.includes(rel)))
-    if (!hints.length) return data
-    for (const hint of hints) hint.remove()
-    return new XMLSerializer().serializeToString(doc)
-}
-
-const removeConnectionHints = book => {
-    book.transformTarget?.addEventListener('data', ({ detail }) => {
-        if (!PARSEABLE.includes(detail.type)) return
-        const { type } = detail
-        detail.data = Promise.resolve(detail.data).then(data =>
-            typeof data === 'string' ? withoutConnectionHints(data, type) : data)
-    })
-}
-
-const prepareSections = book => {
-    if (!book.sections?.length) throw new Error('The book has no chapters')
-    // A file missing from the zip has nothing to show, so turning pages goes past it.
-    const hasContent = book.sections.filter(section => section.size > 0)
-    if (!hasContent.length) throw new Error('The book has no readable chapters')
-    for (const section of book.sections) {
-        if (!(section.size > 0)) section.linear = 'no'
-        guardSection(section)
-    }
-    // Some books mark their whole spine non-linear, and foliate can't turn pages in those.
-    if (hasContent.every(section => section.linear === 'no'))
-        for (const section of hasContent) section.linear = 'yes'
-}
-
 const sizeOf = element => {
     const { width, height } = element.getBoundingClientRect()
     return `${width}x${height}`
@@ -348,13 +264,13 @@ const sizeOf = element => {
 // Setting the size is also what makes it lay out again, as it would not for a new column count
 // alone, or in a hidden page, where its resize observer doesn't run.
 const fitColumns = () => {
-    const { renderer } = view
-    laidOutSize = sizeOf(renderer)
-    renderer.setAttribute('max-column-count', String(columnCount))
-    const { width } = renderer.getBoundingClientRect()
+    const { element } = renderer
+    laidOutSize = sizeOf(element)
+    element.setAttribute('max-column-count', String(columnCount))
+    const { width } = element.getBoundingClientRect()
     const { gap, inlineSize } = spread(width)
-    renderer.setAttribute('gap', `${gap}%`)
-    renderer.setAttribute('max-inline-size', `${inlineSize}px`)
+    element.setAttribute('gap', `${gap}%`)
+    element.setAttribute('max-inline-size', `${inlineSize}px`)
 }
 
 // A book's margins: the text stands as far from the spine as from the page's outer edge. foliate
@@ -410,77 +326,20 @@ const setLayout = (css, columns, width) => {
     columnCount = Math.max(1, Math.trunc(finite(columns, 2)))
     columnWidth = Number.isFinite(width) && width > 0 ? width : null
     fitColumns()
-    view.renderer.setStyles?.(css ?? '')
+    renderer.setStyles(css ?? '')
     paintMargins()
     showPageNumber()
 }
 
-// How far through its section the start of `range` is, by its share of the section's text.
-const fractionInSection = range => {
-    const body = range.startContainer.ownerDocument.body
-    const total = body?.textContent.length || 1
-    const before = range.cloneRange()
-    before.selectNodeContents(body)
-    before.setEnd(range.startContainer, range.startOffset)
-    return Math.min(1, before.toString().length / total)
-}
-
-// The same share as `fractionInSection`, for many ranges of one document in reading order, as search
-// finds them. It counts the text before each as it goes, rather than again from the top for each,
-// which in a long chapter with many matches would take seconds.
-const sectionCounter = doc => {
-    const body = doc.body
-    if (!body) return fractionInSection
-    const total = body.textContent.length || 1
-    const walker = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT)
-    let node = null
-    let before = 0
-    let lost = false
-    return range => {
-        const target = range.startContainer
-        if (lost || target.nodeType !== Node.TEXT_NODE) return fractionInSection(range)
-        while (node !== target) {
-            if (node) before += node.data.length
-            node = walker.nextNode()
-            if (!node) {
-                lost = true
-                return fractionInSection(range)
-            }
-        }
-        return Math.min(1, (before + range.startOffset) / total)
-    }
-}
-
-// Search: the readable sections' text, ignoring case and accents. Each match comes with the page
-// it's on, worked out like foliate's own locations, so it doesn't depend on the layout. A newer
-// search stops an older one between sections. It never moves the book or marks the page.
+// Search, by the format's rules (see formats/epub.js `search`). A newer search stops an older one
+// between sections. It never moves the book or marks the page.
 let searchGeneration = 0
 
 const search = async (query, limit) => {
     const generation = ++searchGeneration
-    const cancelled = { matches: [], isCapped: false, isCancelled: true }
-    const matcher = searchMatcher(textWalker, {
-        defaultLocale: book.metadata?.language, matchCase: false, matchDiacritics: false, matchWholeWords: false,
-    })
-    const matches = []
-    for (const [index, section] of book.sections.entries()) {
-        if (section.linear === 'no' || !section.createDocument) continue
-        const doc = await section.createDocument()
-        if (generation !== searchGeneration) return cancelled
-        const shareOf = sectionCounter(doc)
-        for (const { range, excerpt } of matcher(doc, query)) {
-            if (matches.length >= limit) return { matches, isCapped: true, isCancelled: false }
-            matches.push({
-                cfi: view.getCFI(index, range),
-                pre: excerpt.pre,
-                match: excerpt.match,
-                post: excerpt.post,
-                page: progress.getProgress(index, shareOf(range)).location.current + 1,
-                chapter: view.getProgressOf(index, range).tocItem?.label?.trim() || null,
-            })
-        }
-    }
-    return { matches, isCapped: false, isCancelled: false }
+    const found = await reading.search(view, query, limit, () => generation === searchGeneration)
+    if (!found) return { matches: [], isCapped: false, isCancelled: true }
+    return { matches: found.matches, isCapped: found.isCapped, isCancelled: false }
 }
 
 // The search match the reader picked, blinking for a moment in its own colour, which no highlight
@@ -525,13 +384,13 @@ const flash = (cfi, color) => {
 // footer. Being part of the page, it's in the curl's pictures and turns with its page. foliate
 // makes the footer again at every layout, so this is called after each move and restyle.
 const pageNumberCell = () => {
-    const feet = view?.renderer?.feet
+    const feet = renderer?.feet
     if (!feet?.length) return null
     return book?.dir === 'rtl' ? feet[0] : feet[feet.length - 1]
 }
 
 const showPageNumber = () => {
-    const feet = view?.renderer?.feet
+    const feet = renderer?.feet
     const cell = pageNumberCell()
     if (!cell || !latest) return
     for (const foot of feet) if (foot !== cell) foot.textContent = ''
@@ -554,7 +413,7 @@ const holdingPlace = async change => {
 }
 
 const relayout = () => enqueue(async () => {
-    if (sizeOf(view.renderer) === laidOutSize) post()
+    if (sizeOf(renderer.element) === laidOutSize) post()
     else await holdingPlace(fitColumns)
 })
 
@@ -576,7 +435,7 @@ const settled = async () => {
             await withTimeout(Promise.allSettled([doc.fonts.ready, ...decodedImages(doc)]),
                 RESOURCES_MS, 'resources').catch(() => {})
             // foliate paginates again from a resize observer, which a hidden page runs late if at all.
-            if (document.hidden) view.renderer.render()
+            if (document.hidden) renderer.render()
             // A move has already waited its full time, and the offscreen view has to keep up with a
             // reader turning pages.
             await settle(HIDDEN_SETTLE_MS)
@@ -592,14 +451,13 @@ const lastSectionIndex = () => book.sections.findLastIndex(section => section.li
 // How many pages an end of the book can be from where foliate first lands, at most.
 const END_STEPS = 50
 
-const pageNow = () => Math.trunc(finite(latest?.location?.current)) + 1
+const pageNow = () => reading?.page(latest) ?? 1
 
 // The spread that holds the start of `page`: the page is from the spread's own up to the next
 // spread's. foliate lands by fraction, which it measures by layout rather than text, so this turns
 // back or on from there until that's so.
 const goToPage = async page => {
-    const { renderer } = view
-    const total = finite(latest?.location?.total, 1)
+    const total = reading.pageCount(latest)
     await view.goToFraction(Math.min(1, Math.max(0, (page - 1) / total)))
     for (let i = 0; i < END_STEPS && pageNow() > page && !renderer.atStart; i++) await view.prev()
     for (let i = 0; i < END_STEPS && !renderer.atEnd; i++) {
@@ -614,7 +472,6 @@ const goToPage = async page => {
 // The first or last spread. foliate lands near an end by fraction, and can stop a spread short of
 // it, so this turns the rest of the way.
 const goToEdge = async atEnd => {
-    const { renderer } = view
     const index = atEnd ? lastSectionIndex() : firstSectionIndex()
     await renderer.goTo({ index, anchor: atEnd ? 1 : 0 })
     for (let i = 0; i < END_STEPS && !(atEnd ? renderer.atEnd : renderer.atStart); i++)
@@ -625,17 +482,15 @@ const open = async (url, cfi, css, columns, width) => {
     const response = await fetch(url)
     if (!response.ok) throw new Error(`Could not read the book (${response.status})`)
     const blob = await response.blob()
-    // Checked here, as foliate would otherwise try its MOBI and PDF readers, which aren't bundled.
-    const magic = new Uint8Array(await blob.slice(0, 4).arrayBuffer())
-    if (magic[0] !== 0x50 || magic[1] !== 0x4b || magic[2] !== 0x03 || magic[3] !== 0x04)
-        throw new Error('The file is not an EPUB')
-    book = await makeBook(new File([blob], 'book.epub', { type: 'application/epub+zip' }))
-    prepareSections(book)
-    removeConnectionHints(book)
-    progress = new SectionProgress(book.sections, LOCATION_SIZE, 1600)
+    // Chosen here by the first bytes, as foliate would otherwise try readers that aren't bundled.
+    format = await formatOf(blob)
+    if (!format) throw new Error('The file is not a book Readme can read')
+    reading = await format.open(new File([blob], `book.${format.extension}`, { type: format.mimeType }))
+    book = reading.book
 
     busy = true
     view = document.createElement('foliate-view')
+    renderer = RENDERERS[format.layout](view)
     view.addEventListener('relocate', ({ detail }) => {
         latest = detail
         relocations++
@@ -667,13 +522,6 @@ const open = async (url, cfi, css, columns, width) => {
         const r = range.getBoundingClientRect()
         return { x: r.left + offset.left, y: r.top + offset.top, width: r.width, height: r.height }
     }
-    // How far into the book a point of a section is, going by the section's share of the text.
-    const fractionOf = (index, range) => {
-        const fractions = view.getSectionFractions()
-        const start = fractions[index] ?? 0
-        const end = fractions[index + 1] ?? start
-        return Math.min(1, start + (end - start) * fractionInSection(range))
-    }
     view.addEventListener('load', ({ detail: { doc, index } }) => {
         forwardInput(doc)
         const report = () => {
@@ -686,7 +534,7 @@ const open = async (url, cfi, css, columns, width) => {
             if (!cfi.includes(',')) return tellApp({ type: 'selection' })
             tellApp({
                 type: 'selection', cfi, text, rect: rectOf(range),
-                fraction: fractionOf(index, range),
+                fraction: reading.selectionFraction(view, index, range),
                 label: view.getProgressOf(index, range).tocItem?.label ?? null,
             })
         }
@@ -740,7 +588,7 @@ const open = async (url, cfi, css, columns, width) => {
             return originalGetCFI(index)
         }
     }
-    view.renderer.setAttribute('flow', 'paginated')
+    renderer.element.setAttribute('flow', 'paginated')
     setLayout(css, columns, width)
     // foliate opens a place it can't resolve at the start, without saying so.
     let wentToCFI = !!cfi && !!view.resolveNavigation(cfi)
@@ -753,7 +601,7 @@ const open = async (url, cfi, css, columns, width) => {
     // Going to a place foliate can't find fails quietly, so check that it moved.
     if (!relocations || !currentDocument()) {
         wentToCFI = false
-        await view.renderer.goTo({ index: firstSectionIndex(), anchor: 0 })
+        await renderer.goTo({ index: firstSectionIndex(), anchor: 0 })
     }
     if (!relocations) throw new Error('The book could not be displayed')
     await settle()
@@ -761,35 +609,15 @@ const open = async (url, cfi, css, columns, width) => {
     place = wentToCFI ? cfi : latest?.cfi ?? null
     busy = false
     post()
-    new ResizeObserver(scheduleRelayout).observe(view.renderer)
+    new ResizeObserver(scheduleRelayout).observe(renderer.element)
     return location()
 }
 
 const tocEntries = async () => {
-    const documents = new Map()
-    const documentFor = index => {
-        if (!documents.has(index)) documents.set(index, book.sections[index].createDocument())
-        return documents.get(index)
-    }
-    // A TOC entry's place in its section is estimated from the text before it.
-    const shareBefore = async (index, anchor) => {
-        const doc = await documentFor(index)
-        const target = anchor(doc)
-        if (!target?.nodeType || !doc.body) return 0
-        const range = doc.createRange()
-        range.setStart(doc.body, 0)
-        range.setEndBefore(target)
-        const total = doc.body.textContent.length
-        return total ? range.toString().length / total : 0
-    }
     // Null for a link that leads nowhere in the book, which the contents then show as inert.
     const fractionOf = async href => {
         try {
-            const { index, anchor } = book.resolveHref(href)
-            const start = progress.sectionFractions[index] ?? 0
-            const end = progress.sectionFractions[index + 1] ?? start
-            if (!href.includes('#') || end <= start) return start
-            return start + (end - start) * await shareBefore(index, anchor)
+            return await reading.tocFraction(href)
         } catch (error) {
             console.warn(error)
             return null
@@ -819,11 +647,17 @@ const plainText = value => {
     return null
 }
 
-// What the library shows of a book. The first author, as the shelf has room for one.
+// What the library shows of a book. The first author, as the shelf has room for one. Also the
+// format, and what the reader offers for it, which the app's controls go by.
 const bookInfo = () => {
     const metadata = book?.metadata ?? {}
     const author = [].concat(metadata.author ?? [])[0]
-    return { title: plainText(metadata.title), author: plainText(author?.name ?? author) }
+    return {
+        title: plainText(metadata.title),
+        author: plainText(author?.name ?? author),
+        format: format?.id ?? null,
+        capabilities: format ? { ...format.capabilities } : null,
+    }
 }
 
 // The cover as base64, or null for a book that has none or whose cover can't be read.

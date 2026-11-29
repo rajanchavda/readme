@@ -18,10 +18,12 @@ enum ImportError: Error, Equatable {
 @MainActor
 struct BookImporter {
     let store: LibraryStore
+    let formats: BookFormats
     private nonisolated static let log = Logger(subsystem: "com.rajanchavda.Readme", category: "BookImporter")
 
-    init(store: LibraryStore) {
+    init(store: LibraryStore, formats: BookFormats = .standard) {
         self.store = store
+        self.formats = formats
     }
 
     func importBook(from url: URL) async throws -> Book {
@@ -30,7 +32,14 @@ struct BookImporter {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
-        try await Task.detached { try EPUBInspector.check(url) }.value
+        let formats = formats
+        // Untyped on purpose: a typed-throws closure handed to Task.detached loses the error's value.
+        let format = try await Task.detached { () throws -> any BookFormat in
+            guard FileManager.default.isReadableFile(atPath: url.path) else { throw ImportError.unreadable }
+            guard let format = formats.detect(url) else { throw ImportError.notAnEPUB }
+            try format.inspect(url)
+            return format
+        }.value
 
         let books = store.booksDirectory
         let staged = books.appendingPathComponent(".importing-\(UUID().uuidString)", isDirectory: false)
@@ -52,22 +61,22 @@ struct BookImporter {
         // The same book arriving twice at once waits for the first.
         if let running = store.imports[id] { return try await running.value }
         let fallbackTitle = url.deletingPathExtension().lastPathComponent
-        let task = Task { try await finish(staged, id: id, fallbackTitle: fallbackTitle) }
+        let task = Task { try await finish(staged, id: id, format: format, fallbackTitle: fallbackTitle) }
         store.imports[id] = task
         defer { store.imports[id] = nil }
         return try await task.value
     }
 
     /// Reads the staged copy's details, moves it into place and records the book.
-    private func finish(_ staged: URL, id: String, fallbackTitle: String) async throws -> Book {
+    private func finish(_ staged: URL, id: String, format: any BookFormat, fallbackTitle: String) async throws -> Book {
         let (info, cover) = try await details(of: staged)
         // Another import may have added it while the book was being read.
         if let existing = store.book(id: id) { return existing }
         var book = Book(
             id: id,
-            title: info?.title ?? fallbackTitle,
+            title: format.cleanTitle(info?.title, fileName: fallbackTitle),
             author: info?.author,
-            fileName: id + ".epub",
+            fileName: id + "." + format.storedExtension,
             hasCover: false,
             addedAt: Date(),
             lastReadAt: nil, chapterTitle: nil, chapterMinutesLeft: nil)
@@ -118,7 +127,7 @@ struct BookImporter {
     /// won't open throws `.unreadable`, and one that opens but won't say is listed by its file name.
     private func details(of file: URL) async throws -> (BookWebView.Info?, Data?) {
         let frame = NSRect(x: 0, y: 0, width: 600, height: 800)
-        let view = BookWebView(frame: frame)
+        let view = BookWebView(frame: frame, formats: formats)
         let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = view

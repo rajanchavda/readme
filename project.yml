@@ -21,7 +21,8 @@ targets:
     platform: macOS
     sources:
       - path: Readme
-        excludes: ["Web/**"]
+        # The format manifest is for the tests to check the app against, not shipped.
+        excludes: ["Web/**", "Formats/formats.json"]
       - path: Readme/Web
         type: folder
         buildPhase: resources
@@ -100,6 +101,14 @@ targets:
         excludes: ["Fixtures/**"]
       - path: ReadmeTests/Fixtures
         type: folder
+        buildPhase: resources
+      # The format manifest and the Windows file associations, which FormatManifestTests checks
+      # the app against. The tests can't read the repository itself from inside the sandbox.
+      - path: Readme/Formats/formats.json
+        buildPhase: resources
+      - path: windows/Readme.App/Package.appxmanifest
+        buildPhase: resources
+      - path: windows/installer/Readme.iss
         buildPhase: resources
     dependencies:
       - target: Readme

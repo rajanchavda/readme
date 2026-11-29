@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.Web.WebView2.Core;
+using Readme.Core.Formats;
 using Readme.Core.Reader;
 using Windows.Storage.Streams;
 
@@ -28,6 +29,8 @@ sealed class BookScheme(string webRoot)
     readonly string _webRoot = Path.GetFullPath(webRoot);
     string? _bookPath;
     string? _bookFile;
+    /// <summary>The book's type, from its format. Its own bytes say, as an import's staged copy has no extension.</summary>
+    string _bookType = "application/octet-stream";
 
     public static string ReaderUrl(string load) => $"{Origin}{ReaderPath}?load={Uri.EscapeDataString(load)}";
 
@@ -41,6 +44,7 @@ sealed class BookScheme(string webRoot)
     {
         _bookPath = BookFolder + Guid.NewGuid();
         _bookFile = Path.GetFullPath(file);
+        _bookType = BookFormats.Standard.Detect(_bookFile)?.MimeTypes[0] ?? "application/octet-stream";
         return Origin + _bookPath;
     }
 
@@ -56,7 +60,7 @@ sealed class BookScheme(string webRoot)
             if (path.StartsWith(BookFolder, StringComparison.Ordinal))
             {
                 file = path == _bookPath ? _bookFile : null;
-                type = "application/epub+zip";
+                type = _bookType;
                 read = BookRead.Parse(url.Query);
             }
             else

@@ -1,28 +1,25 @@
 using System.Xml;
+using Readme.Core.Zip;
 
-namespace Readme.Core.Zip;
-
-public enum ImportError
-{
-    /// <summary>Not an EPUB at all.</summary>
-    NotAnEpub,
-    /// <summary>Locked with DRM, which the app can't open.</summary>
-    CopyProtected,
-    /// <summary>An EPUB that couldn't be copied or opened.</summary>
-    Unreadable,
-}
-
-public sealed class ImportException(ImportError error) : Exception(error.ToString())
-{
-    public ImportError Error { get; } = error;
-}
+namespace Readme.Core.Formats;
 
 /// <summary>
-/// Looks inside an EPUB's zip before any web view does (EPUBInspector.swift), to tell a book from junk,
-/// and a book that can be read from one that's copy-protected.
+/// EPUB: a zip of XHTML (EPUBFormat.swift). Looks inside the zip before any web view does, to tell a
+/// book from junk, and a book that can be read from one that's copy-protected.
 /// </summary>
-public static class EpubInspector
+public sealed class EpubFormat : IBookFormat
 {
+    public string Id => "epub";
+    public string Name => "EPUB book";
+    public IReadOnlyList<string> Extensions { get; } = ["epub"];
+    public IReadOnlyList<string> MimeTypes { get; } = ["application/epub+zip"];
+    public string UtType => "org.idpf.epub-container";
+    public HandlerRank HandlerRank => HandlerRank.Default;
+    public IReadOnlyList<Magic> Magic { get; } = [new(0, [0x50, 0x4b, 0x03, 0x04])];
+    public string StoredExtension => "epub";
+    public string BundleEntry => "book.epub";
+    public BookLayout Layout => BookLayout.Reflowable;
+
     /// <summary>
     /// Font obfuscation, which a reading system undoes with the book's own identifier. Everything else
     /// in <c>encryption.xml</c> is real encryption, and needs a licence the app doesn't have.
@@ -47,7 +44,7 @@ public static class EpubInspector
     /// parsed counts as protection too: there's no telling what it hides. A file that can't be read at
     /// all is <see cref="ImportError.Unreadable"/>.
     /// </summary>
-    public static void Check(string path)
+    public void Inspect(string path)
     {
         if (!IsReadable(path)) throw new ImportException(ImportError.Unreadable);
         var archive = ZipReader.Open(path) ?? throw new ImportException(ImportError.NotAnEpub);
@@ -89,7 +86,7 @@ public static class EpubInspector
         }
     }
 
-    static bool IsReadable(string path)
+    internal static bool IsReadable(string path)
     {
         try
         {

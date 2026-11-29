@@ -114,8 +114,8 @@ Same app, same behaviour. EPUB goes through the format layer on Mac, Windows and
 - Create: `Readme/Formats/formats.json`
 - Create: `docs/formats.md` (what each field means, how to add a format)
 
-- [ ] Fields per format: `id`, `name`, `extensions`, `mimeTypes`, `utType`, `magic` (offset + bytes, hex), `storedExtension`, `bundleEntry`, `layout` (`reflowable` | `fixed`), `capabilities` (`search`, `highlights`, `textSettings`, `zoom`, `timeLeft`, `spreads`).
-- [ ] EPUB entry only. Readable from both test targets; not shipped in either app.
+- [x] Fields per format: `id`, `name`, `extensions`, `mimeTypes`, `utType`, `magic` (offset + bytes, hex), `storedExtension`, `bundleEntry`, `layout` (`reflowable` | `fixed`), `capabilities` (`search`, `highlights`, `textSettings`, `zoom`, `timeLeft`, `spreads`). Done, plus `handlerRank` (`default` | `alternate`, for Task 2.3's test) and an optional `within` on each magic entry (for PDF's `%PDF-` in the first 1,024 bytes).
+- [x] EPUB entry only. Readable from both test targets; not shipped in either app. Done: a resource of `ReadmeTests` (excluded from the app in `project.yml`) and linked into `Readme.Core.Tests`.
 
 ### Task 1.2: Mac registry
 
@@ -127,9 +127,9 @@ Same app, same behaviour. EPUB goes through the format layer on Mac, Windows and
 - Delete: `Readme/Library/EPUBInspector.swift` (after its tests move)
 - Test: `ReadmeTests/BookFormatsTests.swift`, existing `EPUBInspector` tests moved to `EPUBFormatTests`
 
-- [ ] Write failing tests for `detect` (magic beats extension; unknown → nil) and `format(of:)`.
-- [ ] Implement, switch callers, run `scripts/test.sh`.
-- [ ] `ImportError.notAnEPUB` stays for now; Phase 2 renames it.
+- [x] Write failing tests for `detect` (magic beats extension; unknown → nil) and `format(of:)`. Done: `BookFormatsTests`, seen failing first.
+- [x] Implement, switch callers, run `scripts/test.sh`. Done. `ZipArchive` moved out of `EPUBInspector.swift` into its own file. `ShelfDrops`, `CurrentBookShelf` and `LibraryExporter` needed no change (only user-facing text, or the bundle field Task 2.4 renames).
+- [x] `ImportError.notAnEPUB` stays for now; Phase 2 renames it. So do `BundleItem.epub` and `extractEPUB` (Task 2.4), which existing tests call.
 
 ### Task 1.3: Windows registry
 
@@ -138,7 +138,7 @@ Same app, same behaviour. EPUB goes through the format layer on Mac, Windows and
 - Modify: `windows/Readme.Core/Library/BookImporter.cs`, `windows/Readme.Core/Model/Book.cs`, `windows/Readme.App/Reader/BookScheme.cs`, `windows/Readme.App/Shell/AppCoordinator.cs` (filters from the registry), `windows/Readme.Core/Library/LibraryBundle.cs`, `windows/Readme.Core/Library/LibraryImporter.cs`, `windows/Readme.Core/Library/Shelf.cs`, `windows/Readme.App/Library/LibraryView.cs`
 - Test: `windows/Readme.Core.Tests/BookFormatsTests.cs`
 
-- [ ] Same tests and behaviour as Task 1.2. Paths checked at `ab06cf5`.
+- [x] Same tests and behaviour as Task 1.2. Paths checked at `ab06cf5`. Done; `EpubInspector` was in `Zip/`, and `ImportError` moved to `Zip/ImportError.cs` in the same namespace. `Readme.App` type-checks on macOS; not run on Windows.
 
 ### Task 1.4: Web split
 
@@ -146,10 +146,10 @@ Same app, same behaviour. EPUB goes through the format layer on Mac, Windows and
 - Create: `Readme/Web/formats/index.js`, `Readme/Web/formats/epub.js`, `Readme/Web/renderers/reflowable.js`, `Readme/Web/renderers/fixed.js` (stub)
 - Modify: `Readme/Web/bridge.js`
 
-- [ ] Move `prepareSections`, `removeConnectionHints`, the zip check, section search, `SectionProgress` setup and timing into `formats/epub.js`.
-- [ ] `renderers/reflowable.js` wraps the paginator: `atStart`, `atEnd`, `render()`, page number, overlayer, `rendered` promise.
-- [ ] `bridge.js` picks the adapter from the first bytes and passes foliate a real file name and type, then talks only to the adapter and renderer.
-- [ ] `readmeBridge` API unchanged. `bookInfo()` adds `format` and `capabilities`.
+- [x] Move `prepareSections`, `removeConnectionHints`, the zip check, section search, `SectionProgress` setup and timing into `formats/epub.js`. Done, with contents fractions and selection fractions; `withTimeout`/`finite` went to `Web/util.js`.
+- [x] `renderers/reflowable.js` wraps the paginator: `atStart`, `atEnd`, `render()`, page number, overlayer, `rendered` promise. Done (`feet`, `contents()`, `setStyles`, `goTo`, `element` too). `renderers/fixed.js` is a stub that throws.
+- [x] `bridge.js` picks the adapter from the first bytes and passes foliate a real file name and type, then talks only to the adapter and renderer. Done; the CFI marker check and column maths stay in `bridge.js` until Phase 3.
+- [x] `readmeBridge` API unchanged. `bookInfo()` adds `format` and `capabilities`.
 
 ### Task 1.5: Capabilities in the UI
 
@@ -157,17 +157,19 @@ Same app, same behaviour. EPUB goes through the format layer on Mac, Windows and
 - Modify: `Readme/Reader/BookWebView.swift` (decode capabilities), `Readme/Reader/ReaderToolbar.swift`, reader settings UI, Go to Page and Find entry points
 - Modify: `windows/Readme.App/Reader/ReaderView.cs`, `ReaderView.Tools.cs`, `Tools/ReaderToolbar.cs`, `Tools/Panels.cs` (all under `windows/Readme.App/Reader/`)
 
-- [ ] Each control that only makes sense for some formats checks a capability. All are on for EPUB.
+- [x] Each control that only makes sense for some formats checks a capability. All are on for EPUB. Done for text settings (Aa menu, A−/A+, ⌘+/⌘−), Find, highlights (sidebar and selection bar) and time left, in the toolbar, the window's commands and the Mac menus. `spreads` and `zoom` have no control yet; Phases 3 and 4 use them.
 
 ### Task 1.6: Association tests and a test-only format
 
 **Files:**
 - Test: `ReadmeTests/FormatManifestTests.swift`, `windows/Readme.Core.Tests/FormatManifestTests.cs`
 
-- [ ] Fail when the registry, `project.yml` `CFBundleDocumentTypes`, `Package.appxmanifest` or `windows/installer/Readme.iss` differs from `formats.json`.
-- [ ] Register a format that exists only in the test targets; prove it imports and opens without edits outside its own files and the manifest.
+- [x] Fail when the registry, `project.yml` `CFBundleDocumentTypes`, `Package.appxmanifest` or `windows/installer/Readme.iss` differs from `formats.json`. Done; the Mac test reads the built app's Info.plist (what `project.yml` makes) and also checks the web adapter's capabilities. Seen failing on a changed manifest on both platforms.
+- [x] Register a format that exists only in the test targets; prove it imports and opens without edits outside its own files and the manifest. Done: `TestOnlyFormatTests` (Mac: imports and opens; Windows: imports). Its web adapter rides on `BookFormat.webAdapter`.
 
 **Acceptance:** all existing tests and golden bundles pass unchanged. `rg -i epub Readme windows --type swift --type cs` finds EPUB only in `Formats/`, `formats/epub.js`, user-facing strings and tests. The test-only format imports and opens.
+
+**Status (Phase 1, on `feature/pdf-support`):** Mac `scripts/test.sh`: 749 run, only `PageShortcutTests/aPageNumberSurvivesAFontSizeChange()` fails, as it does on `claude/pdf-format-plan`. `Readme.Core.Tests`: 307/307 (run on macOS). The grep finds, besides those places, the Windows self-checks (tests) and exactly the identifiers Phase 2 renames: `notAnEPUB`/`NotAnEpub`, `BundleItem.epub`/`Epub`, `extractEPUB`/`ExtractEpub`. The Windows app and self-checks are not run (no Windows machine here).
 
 ---
 

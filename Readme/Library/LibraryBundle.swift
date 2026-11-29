@@ -69,9 +69,10 @@ enum BundleError: Error, Equatable, Sendable {
 /// A `.readmelibrary` file: a zip of stored entries laid out as
 ///
 ///     manifest.json
-///     books/<id>/book.json, book.epub, highlights.json, marker.json?, position.json?
+///     books/<id>/book.json, <bundleEntry>, highlights.json, marker.json?, position.json?
 ///
-/// Book IDs are the SHA-256 of the EPUB, so a bundle whose IDs are anything else is refused before
+/// where `<bundleEntry>` is the book's format's (`book.epub` for an EPUB). Book IDs are the SHA-256
+/// of the book's file, so a bundle whose IDs are anything else is refused before
 /// one of them is ever used as a path.
 enum LibraryBundle {
     static let maxBookSize = 1 << 31
@@ -91,7 +92,8 @@ enum LibraryBundle {
                 try writer.add(folder + "highlights.json", data: encoder.encode(item.highlights))
                 if let marker = item.marker { try writer.add(folder + "marker.json", data: encoder.encode(marker)) }
                 if let position = item.position { try writer.add(folder + "position.json", data: encoder.encode(position)) }
-                try writer.add(folder + "book.epub", contentsOf: item.epub)
+                guard let format = BookFormats.standard.detect(item.epub) else { throw BundleError.unwritable }
+                try writer.add(folder + format.bundleEntry, contentsOf: item.epub)
             }
             try writer.finish()
         } catch ZipWriter.Failure.tooLarge {
@@ -109,10 +111,18 @@ enum LibraryBundle {
         else { throw .notABundle }
         guard manifest.formatVersion <= BundleManifest.currentVersion else { throw .newerVersion }
         for id in manifest.bookIDs {
-            guard isBookID(id), archive.contains("books/\(id)/book.json"), archive.contains("books/\(id)/book.epub")
+            guard isBookID(id), archive.contains("books/\(id)/book.json"), bookEntry(of: id, in: archive) != nil
             else { throw .notABundle }
         }
         return OpenedBundle(url: url, manifest: manifest)
+    }
+
+    /// The book's entry in its folder, and its format: the first registered format's entry there.
+    static func bookEntry(of id: String, in archive: ZipArchive) -> (name: String, format: any BookFormat)? {
+        for format in BookFormats.standard.all where archive.contains("books/\(id)/\(format.bundleEntry)") {
+            return ("books/\(id)/\(format.bundleEntry)", format)
+        }
+        return nil
     }
 
     /// 64 lowercase hex digits, as `BookID` makes them.
@@ -148,10 +158,18 @@ struct OpenedBundle: Sendable {
             position: read(ReaderLocation.self, "position.json"))
     }
 
-    /// Writes the book's EPUB to `destination`, replacing anything there.
+    /// The format of the book `id`, or nil if the bundle has no book of a known format for it.
+    func format(of id: String) -> (any BookFormat)? {
+        guard LibraryBundle.isBookID(id), let archive = ZipArchive(url) else { return nil }
+        return LibraryBundle.bookEntry(of: id, in: archive)?.format
+    }
+
+    /// Writes the book's file to `destination`, replacing anything there. (Phase 2 of the PDF plan
+    /// renames this `extractBook`.)
     func extractEPUB(of id: String, to destination: URL) throws(BundleError) {
         guard LibraryBundle.isBookID(id), let archive = ZipArchive(url),
-              let data = archive.data(for: "books/\(id)/book.epub", limit: LibraryBundle.maxBookSize)
+              let entry = LibraryBundle.bookEntry(of: id, in: archive),
+              let data = archive.data(for: entry.name, limit: LibraryBundle.maxBookSize)
         else { throw .notABundle }
         do { try data.write(to: destination, options: .atomic) } catch { throw .unwritable }
     }

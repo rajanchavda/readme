@@ -89,20 +89,24 @@ struct LibraryImporter {
 
     /// A book new here: its file through the usual import, then everything the bundle knows about it.
     private func add(_ id: String, from bundle: OpenedBundle) async -> Bool {
-        let staged = store.booksDirectory.appendingPathComponent(".bundle-\(UUID().uuidString).epub", isDirectory: false)
+        // Named for its format, as the import goes by the name when the bytes don't say.
+        let stagedName = ".bundle-\(UUID().uuidString)."
         let books = store.booksDirectory
-        defer { try? FileManager.default.removeItem(at: staged) }
-        let extracted = await Task.detached { () -> BundleContents? in
+        let extracted = await Task.detached { () -> (BundleContents, URL)? in
             do throws(BundleError) {
+                guard let format = bundle.format(of: id) else { throw .notABundle }
+                let staged = books.appendingPathComponent(stagedName + format.storedExtension, isDirectory: false)
                 try? FileManager.default.createDirectory(at: books, withIntermediateDirectories: true)
                 let contents = try bundle.contents(of: id)
+                // Written whole or not at all.
                 try bundle.extractEPUB(of: id, to: staged)
-                return contents
+                return (contents, staged)
             } catch {
                 return nil
             }
         }.value
-        guard let contents = extracted, (try? await BookID.of(staged)) == id else {
+        defer { if let staged = extracted?.1 { try? FileManager.default.removeItem(at: staged) } }
+        guard case let (contents, staged)? = extracted, (try? await BookID.of(staged)) == id else {
             Self.log.error("A book in the bundle couldn't be read, or isn't the book it says it is")
             return false
         }

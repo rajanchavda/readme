@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
+using Readme.Core.Formats;
 using Readme.Core.Library;
 using Readme.Core.Model;
 using Readme.Core.Reader;
@@ -334,6 +335,8 @@ public sealed partial class ReaderView
             var location = await _book.OpenAsync(file, start);
             if (!Current()) return false;
             BookId = bookId;
+            _capabilities = await _book.CapabilitiesAsync();
+            if (!Current()) return false;
             await LoadMarksAsync(bookId, Current);
             if (!Current()) return false;
             // The book opens on the page that holds its place, which starts before it. A place it
@@ -471,6 +474,8 @@ public sealed partial class ReaderView
     {
         // An edge click's turn still waiting would land after whatever the command does.
         CancelEdgeTurn();
+        // Nothing the book's format doesn't offer.
+        if (!_capabilities.Allows(command)) return;
         if (PerformTool(command)) return;
         switch (command)
         {

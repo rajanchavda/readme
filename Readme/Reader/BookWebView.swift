@@ -10,7 +10,7 @@ enum BookWebViewError: Error, Equatable {
     case superseded
 }
 
-/// Shows one EPUB, paginated by foliate-js in a `WKWebView`.
+/// Shows one book, paginated by foliate-js in a `WKWebView`, through its format's web adapter.
 ///
 /// To use it offscreen, host it in a window: `webView` is exposed for `takeSnapshot`. It keeps
 /// working in a window that isn't on screen, although WebKit slows the page's timers there.
@@ -79,7 +79,13 @@ final class BookWebView: NSView {
     private var openReply: Reply?
     private var loadTimer: Task<Void, Never>?
 
-    override init(frame: NSRect) {
+    override convenience init(frame: NSRect) {
+        self.init(frame: frame, formats: .standard)
+    }
+
+    /// A view that opens `formats`. Those that bring their own web adapter (`BookFormat.webAdapter`)
+    /// have it added to the reader page before its modules load.
+    init(frame: NSRect, formats: BookFormats) {
         let webRoot = Bundle.main.resourceURL!.appendingPathComponent("Web", isDirectory: true)
         scheme = BookScheme(webRoot: webRoot)
         let configuration = WKWebViewConfiguration()
@@ -87,6 +93,11 @@ final class BookWebView: NSView {
         configuration.websiteDataStore = .nonPersistent()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.userContentController.add(delegate, name: "readme")
+        for adapter in formats.all.compactMap(\.webAdapter) {
+            configuration.userContentController.addUserScript(WKUserScript(
+                source: "(globalThis.readmeFormatQueue ??= []).push(\(adapter))",
+                injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         webView = WKWebView(frame: NSRect(origin: .zero, size: frame.size), configuration: configuration)
         super.init(frame: frame)
         delegate.owner = self
@@ -489,10 +500,13 @@ final class BookWebView: NSView {
 
     // MARK: Library details
 
-    /// What the book says about itself, as the library lists it.
+    /// What the book says about itself, as the library lists it, and its format and what the reader
+    /// offers for it.
     struct Info: Decodable, Sendable, Equatable {
         var title: String?
         var author: String?
+        var format: String? = nil
+        var capabilities: BookCapabilities? = nil
     }
 
     func info() async -> Info? {

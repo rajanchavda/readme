@@ -1,0 +1,24 @@
+{
+  "formats": [
+    {
+      "id": "epub",
+      "name": "EPUB book",
+      "extensions": ["epub"],
+      "mimeTypes": ["application/epub+zip"],
+      "utType": "org.idpf.epub-container",
+      "handlerRank": "default",
+      "magic": [{ "offset": 0, "bytes": "504b0304" }],
+      "storedExtension": "epub",
+      "bundleEntry": "book.epub",
+      "layout": "reflowable",
+      "capabilities": {
+        "search": true,
+        "highlights": true,
+        "textSettings": true,
+        "zoom": false,
+        "timeLeft": true,
+        "spreads": true
+      }
+    }
+  ]
+}

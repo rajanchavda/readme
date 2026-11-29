@@ -139,6 +139,7 @@ private struct CommandItem: View {
 
     private var isDisabled: Bool {
         if state.isShowingLibrary && command != .showLibrary && command != .toggleFullscreen { return true }
+        if !state.capabilities.allows(command) { return true }
         return command == .goToMarker && !state.hasMarker
     }
 }

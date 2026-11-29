@@ -40,6 +40,16 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     var onLibraryFind: (() -> Void)?
     /// Hears whether the open book has a reading marker, for the menu.
     var onMarkerChange: ((Bool) -> Void)?
+    /// Hears what the open book's format offers, for the menus.
+    var onCapabilitiesChange: ((BookCapabilities) -> Void)?
+    /// What the open book's format offers. Commands and controls it doesn't are left out.
+    private(set) var capabilities = BookCapabilities.reflowable {
+        didSet {
+            guard capabilities != oldValue else { return }
+            toolbarModel.capabilities = capabilities
+            onCapabilitiesChange?(capabilities)
+        }
+    }
     /// Hears the library being shown, or put away.
     var onShowingLibraryChange: ((Bool) -> Void)?
 
@@ -375,11 +385,11 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         window.toggleFullScreen(nil)
     }
 
-    /// Asks for one or more EPUBs in a sheet, and hands them to `chosen`.
+    /// Asks for one or more books in a sheet, and hands them to `chosen`.
     func chooseBook(_ chosen: @escaping ([URL]) -> Void) {
         guard let window, window.attachedSheet == nil else { return }
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [UTType(filenameExtension: "epub") ?? .data]
+        panel.allowedContentTypes = BookFormats.standard.contentTypes
         panel.allowsMultipleSelection = true
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, !panel.urls.isEmpty else { return }
@@ -564,6 +574,9 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
                 let location = try await book.open(url, at: start)
                 guard !Task.isCancelled, self.session?.book === book else { return }
                 self.session?.bookID = bookID
+                let capabilities = await book.info()?.capabilities ?? .reflowable
+                guard !Task.isCancelled, self.session?.book === book else { return }
+                self.capabilities = capabilities
                 // The book opens on the page that holds its place, which starts before it. A place it
                 // couldn't find is replaced by where it opened, or by the same share of the way through.
                 var place = await book.place() ?? location.cfi
@@ -893,6 +906,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     func perform(_ command: ReaderCommand) {
         // Over the library, only what's about the window does anything.
         if isShowingLibrary && command != .toggleFullscreen && command != .showLibrary { return }
+        // Nor what the book's format doesn't offer.
+        guard capabilities.allows(command) else { return }
         // An edge click's turn still waiting would land after whatever the command does.
         desk.cancelEdgeTurn()
         // The shortcuts are put away once one is used.
@@ -1340,7 +1355,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
             hideHighlightBar()
             return
         }
-        guard highlightStore != nil, session?.bookID != nil, !isContentsShown, !isHighlightsShown else { return }
+        guard capabilities.highlights, highlightStore != nil, session?.bookID != nil, !isContentsShown,
+              !isHighlightsShown else { return }
         selection = info
         if bookHighlights.contains(where: { $0.cfi == info.cfi }) {
             targetedHighlight = info.cfi

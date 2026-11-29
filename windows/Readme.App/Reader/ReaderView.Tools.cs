@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Readme.App.Reader.Tools;
+using Readme.Core.Formats;
 using Readme.Core.Model;
 using Readme.Core.Reader;
 
@@ -48,6 +49,8 @@ public sealed partial class ReaderView
     string _searchQuery = "";
     SearchOutcome? _searchOutcome;
     int? _searchSelection;
+    /// <summary>What the open book's format offers. Commands and controls it doesn't are left out.</summary>
+    BookCapabilities _capabilities = BookCapabilities.Reflowable;
     int _searchGeneration;
     Task? _searching;
 
@@ -205,7 +208,7 @@ public sealed partial class ReaderView
     void RefreshToolbar()
     {
         var here = _book.IsOpen ? _book.CurrentLocation : null;
-        _toolbar.Show(_settings, Theme, here != null ? ChapterTimeLeft.Text(here.ChapterMinutesLeft) : null, _isFullscreen, here?.IsMarked == true);
+        _toolbar.Show(_settings, Theme, here != null ? ChapterTimeLeft.Text(here.ChapterMinutesLeft) : null, _isFullscreen, here?.IsMarked == true, _capabilities);
     }
 
     internal ReaderToolbar Toolbar => _toolbar;
@@ -485,7 +488,7 @@ public sealed partial class ReaderView
             HideBar();
             return;
         }
-        if (BookId == null || _contentsShown || _highlightsShown) return;
+        if (!_capabilities.Highlights || BookId == null || _contentsShown || _highlightsShown) return;
         _selection = info;
         if (_bookHighlights.Any(h => h.Cfi == info.Cfi))
         {

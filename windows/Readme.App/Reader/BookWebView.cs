@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Web.WebView2.Core;
+using Readme.Core.Formats;
 using Readme.Core.Model;
 using Readme.Core.Reader;
 using Readme.Core.Storage;
@@ -18,7 +19,7 @@ public readonly record struct PageKey(string Key, Modifiers Modifiers, bool IsRe
 public sealed record SelectionInfo(string Cfi, string Text, double Fraction, string? ChapterTitle, Box Rect);
 
 /// <summary>
-/// Shows one EPUB, paginated by foliate-js in a WebView2 (BookWebView.swift). Moves run in the order
+/// Shows one book, paginated by foliate-js in a WebView2 (BookWebView.swift). Moves run in the order
 /// they're asked for and return the new location, or null if nothing moved. <see cref="Relocated"/>
 /// hears each settled location once, whatever caused it.
 ///
@@ -390,6 +391,18 @@ public sealed class BookWebView
             return (Text(info, "title"), Text(info, "author"));
         }
         catch (Exception error) when (error is BookWebViewException or TimeoutException) { return (null, null); }
+    }
+
+    /// <summary>What the reader offers for the open book's format, or a reflowable book's if it doesn't say.</summary>
+    public async Task<BookCapabilities> CapabilitiesAsync()
+    {
+        try
+        {
+            var info = await CallAsync("readmeBridge.bookInfo()");
+            return info.TryGetProperty("capabilities", out var value) && BookCapabilities.From(value) is { } capabilities
+                ? capabilities : BookCapabilities.Reflowable;
+        }
+        catch (Exception error) when (error is BookWebViewException or TimeoutException) { return BookCapabilities.Reflowable; }
     }
 
     /// <summary>The book's own cover image, as the file holds it, or null if it has none or it can't be read.</summary>

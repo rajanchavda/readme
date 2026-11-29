@@ -12,7 +12,7 @@ public sealed record Book
     public required string Id { get; init; }
     public required string Title { get; init; }
     public string? Author { get; init; }
-    /// <summary>The copy's name in the library's Books folder, <c>&lt;id&gt;.epub</c>.</summary>
+    /// <summary>The copy's name in the library's Books folder, <c>&lt;id&gt;.&lt;StoredExtension&gt;</c> for its format.</summary>
     public required string FileName { get; init; }
     public required bool HasCover { get; init; }
     public required DateTimeOffset AddedAt { get; init; }

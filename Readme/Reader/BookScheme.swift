@@ -23,6 +23,8 @@ final class BookScheme: NSObject, WKURLSchemeHandler {
     private let webRoot: URL
     private var bookPath: String?
     private var bookFile: URL?
+    /// The book's type, from its format. Its own bytes say, as an import's staged copy has no extension.
+    private var bookType = "application/octet-stream"
     /// Keyed by an ID of our own. A stopped task's address can be reused by a new one, and a reader
     /// still winding down must not be able to write to that.
     private var running: [UUID: any WKURLSchemeTask] = [:]
@@ -48,6 +50,7 @@ final class BookScheme: NSObject, WKURLSchemeHandler {
         let path = Self.bookFolder + UUID().uuidString
         bookPath = path
         bookFile = file
+        bookType = BookFormats.standard.detect(file)?.mimeTypes.first ?? "application/octet-stream"
         return URL(string: "\(Self.scheme)://\(Self.host)\(path)")!
     }
 
@@ -100,8 +103,9 @@ final class BookScheme: NSObject, WKURLSchemeHandler {
         let file = fileToServe(for: url)
         let isReader = url.map(Self.isReader) ?? false
         let read: BookRead? = file != nil && file == bookFile ? url.map(Self.bookRead) : nil
+        let bookType = bookType
         readers[id] = Task.detached { [weak self] in
-            await Self.stream(file, id: id, isReader: isReader, book: read, to: self)
+            await Self.stream(file, id: id, isReader: isReader, book: read, bookType: bookType, to: self)
         }
     }
 
@@ -119,9 +123,10 @@ final class BookScheme: NSObject, WKURLSchemeHandler {
         return Self.resourceURL(forPath: url.path, in: webRoot)
     }
 
-    /// `book` is what the request asks of the book, or nil when it isn't for the book.
+    /// `book` is what the request asks of the book, or nil when it isn't for the book, which is served
+    /// whole as `bookType`.
     private nonisolated static func stream(
-        _ file: URL?, id: UUID, isReader: Bool, book: BookRead?, to scheme: BookScheme?
+        _ file: URL?, id: UUID, isReader: Bool, book: BookRead?, bookType: String, to scheme: BookScheme?
     ) async {
         guard let file, let handle = try? FileHandle(forReadingFrom: file) else {
             await scheme?.respond(id, status: 404, length: 0, mimeType: "text/plain", isReader: false)
@@ -132,7 +137,7 @@ final class BookScheme: NSObject, WKURLSchemeHandler {
         let length = (try? handle.seekToEnd()) ?? 0
         do {
             var range = 0..<length
-            var mimeType = book == nil ? mimeType(for: file) : "application/epub+zip"
+            var mimeType = book == nil ? mimeType(for: file) : bookType
             switch book {
             case .invalid:
                 await scheme?.respond(id, status: 400, length: 0, mimeType: "text/plain", isReader: false)

@@ -72,6 +72,8 @@ final class AppState: ObservableObject {
     @Published var hasMarker = false
     /// Whether there's anything on the shelf to export.
     @Published var hasBooks = false
+    /// What the open book's format offers, which leaves out the menu items it doesn't.
+    @Published var capabilities = BookCapabilities.reflowable
 }
 
 /// The app's one window and what it shows: the library, or a book. It decides where launching goes,
@@ -152,6 +154,7 @@ final class AppCoordinator {
             if !showing { self.search.close() }
         }
         reader.onMarkerChange = { [weak self] has in self?.state.hasMarker = has }
+        reader.onCapabilitiesChange = { [weak self] capabilities in self?.state.capabilities = capabilities }
         reader.onLibraryEscape = { [weak self] in
             guard let self else { return }
             ShelfCollections.escape(search: self.search, selection: self.selection, collections: self.collections)
