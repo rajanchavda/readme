@@ -106,14 +106,23 @@ private func fixtureURL(_ name: String) throws -> URL {
         #expect(try await BookID.of(out) == id)
     }
 
-    /// A PDF in a bundle, as each app writes it: pdf-text.pdf with its shelf details and nothing read
-    /// yet (a PDF's places are Phase 3's). GoldenFilesTests.cs writes and checks the Windows one.
+    /// A PDF in a bundle, as each app writes it: pdf-text.pdf read to its last spread (pages 2 and 3),
+    /// with a highlight on page 2 and the marker there, in the locators the PDF adapter makes.
+    /// GoldenFilesTests.cs writes and checks the Windows one with the same values.
     private func pdfBundleItem(id: String, from: String) throws -> BundleItem {
         BundleItem(
             id: id,
             info: BundledBook(title: "The Calm Sea, from \(from)", author: "Ada Mariner",
-                              addedAt: try iso("2026-11-29T08:00:00Z"), lastReadAt: nil),
-            book: try fixtureURL("pdf-text.pdf"), highlights: [], marker: nil, position: nil)
+                              addedAt: try iso("2026-11-29T08:00:00Z"), lastReadAt: try iso("2026-11-29T09:00:00Z")),
+            book: try fixtureURL("pdf-text.pdf"),
+            highlights: [Highlight(
+                id: try #require(UUID(uuidString: "8C1D2E3F-4A5B-4C6D-8E7F-9A0B1C2D3E4F")), cfi: "epubcfi(/6/4!/4,/1:0,/1:7)",
+                text: "Page 2.", chapterTitle: nil, fraction: 1.0 / 3.0, created: try iso("2026-11-29T09:15:00Z"))],
+            marker: Marker(cfi: "epubcfi(/6/4)", fraction: 1.0 / 3.0, page: 2, chapterTitle: nil,
+                           created: try iso("2026-11-29T09:20:00Z")),
+            position: ReaderLocation(
+                cfi: "epubcfi(/6/4)", fraction: 1.0 / 3.0, chapterTitle: nil, chapterMinutesLeft: 0,
+                isAtStart: false, isAtEnd: true, page: 2, pageCount: 3, isMarked: true))
     }
 
     /// The Mac writes its PDF bundle byte for byte. The test can't write into the repo, so a fresh copy
@@ -134,7 +143,8 @@ private func fixtureURL(_ name: String) throws -> URL {
         let opened = try LibraryBundle.open(golden(name))
         #expect(opened.manifest == BundleManifest(formatVersion: 2, exportedAt: try iso("2026-11-29T10:00:00Z"), bookIDs: [id]))
         let item = try pdfBundleItem(id: id, from: from)
-        #expect(try opened.contents(of: id) == BundleContents(info: item.info, highlights: [], marker: nil, position: nil))
+        #expect(try opened.contents(of: id) == BundleContents(
+            info: item.info, highlights: item.highlights, marker: item.marker, position: item.position))
         #expect(opened.format(of: id)?.id == "pdf")
         let folder = try libraryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

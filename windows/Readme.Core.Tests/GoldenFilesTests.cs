@@ -168,8 +168,9 @@ public sealed class GoldenFilesTests
     }
 
     /// <summary>
-    /// A PDF in a bundle, as each app writes it: pdf-text.pdf with its shelf details and nothing read
-    /// yet (a PDF's places are Phase 3's). GoldenFilesTests.swift writes and checks the Mac's.
+    /// A PDF in a bundle, as each app writes it: pdf-text.pdf read to its last spread (pages 2 and 3),
+    /// with a highlight on page 2 and the marker there, in the locators the PDF adapter makes.
+    /// GoldenFilesTests.swift writes and checks the Mac's with the same values.
     /// </summary>
     static BundleItem PdfBundleItem(string id, string from) => new(
         id,
@@ -178,8 +179,29 @@ public sealed class GoldenFilesTests
             Title = $"The Calm Sea, from {from}",
             Author = "Ada Mariner",
             AddedAt = Iso("2026-11-29T08:00:00Z"),
+            LastReadAt = Iso("2026-11-29T09:00:00Z"),
         },
-        Fixtures.Of("pdf-text.pdf"), [], null, null);
+        Fixtures.Of("pdf-text.pdf"),
+        [new Highlight
+        {
+            Id = Guid.Parse("8C1D2E3F-4A5B-4C6D-8E7F-9A0B1C2D3E4F"),
+            Cfi = "epubcfi(/6/4!/4,/1:0,/1:7)",
+            Text = "Page 2.",
+            Fraction = 1.0 / 3.0,
+            Created = Iso("2026-11-29T09:15:00Z"),
+        }],
+        Marker.Create("epubcfi(/6/4)", 1.0 / 3.0, 2, null, Iso("2026-11-29T09:20:00Z")),
+        new ReaderLocation
+        {
+            Cfi = "epubcfi(/6/4)",
+            Fraction = 1.0 / 3.0,
+            ChapterMinutesLeft = 0,
+            IsAtStart = false,
+            IsAtEnd = true,
+            Page = 2,
+            PageCount = 3,
+            IsMarked = true,
+        });
 
     /// <summary>Windows writes its PDF bundle byte for byte. Set README_WRITE_GOLDEN to write it afresh.</summary>
     [TestMethod]
@@ -205,7 +227,7 @@ public sealed class GoldenFilesTests
         var opened = LibraryBundle.Open(Fixtures.Golden(name));
         Assert.AreEqual(new BundleManifest { FormatVersion = 2, ExportedAt = Iso("2026-11-29T10:00:00Z"), BookIds = [id] }, opened.Manifest);
         var item = PdfBundleItem(id, from);
-        Assert.AreEqual(new BundleContents(item.Info, [], null, null), opened.Contents(id));
+        Assert.AreEqual(new BundleContents(item.Info, item.Highlights, item.Marker, item.Position), opened.Contents(id));
         Assert.AreEqual("pdf", opened.FormatOf(id)?.Id);
         opened.ExtractBook(id, folder["book.pdf"]);
         Assert.AreEqual(id, await BookId.OfAsync(folder["book.pdf"]));
