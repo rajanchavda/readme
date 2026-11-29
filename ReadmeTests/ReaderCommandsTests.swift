@@ -19,14 +19,15 @@ private func key(_ code: Int) -> String { String(UnicodeScalar(UInt16(code))!) }
         #expect(ReaderCommand.find.shortcut == KeyShortcut("f", [.command]))
         #expect(ReaderCommand.showShortcuts.shortcut == KeyShortcut("/", [.command]))
         #expect(ReaderCommand.fitPage.shortcut == KeyShortcut("0", [.command]))
-        #expect(ReaderCommand.fitWidth.shortcut == KeyShortcut("0", [.command, .option]))
+        #expect(ReaderCommand.fitWidth.shortcut == KeyShortcut("2", [.command]))
     }
 
-    /// ⌘0 goes back to fit page and ⌥⌘0 to fit width, as in Preview.
+    /// ⌘0 goes back to fit page and ⌘2 to fit width, as in Acrobat.
     @Test func zoomToFitKeys() {
         #expect(ReaderCommand(key: "0", modifiers: [.command]) == .fitPage)
-        #expect(ReaderCommand(key: "0", modifiers: [.command, .option]) == .fitWidth)
+        #expect(ReaderCommand(key: "2", modifiers: [.command]) == .fitWidth)
         #expect(ReaderCommand(key: "0", modifiers: []) == nil)
+        #expect(ReaderCommand(key: "2", modifiers: []) == nil)
     }
 
     /// ? is Shift-/ on most layouts, and typed without Shift on some.

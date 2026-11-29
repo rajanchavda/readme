@@ -12,7 +12,7 @@ public enum SpreadSlot
 
 /// <summary>Everything about the visible view that changes how a spread looks.</summary>
 public sealed record SpreadLayout(string? Book, double Width, double Height, double Scale, string Css, int Columns,
-    double? ColumnWidth, string Highlights, string HighlightColor);
+    double? ColumnWidth, string Highlights, string HighlightColor, string Theme = "paper");
 
 /// <summary>A book view the cache reads: the visible one, or the one nobody sees that renders spreads.</summary>
 public interface ISpreadView<TImage> where TImage : class

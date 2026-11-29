@@ -16,10 +16,14 @@ public sealed record BookCapabilities(bool Search, bool Highlights, bool TextSet
     /// </summary>
     public static BookCapabilities Reflowable { get; } = new(true, true, true, false, true, true);
 
+    /// <summary>Whether the text size commands zoom the pages instead, as for a PDF, whose text has no size of its own to change.</summary>
+    public bool ZoomsInsteadOfText => Zoom && !TextSettings;
+
     /// <summary>Whether <paramref name="command"/> makes sense for the book. Commands about the book as a whole always do.</summary>
     public bool Allows(ReaderCommand command) => command switch
     {
-        ReaderCommand.BiggerText or ReaderCommand.SmallerText => TextSettings,
+        ReaderCommand.BiggerText or ReaderCommand.SmallerText => TextSettings || Zoom,
+        ReaderCommand.FitPage or ReaderCommand.FitWidth => Zoom,
         ReaderCommand.Find => Search,
         ReaderCommand.ToggleHighlights => Highlights,
         _ => true,

@@ -37,7 +37,11 @@ public sealed record BookFrame
     /// text. Fixed pages are as big as the desk allows, one or two across by
     /// <see cref="SpreadLayout.PdfColumns"/>, and the book is exactly as wide as they are.
     /// </param>
-    public BookFrame(double width, double height, ReaderSettings settings, bool fullscreen, double? pageAspect = null)
+    /// <param name="fillsDesk">
+    /// Zoomed, fixed pages have the desk's whole reading area to pan in, as many across as at fit.
+    /// </param>
+    public BookFrame(double width, double height, ReaderSettings settings, bool fullscreen, double? pageAspect = null,
+        bool fillsDesk = false)
     {
         var scale = fullscreen ? ReadingCss.FullscreenScale : 1;
         FontSize = settings.FontSize * scale;
@@ -50,7 +54,7 @@ public sealed record BookFrame
         {
             var pagesHeight = Math.Max(0, Math.Floor(area.Height));
             Columns = SpreadLayout.PdfColumns(available, pagesHeight, aspect);
-            var pagesWidth = Math.Min(available, Round(Columns * aspect * pagesHeight));
+            var pagesWidth = fillsDesk ? available : Math.Min(available, Round(Columns * aspect * pagesHeight));
             Frame = new Box(Round(area.X + (area.Width - pagesWidth) / 2), Round(area.Y), pagesWidth, pagesHeight);
             return;
         }

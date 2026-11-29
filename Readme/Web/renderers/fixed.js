@@ -61,6 +61,8 @@ export const makeRenderer = view => {
             await fxl.rendered
             return { factor: fxl.zoomFactor, pans: fxl.pans }
         },
+        // Whether the pages are bigger than the view now, so it scrolls to show the rest of them.
+        get pans() { return !!view.renderer?.pans },
         // 'paper', 'sepia' or 'night'. See THEME_FILTERS.
         setTheme: name => {
             theme = Object.hasOwn(THEME_FILTERS, name) ? name : 'paper'

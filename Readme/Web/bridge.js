@@ -71,8 +71,10 @@ const forwardInput = target => {
         ctrl: event.ctrlKey, shift: event.shiftKey, alt: event.altKey, meta: event.metaKey,
     }))
     // The wheel would otherwise scroll foliate's paginated container, which it takes as a move. The
-    // app decides what a wheel or a swipe does, as the Mac app's scroll monitor does there.
+    // app decides what a wheel or a swipe does, as the Mac app's scroll monitor does there. A zoomed
+    // page bigger than the view keeps its wheel, which pans it, and the app never sees it to turn by.
     target.addEventListener('wheel', event => {
+        if (renderer?.pans) return
         event.preventDefault()
         postToApp({
             type: 'wheel', deltaX: event.deltaX, deltaY: event.deltaY, deltaMode: event.deltaMode,

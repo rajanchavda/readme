@@ -29,9 +29,9 @@ enum ReaderCommand: CaseIterable {
         switch self {
         case .biggerText: KeyShortcut("+", [.command])
         case .smallerText: KeyShortcut("-", [.command])
-        // As in Preview: ⌘0 fits the page, and ⌥ fits its width.
+        // As in Acrobat: ⌘0 fits the page, ⌘2 its width.
         case .fitPage: KeyShortcut("0", [.command])
-        case .fitWidth: KeyShortcut("0", [.command, .option])
+        case .fitWidth: KeyShortcut("2", [.command])
         case .toggleTOC: KeyShortcut("t", [.command])
         case .toggleHighlights: KeyShortcut("h", [.command, .shift])
         case .toggleMarker: KeyShortcut("d", [.command])

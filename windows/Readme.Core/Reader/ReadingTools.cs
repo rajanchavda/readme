@@ -181,6 +181,8 @@ public static class ShortcutsHelp
                 new(["Left"], "Previous page"),
                 RowFor(ReaderCommand.BiggerText),
                 RowFor(ReaderCommand.SmallerText),
+                RowFor(ReaderCommand.FitPage),
+                RowFor(ReaderCommand.FitWidth),
             ]),
             new("Moving Around", [
                 RowFor(ReaderCommand.GoToStart),
@@ -219,8 +221,10 @@ public static class ShortcutsHelp
 
     public static string Description(ReaderCommand command) => command switch
     {
-        ReaderCommand.BiggerText => "Bigger text",
-        ReaderCommand.SmallerText => "Smaller text",
+        ReaderCommand.BiggerText => "Bigger text, or zoom in on a page",
+        ReaderCommand.SmallerText => "Smaller text, or zoom out",
+        ReaderCommand.FitPage => "Fit the page to the window",
+        ReaderCommand.FitWidth => "Fit the page to the window's width",
         ReaderCommand.ToggleToc => "Show or hide the contents",
         ReaderCommand.ToggleHighlights => "Show or hide your highlights",
         ReaderCommand.ToggleMarker => "Mark or unmark this page",

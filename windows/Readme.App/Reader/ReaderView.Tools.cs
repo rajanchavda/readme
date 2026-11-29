@@ -208,7 +208,7 @@ public sealed partial class ReaderView
     void RefreshToolbar()
     {
         var here = _book.IsOpen ? _book.CurrentLocation : null;
-        _toolbar.Show(_settings, Theme, here != null ? ChapterTimeLeft.Text(here.ChapterMinutesLeft) : null, _isFullscreen, here?.IsMarked == true, _capabilities);
+        _toolbar.Show(_settings, Theme, here != null ? ChapterTimeLeft.Text(here.ChapterMinutesLeft) : null, _isFullscreen, here?.IsMarked == true, _capabilities, _zoom);
     }
 
     internal ReaderToolbar Toolbar => _toolbar;

@@ -1,5 +1,6 @@
 using Readme.Core.Curl;
 using Readme.Core.Model;
+using Readme.Core.Reader;
 
 namespace Readme.App.Reader.Curl;
 
@@ -49,6 +50,10 @@ sealed class VisibleSpreads(BookWebView book, Func<SpreadLayout> layout) : IVisi
 /// </summary>
 sealed class OffscreenSpreads(BookWebView book) : IOffscreenSpreadView<SpreadImage>
 {
+    /// <summary>The theme a layout names (<see cref="BookWebView.ThemeName"/>), paper for one it doesn't know.</summary>
+    static Theme ThemeOf(string name) =>
+        Enum.GetValues<Theme>().FirstOrDefault(theme => BookWebView.ThemeName(theme) == name, Theme.Paper);
+
     string? _openBook;
     SpreadLayout? _styled;
 
@@ -84,8 +89,9 @@ sealed class OffscreenSpreads(BookWebView book) : IOffscreenSpreadView<SpreadIma
                 await Task.Delay(50);
                 await book.ResizedAsync(layout.Width);
             }
-            if (book.Css != layout.Css || book.Columns != layout.Columns || book.ColumnWidth != layout.ColumnWidth)
-                await book.ApplyStylesAsync(layout.Css, layout.Columns, layout.ColumnWidth);
+            if (book.Css != layout.Css || book.Theme != layout.Theme || book.Columns != layout.Columns
+                || book.ColumnWidth != layout.ColumnWidth)
+                await book.ApplyStylesAsync(layout.Css, layout.Columns, layout.ColumnWidth, ThemeOf(layout.Theme));
             if (_openBook != file || !book.IsOpen)
             {
                 await book.OpenAsync(file, at.Cfi);

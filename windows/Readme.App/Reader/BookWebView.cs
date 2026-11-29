@@ -61,6 +61,11 @@ public sealed class BookWebView
     public string Css { get; private set; } = "";
     public int Columns { get; private set; } = 2;
     public double? ColumnWidth { get; private set; }
+    /// <summary>
+    /// The theme, which a book of fixed pages (a PDF) is tinted or inverted for, as its own colours can't
+    /// be restyled; flowing text takes the theme from <see cref="Css"/>. Its name in the page (bridge.js).
+    /// </summary>
+    public string Theme { get; private set; } = "paper";
     public int RejectedMessages { get; private set; }
 
     public event Action<ReaderLocation>? Relocated;
@@ -182,7 +187,7 @@ public sealed class BookWebView
         JsonElement reply;
         try
         {
-            reply = await CallAsync($"readmeBridge.open({Js(url)}, {Js(cfi)}, {Js(Css)}, {Columns}, {Js(ColumnWidth)})", OpenTimeout);
+            reply = await CallAsync($"readmeBridge.open({Js(url)}, {Js(cfi)}, {Js(Css)}, {Columns}, {Js(ColumnWidth)}, {Js(Theme)})", OpenTimeout);
         }
         catch (BookWebViewException) when (generation != _openGeneration)
         {
@@ -497,21 +502,48 @@ public sealed class BookWebView
     /// Applies reading styles and columns, and holds the reader's place; they also apply to any book
     /// opened later. By the time this returns, the position has re-settled.
     /// </summary>
-    public async Task ApplyStylesAsync(string css, int columns, double? columnWidth)
+    public async Task ApplyStylesAsync(string css, int columns, double? columnWidth, Theme theme = Core.Reader.Theme.Paper)
     {
         Css = css;
         Columns = Math.Max(1, columns);
         ColumnWidth = columnWidth;
+        Theme = ThemeName(theme);
         if (!IsOpen) return;
         var heard = _relocationsHeard;
         try
         {
-            await CallAsync($"readmeBridge.applyStyles({Js(css)}, {Columns}, {Js(columnWidth)})");
+            await CallAsync($"readmeBridge.applyStyles({Js(css)}, {Columns}, {Js(columnWidth)}, {Js(Theme)})");
             Take(Location(await CallAsync("readmeBridge.location()")), heard);
         }
         catch (Exception error) when (error is BookWebViewException or TimeoutException)
         {
             Debug.WriteLine($"Applying styles failed: {error.Message}");
+        }
+    }
+
+    /// <summary>The theme's name in the reader page: "paper", "sepia" or "night".</summary>
+    public static string ThemeName(Theme theme) => theme.ToString().ToLowerInvariant();
+
+    /// <summary>
+    /// Zooms a book of fixed pages (<c>capabilities.zoom</c>) and answers how it's zoomed once the pages
+    /// are drawn (BookWebView.swift's <c>setZoom</c>); a book of flowing text stays at fit. Null if no
+    /// book is open or the page didn't answer.
+    /// </summary>
+    public async Task<PageZoom?> SetZoomAsync(PageZoom.Request request)
+    {
+        if (!IsOpen) return null;
+        try
+        {
+            var reply = await CallAsync($"readmeBridge.setZoom({Js(request.Argument)})");
+            return reply.ValueKind == JsonValueKind.Object
+                && reply.TryGetProperty("factor", out var factor) && factor.ValueKind == JsonValueKind.Number
+                && reply.TryGetProperty("pans", out var pans) && pans.ValueKind is JsonValueKind.True or JsonValueKind.False
+                ? new PageZoom(factor.GetDouble(), pans.GetBoolean()) : null;
+        }
+        catch (Exception error) when (error is BookWebViewException or TimeoutException)
+        {
+            Debug.WriteLine($"Zooming failed: {error.Message}");
+            return null;
         }
     }
 

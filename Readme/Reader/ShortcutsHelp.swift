@@ -111,7 +111,6 @@ enum ShortcutsHelp {
         case KeyShortcut.character(NSHomeFunctionKey): "Home"
         case KeyShortcut.character(NSEndFunctionKey): "End"
         case "-": "−"
-        case "0": "0"
         case " ": "Space"
         default: key.uppercased()
         }
