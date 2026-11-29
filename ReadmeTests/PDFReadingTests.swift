@@ -291,6 +291,102 @@ private func fixture(_ name: String) throws -> URL {
         #expect(try await textLayerCounts(sheet: 1) == before)
     }
 
+    // MARK: Zoom (Phase 4.2)
+
+    private struct Zoom: Decodable, Equatable {
+        var factor: Double
+        var pans: Bool
+    }
+
+    private func setZoom(_ value: Any) async throws -> Zoom? {
+        try await view.call("return await readmeBridge.setZoom(value)", arguments: ["value": value], as: Zoom.self)
+    }
+
+    /// Where the page on show sits in the renderer, and how far it scrolls, after scrolling it to
+    /// `x`, `y` (`"end"` for as far as it goes).
+    private struct Pan: Decodable {
+        var left, top, right, bottom, width, height: Double
+        var hostLeft, hostTop, hostRight, hostBottom: Double
+        var scrollWidth, scrollHeight, clientWidth, clientHeight, scrollTop: Double
+    }
+
+    private func pan(x: String = "0", y: String = "0") async throws -> Pan? {
+        try await view.call("""
+            const fxl = document.querySelector('foliate-view').renderer
+            await fxl.rendered
+            // "keep" leaves it scrolled as it is.
+            const to = (value, now, most) => value === 'keep' ? now : value === 'end' ? most : Number(value)
+            fxl.scrollLeft = to(x, fxl.scrollLeft, fxl.scrollWidth)
+            fxl.scrollTop = to(y, fxl.scrollTop, fxl.scrollHeight)
+            const page = fxl.getContents()[0].doc.defaultView.frameElement.getBoundingClientRect()
+            const host = fxl.getBoundingClientRect()
+            return {
+                left: page.left, top: page.top, right: page.right, bottom: page.bottom,
+                width: page.width, height: page.height,
+                hostLeft: host.left, hostTop: host.top, hostRight: host.right, hostBottom: host.bottom,
+                scrollWidth: fxl.scrollWidth, scrollHeight: fxl.scrollHeight,
+                clientWidth: fxl.clientWidth, clientHeight: fxl.clientHeight, scrollTop: fxl.scrollTop,
+            }
+            """, arguments: ["x": x, "y": y], as: Pan.self)
+    }
+
+    @Test func zoomStepsFromFitToFourTimesAndBack() async throws {
+        _ = try await open("pdf-book.pdf", columns: 1)
+        var factors: [Double] = []
+        for _ in 0..<7 { factors.append(try #require(try await setZoom("in")).factor) }
+        #expect(factors.map { ($0 * 100).rounded() } == [125, 150, 200, 250, 300, 400, 400])
+        factors = []
+        for _ in 0..<7 { factors.append(try #require(try await setZoom("out")).factor) }
+        #expect(factors.map { ($0 * 100).rounded() } == [300, 250, 200, 150, 125, 100, 100])
+        #expect(try await setZoom("out")?.pans == false)
+        _ = try await setZoom(3)
+        #expect(try await setZoom("fit-page") == Zoom(factor: 1, pans: false))
+    }
+
+    @Test func aZoomedPagePansToEachEdge() async throws {
+        _ = try await open("pdf-book.pdf", columns: 1)
+        let fit = try #require(try await pan())
+        #expect(try await setZoom(2) == Zoom(factor: 2, pans: true))
+        let start = try #require(try await pan())
+        #expect(abs(start.width - 2 * fit.width) < 1)
+        // Its top left corner is in view, not cut off by centring it.
+        #expect(abs(start.left - start.hostLeft) < 1)
+        #expect(abs(start.top - start.hostTop) < 1)
+        let end = try #require(try await pan(x: "end", y: "end"))
+        #expect(abs(end.right - end.hostRight) < 1)
+        #expect(abs(end.bottom - end.hostBottom) < 1)
+        // Back at fit, it's centred again, with nothing to scroll.
+        _ = try await setZoom("fit-page")
+        let back = try #require(try await pan())
+        #expect(abs(back.width - fit.width) < 1)
+        #expect(abs(back.left - fit.left) < 1)
+        #expect(back.scrollWidth <= back.clientWidth && back.scrollHeight <= back.clientHeight)
+    }
+
+    @Test func fitWidthFillsTheWidthAndPansDown() async throws {
+        _ = try await open("pdf-book.pdf", columns: 1)
+        let zoom = try #require(try await setZoom("fit-width"))
+        // A portrait page in a landscape window: as wide as the view, so taller than it.
+        #expect(zoom.factor > 1)
+        #expect(zoom.pans)
+        let shown = try #require(try await pan())
+        #expect(abs(shown.width - shown.clientWidth) < 1)
+        #expect(shown.scrollHeight > shown.clientHeight)
+    }
+
+    @Test func turningWhileZoomedKeepsTheZoomAndStartsAtTheTop() async throws {
+        _ = try await open("pdf-book.pdf", columns: 1)
+        _ = try await setZoom(2)
+        let before = try #require(try await pan(y: "200"))
+        #expect(before.scrollTop > 0)
+        let location = await view.next()
+        #expect(location?.page == 2)
+        let after = try #require(try await pan(x: "keep", y: "keep"))
+        #expect(abs(after.width - before.width) < 1)
+        #expect(after.scrollTop == 0)
+        #expect(try await sheetsShown() == [2])
+    }
+
     @Test func noMoreThanTwelvePagesAreKept() async throws {
         _ = try await open("pdf-book.pdf", columns: 1)
         for _ in 0..<11 { _ = await view.next() }

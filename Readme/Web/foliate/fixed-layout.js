@@ -48,13 +48,20 @@ export class FixedLayout extends HTMLElement {
 
         const sheet = new CSSStyleSheet()
         this.#root.adoptedStyleSheets = [sheet]
+        // Readme: the pages are centred by their auto margins (see #render), not by
+        // `justify-content`, which would cut off the left of a page zoomed wider than the view.
         sheet.replaceSync(`:host {
             width: 100%;
             height: 100%;
             display: flex;
-            justify-content: center;
+            justify-content: flex-start;
             align-items: center;
             overflow: auto;
+            scrollbar-width: none;
+        }
+        /* Readme: no scroll bars over a zoomed page, which would also take room from fit width. */
+        :host::-webkit-scrollbar {
+            display: none;
         }`)
 
         this.#observer.observe(this)
@@ -137,22 +144,27 @@ export class FixedLayout extends HTMLElement {
         const blankWidth = left.width ?? right.width ?? 0
         const blankHeight = left.height ?? right.height ?? 0
 
+        // Readme: a number is a multiple of fit page (2 is twice the size that fits), rather than
+        // of the page's own size, so the reader's zoom means the same in any window.
+        const fitPage = (portrait || this.#center
+            ? Math.min(
+                width / (target.width ?? blankWidth),
+                height / (target.height ?? blankHeight))
+            : Math.min(
+                width / ((left.width ?? blankWidth) + (right.width ?? blankWidth)),
+                height / Math.max(
+                    left.height ?? blankHeight,
+                    right.height ?? blankHeight))) || 1
         const scale = typeof this.#zoom === 'number' && !isNaN(this.#zoom)
-            ? this.#zoom
+            ? this.#zoom * fitPage
             : (this.#zoom === 'fit-width'
                 ? (portrait || this.#center
                     ? width / (target.width ?? blankWidth)
                     : width / ((left.width ?? blankWidth) + (right.width ?? blankWidth)))
-                : (portrait || this.#center
-                    ? Math.min(
-                        width / (target.width ?? blankWidth),
-                        height / (target.height ?? blankHeight))
-                    : Math.min(
-                        width / ((left.width ?? blankWidth) + (right.width ?? blankWidth)),
-                        height / Math.max(
-                            left.height ?? blankHeight,
-                            right.height ?? blankHeight)))
+                : fitPage
             ) || 1
+        this.#scale = scale
+        this.#fitPageScale = fitPage
 
         // Readme: the drawing each page's `onZoom` starts, which `rendered` waits for.
         const drawings = []
@@ -192,7 +204,25 @@ export class FixedLayout extends HTMLElement {
             transform(left)
             transform(right)
         }
+        // Readme: the pages on show are centred by auto margins either side of them, which, unlike
+        // `justify-content: center`, leave a page wider than the view scrollable to its left edge.
+        const shown = [...this.#root.children].filter(element => element.style.display !== 'none')
+        for (const element of this.#root.children) {
+            element.style.marginLeft = element === shown[0] ? 'auto' : '0'
+            element.style.marginRight = element === shown[shown.length - 1] ? 'auto' : '0'
+        }
         this.#rendered = Promise.allSettled(drawings).then(() => {})
+    }
+    // Readme: the scale the pages are drawn at, and the one that fits them, for `zoomFactor`.
+    #scale = 1
+    #fitPageScale = 1
+    // Readme: how many times the size that fits the pages are drawn at (fit width is often more).
+    get zoomFactor() {
+        return this.#scale / this.#fitPageScale
+    }
+    // Readme: whether the pages are bigger than the view, so it scrolls to show the rest of them.
+    get pans() {
+        return this.scrollWidth > this.clientWidth + 1 || this.scrollHeight > this.clientHeight + 1
     }
     // Readme: settles once what's on show is drawn, each page's canvas and text included.
     #rendered = Promise.resolve()
@@ -254,12 +284,15 @@ export class FixedLayout extends HTMLElement {
                 : this.#right.blank ? 'left' : side
             this.#render()
         }
+        // Readme: a new spread, zoomed, starts at the top of its pages.
+        this.scrollTop = 0
     }
     #goLeft() {
         if (this.#center || this.#left?.blank) return
         if (this.#portrait && this.#left?.element?.style?.display === 'none') {
             this.#side = 'left'
             this.#render()
+            this.scrollTop = 0 // Readme: as a new spread does
             this.#reportLocation('page')
             return true
         }
@@ -269,6 +302,7 @@ export class FixedLayout extends HTMLElement {
         if (this.#portrait && this.#right?.element?.style?.display === 'none') {
             this.#side = 'right'
             this.#render()
+            this.scrollTop = 0 // Readme: as a new spread does
             this.#reportLocation('page')
             return true
         }

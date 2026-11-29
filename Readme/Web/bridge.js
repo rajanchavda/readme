@@ -778,6 +778,11 @@ globalThis.readmeBridge = {
         return cell ? { text: cell.textContent, color: getComputedStyle(cell).color } : null
     },
     applyStyles: (css, columns, width) => enqueue(() => holdingPlace(() => setLayout(css, columns, width))),
+    // Zooms a book of fixed pages, for `capabilities.zoom`: 'in' or 'out' a step, 'fit-page',
+    // 'fit-width' or a multiple of fit page (renderers/fixed.js). Answers how many times fit page the
+    // pages are and whether they're bigger than the view, so the app lets it pan and turns without
+    // the curl. Flowing text doesn't zoom, and stays at fit.
+    setZoom: value => enqueue(async () => await renderer?.setZoom?.(value) ?? { factor: 1, pans: false }),
     // Called when Swift resizes the view. The page learns its new size a little later.
     resized: async width => {
         for (let i = 0; i < 20 && Math.abs(innerWidth - width) >= 1; i++)
