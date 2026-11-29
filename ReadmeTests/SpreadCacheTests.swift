@@ -32,6 +32,15 @@ enum ImageDiff {
         return Double(different) / Double(a.width * a.height)
     }
 
+    /// How bright the pixel a share `x` across and `y` down the image is, from 0 to 1.
+    static func brightness(_ image: CGImage, x: Double, y: Double) -> Double? {
+        guard let pixels = rgba(image) else { return nil }
+        let column = min(image.width - 1, Int(Double(image.width) * x))
+        let row = min(image.height - 1, Int(Double(image.height) * y))
+        let start = (row * image.width + column) * 4
+        return (Double(pixels[start]) + Double(pixels[start + 1]) + Double(pixels[start + 2])) / (3 * 255)
+    }
+
     private static func rgba(_ image: CGImage) -> [UInt8]? {
         var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
         let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
@@ -52,6 +61,9 @@ enum ImageDiff {
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(5))) struct SpreadCacheTests {
     static let landingTolerance = 0.002
+    /// A few lines on a mostly blank page: two of the fixture's PDF spreads differ in fewer pixels
+    /// than two spreads of text.
+    static let pdfChange = 0.001
 
     let window: NSWindow
     let view: BookWebView
@@ -112,6 +124,24 @@ enum ImageDiff {
             await cache.commit(.forward)
         }
         #expect(found, "The fixture should have a half-empty spread")
+    }
+
+    /// The curl's pictures of a PDF are the real spreads, drawn, never blank, the way and back, and in
+    /// a theme, which the offscreen view takes too (Phase 4).
+    @Test func aPDFsLandingsMatchTheirPreviews() async throws {
+        _ = try await view.open(fixture("pdf-book.pdf"), at: nil)
+        await cache.refresh(around: try #require(view.currentLocation))
+        let paper = try #require(cache.image(for: .next))
+        #expect(try #require(ImageDiff.brightness(paper, x: 0.25, y: 0.7)) > 0.9)
+        try await expectLanding(.forward, change: Self.pdfChange)
+        try await expectLanding(.forward, change: Self.pdfChange)
+        try await expectLanding(.backward, change: Self.pdfChange)
+        await view.applyStyles(css: "", columns: 2, theme: .night)
+        try await expectLanding(.forward, change: Self.pdfChange)
+        // Night really is on the pictures: a dark page, where paper's is white. A blank spot on the
+        // left-hand page, below its lines.
+        let night = try #require(cache.image(for: .current))
+        #expect(try #require(ImageDiff.brightness(night, x: 0.25, y: 0.7)) < 0.3)
     }
 
     @Test func noPreviousAtStart() async throws {
@@ -502,7 +532,7 @@ enum ImageDiff {
 
     /// Refreshes, turns, then compares the real page with the preview it was promised.
     private func expectLanding(
-        _ direction: TurnDirection, thenStaysPut: Bool = false,
+        _ direction: TurnDirection, thenStaysPut: Bool = false, change: Double = 0.01,
         sourceLocation: SourceLocation = #_sourceLocation
     ) async throws {
         let before = try #require(view.currentLocation, sourceLocation: sourceLocation)
@@ -518,7 +548,7 @@ enum ImageDiff {
         #expect(
             difference < Self.landingTolerance,
             "Landed page differs from its preview by \(difference)", sourceLocation: sourceLocation)
-        #expect(ImageDiff.fractionDifferent(leaving, landed) > 0.01, sourceLocation: sourceLocation)
+        #expect(ImageDiff.fractionDifferent(leaving, landed) > change, sourceLocation: sourceLocation)
 
         if thenStaysPut {
             // A page still settling would pass above and jump a moment later.
