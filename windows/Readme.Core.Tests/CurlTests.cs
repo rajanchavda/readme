@@ -494,12 +494,13 @@ public sealed class TurnCoordinatorTests
 {
     sealed record Setup(FakeView Book, SpreadCache<Pic> Cache, FakeCurl Curl, TurnCoordinator<Pic> Turns);
 
-    static async Task<Setup> Ready(int count = 20, int at = 5, bool reduceMotion = false, bool fill = true)
+    static async Task<Setup> Ready(int count = 20, int at = 5, bool reduceMotion = false, bool fill = true,
+        bool instant = false, TimeSpan? patience = null)
     {
         var book = new FakeView(count, at);
         var cache = new SpreadCache<Pic>(book, new FakeView(count, 0));
         var curl = new FakeCurl();
-        var turns = new TurnCoordinator<Pic>(book, cache, curl, () => reduceMotion);
+        var turns = new TurnCoordinator<Pic>(book, cache, curl, () => reduceMotion, patience, () => instant);
         if (fill)
         {
             await cache.RefreshAsync(book.CurrentLocation!);
@@ -530,6 +531,32 @@ public sealed class TurnCoordinatorTests
         Assert.IsFalse(s.Curl.IsShowing);
         CollectionAssert.AreEqual(new[] { "begin Forward", "play 0->1", "end" }, s.Curl.Log);
         Assert.IsFalse(s.Turns.IsTurning);
+    });
+
+    /// <summary>
+    /// A zoomed page turns with nothing over the book: no curl, no crossfade (whose pictures are of whole
+    /// pages at fit), and no wait for pictures.
+    /// </summary>
+    [TestMethod]
+    public void AnInstantTurnShowsNothingOverTheBook() => OneThread.Run(async () =>
+    {
+        var s = await Ready(reduceMotion: true, instant: true);
+        s.Turns.Turn(TurnDirection.Forward);
+        Assert.IsFalse(s.Curl.IsShowing);
+        await Quiet(s);
+        Assert.AreEqual(6, s.Book.Index);
+        CollectionAssert.AreEqual(Array.Empty<string>(), s.Curl.Log.Where(e => e != "snap").ToArray());
+    });
+
+    [TestMethod]
+    public void AnInstantTurnDoesNotWaitForPictures() => OneThread.Run(async () =>
+    {
+        var s = await Ready(fill: false, instant: true, patience: TimeSpan.FromSeconds(3));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        s.Turns.Turn(TurnDirection.Forward);
+        await Quiet(s);
+        Assert.AreEqual(6, s.Book.Index);
+        Assert.IsTrue(clock.Elapsed < TimeSpan.FromSeconds(1.5), $"took {clock.Elapsed}");
     });
 
     [TestMethod]

@@ -101,6 +101,9 @@ final class TurnCoordinator {
     private let cache: SpreadCache
     private let curl: CurlView
     private let reduceMotion: () -> Bool
+    /// Whether a turn just moves the book, with nothing over it and no wait for pictures: a zoomed
+    /// page, which the curl's and the crossfade's pictures, of whole pages at fit, don't show.
+    private let turnsInstantly: () -> Bool
     private let patience: Duration
     private let takeSnapshot: (WKSnapshotConfiguration, @escaping () -> Void) -> Void
 
@@ -133,6 +136,7 @@ final class TurnCoordinator {
     init(
         book: BookWebView, cache: SpreadCache, curl: CurlView,
         reduceMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion },
+        turnsInstantly: @escaping () -> Bool = { false },
         patience: Duration = TurnCoordinator.defaultPatience,
         takeSnapshot: ((WKSnapshotConfiguration, @escaping () -> Void) -> Void)? = nil
     ) {
@@ -140,6 +144,7 @@ final class TurnCoordinator {
         self.cache = cache
         self.curl = curl
         self.reduceMotion = reduceMotion
+        self.turnsInstantly = turnsInstantly
         self.patience = patience
         self.takeSnapshot = takeSnapshot ?? { [weak book] configuration, finished in
             guard let webView = book?.webView else { return finished() }
@@ -157,6 +162,13 @@ final class TurnCoordinator {
     func turn(_ direction: TurnDirection, isRepeat: Bool = false) {
         guard book.currentLocation != nil else { return }
         if isRepeat && (unlanded > 0 || waitingTurn != nil) { return }
+        if turnsInstantly() {
+            // Just the move, with nothing over the view and nothing to wait for.
+            finishEarlierTurns()
+            if unlanded == 0, isPastTheEnd(direction) { return }
+            _ = move(direction)
+            return
+        }
         finishEarlierTurns()
         if unlanded == 0, startOrDecline(direction) { return }
         waitingTurn = direction
@@ -202,7 +214,8 @@ final class TurnCoordinator {
     }
 
     private func startSwipe(_ direction: TurnDirection) {
-        guard book.currentLocation != nil else { return }
+        // A zoomed page pans under the fingers; it has no page to hold up.
+        guard book.currentLocation != nil, !turnsInstantly() else { return }
         finishEarlierTurns()
         var tracker = SwipeTracker(pageWidth: isSinglePage ? curl.bounds.width : curl.bounds.width / 2)
         tracker.began()

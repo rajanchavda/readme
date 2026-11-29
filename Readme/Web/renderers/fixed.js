@@ -10,9 +10,12 @@ const MAX_ZOOM = ZOOM_STEPS[ZOOM_STEPS.length - 1]
 const ZOOM_SLACK = 0.01
 
 // The `zoom` attribute for `value`: 'in' or 'out' a step from `factor`, 'fit-page', 'fit-width', or a
-// multiple of fit page, held to 100%–400%. 100% is fit page.
-const zoomAttribute = (value, factor) => {
+// multiple of fit page, held to 100%–400%. 100% is fit page. Zooming in from 400% or more (fit width
+// on a page much narrower than the view) leaves the attribute as it is, `current`, rather than
+// zooming out to 400%.
+const zoomAttribute = (value, factor, current) => {
     if (value === 'fit-page' || value === 'fit-width') return value
+    if (value === 'in' && factor >= MAX_ZOOM - ZOOM_SLACK) return current ?? String(MAX_ZOOM)
     const wanted = value === 'in' ? ZOOM_STEPS.find(step => step > factor + ZOOM_SLACK) ?? MAX_ZOOM
         : value === 'out' ? ZOOM_STEPS.findLast(step => step < factor - ZOOM_SLACK) ?? MIN_ZOOM
         : Number(value)
@@ -57,7 +60,7 @@ export const makeRenderer = view => {
         // page they are and whether they're now bigger than the view, so it pans.
         setZoom: async value => {
             const fxl = view.renderer
-            fxl.setAttribute('zoom', zoomAttribute(value, fxl.zoomFactor))
+            fxl.setAttribute('zoom', zoomAttribute(value, fxl.zoomFactor, fxl.getAttribute('zoom')))
             await fxl.rendered
             return { factor: fxl.zoomFactor, pans: fxl.pans }
         },

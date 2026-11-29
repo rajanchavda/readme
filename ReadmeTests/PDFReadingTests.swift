@@ -376,6 +376,18 @@ private func fixture(_ name: String) throws -> URL {
         #expect(shown.scrollHeight > shown.clientHeight)
     }
 
+    /// Fit width on a page much narrower than the view is past 400%. Zoom In never makes it smaller.
+    @Test func zoomInPastFourTimesStaysPut() async throws {
+        view.frame = NSRect(x: 0, y: 0, width: 3000, height: 700)
+        window.setContentSize(view.frame.size)
+        _ = try await open("pdf-book.pdf", columns: 1)
+        let wide = try #require(try await setZoom("fit-width"))
+        #expect(wide.factor > 4)
+        let after = try #require(try await setZoom("in"))
+        #expect(abs(after.factor - wide.factor) < 0.01)
+        #expect(try await setZoom("out")?.factor == 4)
+    }
+
     @Test func turningWhileZoomedKeepsTheZoomAndStartsAtTheTop() async throws {
         _ = try await open("pdf-book.pdf", columns: 1)
         _ = try await setZoom(2)

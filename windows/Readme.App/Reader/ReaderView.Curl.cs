@@ -38,9 +38,10 @@ public sealed partial class ReaderView
         _offscreen = new OffscreenSpreads(_offscreenBook);
         _visible = new VisibleSpreads(_book, SpreadLook);
         _cache = new SpreadCache<SpreadImage>(_visible, _offscreen);
-        // Past fit, the page changes with no curl: its pictures are of whole pages, and the reader sees
-        // only part of one.
-        _turns = new TurnCoordinator<SpreadImage>(_visible, _cache, _curl, () => !AnimationsOn || TurnsWithoutCurl);
+        // Past fit, the page just changes, with no curl or crossfade: their pictures are of whole pages,
+        // and the reader sees only part of one.
+        _turns = new TurnCoordinator<SpreadImage>(_visible, _cache, _curl, () => !AnimationsOn,
+            turnsInstantly: () => TurnsWithoutCurl);
         _turns.Moving += _ =>
         {
             if (_turnsInFlight++ == 0) TurnBegan();

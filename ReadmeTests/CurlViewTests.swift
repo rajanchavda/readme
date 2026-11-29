@@ -73,9 +73,11 @@ private func relativeRotation(of layer: CALayer) -> Double {
     }
 
     private func coordinator(
-        reduceMotion: Bool = false, patience: Duration = TurnCoordinator.defaultPatience
+        reduceMotion: Bool = false, instant: Bool = false, patience: Duration = TurnCoordinator.defaultPatience
     ) -> TurnCoordinator {
-        TurnCoordinator(book: view, cache: cache, curl: curl, reduceMotion: { reduceMotion }, patience: patience)
+        TurnCoordinator(
+            book: view, cache: cache, curl: curl, reduceMotion: { reduceMotion }, turnsInstantly: { instant },
+            patience: patience)
     }
 
     /// Where `count` forward turns should end up, found by walking in a second view.
@@ -571,6 +573,33 @@ private func relativeRotation(of layer: CALayer) -> Double {
         try await waitUntilDone(turns)
         #expect(view.currentLocation?.cfi != start.cfi)
         #expect(!curl.isShowing)
+    }
+
+    /// A zoomed page turns with nothing over the view: no curl and no crossfade, whose pictures are of
+    /// whole pages at fit, and no wait for them either.
+    @Test func anInstantTurnShowsNothingOverTheBook() async throws {
+        let start = try await view.open(fixture("long.epub"), at: nil)
+        await cache.refresh(around: start)
+        let turns = coordinator(reduceMotion: true, instant: true)
+        turns.turn(.forward)
+        #expect(!curl.isShowing)
+        #expect(!curl.isCrossfading)
+        try await waitUntilDone(turns)
+        #expect(view.currentLocation?.cfi != start.cfi)
+        #expect(!curl.isShowing)
+
+    }
+
+    /// With no pictures yet, an instant turn doesn't wait out its patience for them.
+    @Test func anInstantTurnDoesNotWaitForPictures() async throws {
+        let start = try await view.open(fixture("long.epub"), at: nil)
+        let turns = coordinator(instant: true, patience: .seconds(3))
+        let pressed = ContinuousClock.now
+        turns.turn(.forward)
+        #expect(!curl.isShowing)
+        try await waitUntilDone(turns)
+        #expect(view.currentLocation?.cfi != start.cfi)
+        #expect(ContinuousClock.now - pressed < .milliseconds(1500))
     }
 
     // MARK: Turning

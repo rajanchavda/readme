@@ -542,8 +542,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         // On the pages, under the turning one.
         desk.addSubview(ribbon, positioned: .below, relativeTo: curl)
         let cache = SpreadCache(visible: book)
-        let turns = TurnCoordinator(book: book, cache: cache, curl: curl, reduceMotion: { [weak self] in
-            NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || self?.turnsWithoutCurl == true
+        let turns = TurnCoordinator(book: book, cache: cache, curl: curl, turnsInstantly: { [weak self] in
+            self?.turnsWithoutCurl == true
         })
         zooming?.cancel()
         zooming = nil

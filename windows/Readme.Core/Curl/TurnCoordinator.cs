@@ -100,6 +100,11 @@ public sealed class TurnCoordinator<TImage> where TImage : class
     readonly SpreadCache<TImage> _cache;
     readonly ICurl<TImage> _curl;
     readonly Func<bool> _reduceMotion;
+    /// <summary>
+    /// Whether a turn just moves the book, with nothing over it and no wait for pictures: a zoomed page,
+    /// which the curl's and the crossfade's pictures, of whole pages at fit, don't show.
+    /// </summary>
+    readonly Func<bool> _turnsInstantly;
     readonly TimeSpan _patience;
 
     /// <summary>Moves of the book that haven't finished settling.</summary>
@@ -122,8 +127,10 @@ public sealed class TurnCoordinator<TImage> where TImage : class
     int _linksLanding;
     readonly List<TaskCompletionSource> _linkWaiters = [];
 
-    public TurnCoordinator(ITurnBook book, SpreadCache<TImage> cache, ICurl<TImage> curl, Func<bool> reduceMotion, TimeSpan? patience = null)
+    public TurnCoordinator(ITurnBook book, SpreadCache<TImage> cache, ICurl<TImage> curl, Func<bool> reduceMotion, TimeSpan? patience = null,
+        Func<bool>? turnsInstantly = null)
     {
+        _turnsInstantly = turnsInstantly ?? (() => false);
         _book = book;
         _cache = cache;
         _curl = curl;
@@ -153,6 +160,14 @@ public sealed class TurnCoordinator<TImage> where TImage : class
     {
         if (_book.CurrentLocation == null) return;
         if (isRepeat && (_unlanded > 0 || _waitingTurn != null)) return;
+        if (_turnsInstantly())
+        {
+            // Just the move, with nothing over the view and nothing to wait for.
+            FinishEarlierTurns();
+            if (_unlanded == 0 && IsPastTheEnd(direction)) return;
+            Move(direction);
+            return;
+        }
         FinishEarlierTurns();
         if (_unlanded == 0 && StartOrDecline(direction)) return;
         Wait(direction, _patience);
@@ -213,7 +228,8 @@ public sealed class TurnCoordinator<TImage> where TImage : class
 
     void StartSwipe(TurnDirection direction)
     {
-        if (_book.CurrentLocation == null) return;
+        // A zoomed page pans under the fingers; it has no page to hold up.
+        if (_book.CurrentLocation == null || _turnsInstantly()) return;
         FinishEarlierTurns();
         var tracker = new SwipeTracker(IsSinglePage ? _curl.Width : _curl.Width / 2);
         tracker.Began();
