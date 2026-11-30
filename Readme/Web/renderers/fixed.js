@@ -34,6 +34,13 @@ const THEME_FILTERS = Object.freeze({
 })
 // The ink of a page under the night filter: black inverted to 92%. The page number is drawn in it.
 const NIGHT_INK = 'rgb(235, 235, 235)'
+// The spine's shadow colour in each theme, as the apps have it (ReadingCSS.swift, ReadingCss.cs), for
+// the one a zoomed spread draws on its pages' inner edges (foliate/fixed-layout.js).
+export const SPINE_COLORS = Object.freeze({
+    paper: 'rgba(70, 50, 25, 0.32)',
+    sepia: 'rgba(80, 50, 15, 0.36)',
+    night: 'rgba(0, 0, 0, 0.45)',
+})
 const themeStyle = document.createElement('style')
 document.head.append(themeStyle)
 
@@ -66,11 +73,33 @@ export const makeRenderer = view => {
         },
         // Whether the pages are bigger than the view now, so it scrolls to show the rest of them.
         get pans() { return !!view.renderer?.pans },
+        // Where the fold falls between two zoomed pages drawing their own spine, and the part of the
+        // view they cover, in pixels from the view's top left, so the app can turn the page over it.
+        // The fold can be panned past either side of the view. Null with one page on show, or at fit
+        // page, when the app's own spine is shown.
+        spreadOnShow: () => {
+            const pages = (view.renderer?.getContents?.() ?? [])
+                .map(({ doc }) => doc.defaultView?.frameElement?.parentElement)
+                .filter(holder => {
+                    const crease = holder?.querySelector('[part=crease]')
+                    return crease && getComputedStyle(crease).display !== 'none'
+                })
+            if (pages.length !== 2) return null
+            const [left, right] = pages.map(holder => holder.getBoundingClientRect())
+                .sort((a, b) => a.left - b.left)
+            const fold = (left.right + right.left) / 2
+            const x = Math.max(0, left.left), maxX = Math.min(innerWidth, right.right)
+            const y = Math.max(0, Math.min(left.top, right.top))
+            const maxY = Math.min(innerHeight, Math.max(left.bottom, right.bottom))
+            if (maxX - x < 1 || maxY - y < 1) return null
+            return { fold, x, y, width: maxX - x, height: maxY - y }
+        },
         // 'paper', 'sepia' or 'night'. See THEME_FILTERS.
         setTheme: name => {
             theme = Object.hasOwn(THEME_FILTERS, name) ? name : 'paper'
             const filter = THEME_FILTERS[theme]
-            themeStyle.textContent = filter ? `foliate-view::part(filter) { filter: ${filter}; }` : ''
+            themeStyle.textContent = `foliate-view { --readme-spine: ${SPINE_COLORS[theme]}; }`
+                + (filter ? ` foliate-view::part(filter) { filter: ${filter}; }` : '')
         },
         // The colour of the ink on the page as shown, for what's drawn beside it, or null for the page's
         // own (bridge.js then reads it from the page).

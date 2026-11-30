@@ -388,7 +388,7 @@ private func fixture(_ name: String) throws -> URL {
         #expect(try await setZoom("out")?.factor == 4)
     }
 
-    @Test func turningWhileZoomedKeepsTheZoomAndStartsAtTheTop() async throws {
+    @Test func turningWhileZoomedKeepsTheZoomAndThePlaceOnThePage() async throws {
         _ = try await open("pdf-book.pdf", columns: 1)
         _ = try await setZoom(2)
         let before = try #require(try await pan(y: "200"))
@@ -397,8 +397,126 @@ private func fixture(_ name: String) throws -> URL {
         #expect(location?.page == 2)
         let after = try #require(try await pan(x: "keep", y: "keep"))
         #expect(abs(after.width - before.width) < 1)
-        #expect(after.scrollTop == 0)
+        #expect(after.scrollTop == before.scrollTop)
         #expect(try await sheetsShown() == [2])
+    }
+
+    /// The spine's shadow each page on show draws on its own edge: whether it shows, which edge it's
+    /// on, and the colour it's drawn in.
+    private struct Crease: Decodable {
+        var shown: Bool
+        var edge: String
+        var color: String
+    }
+
+    private func creases() async throws -> [Crease] {
+        try await view.call("""
+            const fxl = document.querySelector('foliate-view').renderer
+            await fxl.rendered
+            return fxl.getContents().map(({ doc }) => {
+                const holder = doc.defaultView.frameElement.parentElement
+                const crease = holder.querySelector('[part=crease]')
+                if (!crease) return { shown: false, edge: 'none', color: '' }
+                const box = crease.getBoundingClientRect(), page = holder.getBoundingClientRect()
+                const style = getComputedStyle(crease)
+                return {
+                    shown: style.display !== 'none' && box.width > 0,
+                    edge: Math.abs(box.left - page.left) < 1 ? 'left' : Math.abs(box.right - page.right) < 1 ? 'right' : 'middle',
+                    color: style.getPropertyValue('--readme-spine').trim(),
+                }
+            })
+            """, as: [Crease].self) ?? []
+    }
+
+    /// The app's spine shadow stays put while zoomed pages pan, so it's hidden then, and the pages
+    /// draw it on their own inner edges, where it pans with them.
+    @Test func zoomedSpreadsDrawTheSpineOnTheirInnerEdges() async throws {
+        _ = try await open("pdf-book.pdf")
+        _ = await view.next()
+        #expect(try await sheetsShown() == [2, 3])
+        #expect(try await creases().map(\.shown) == [false, false])
+        _ = try await setZoom("fit-width")
+        let wide = try await creases()
+        #expect(wide.map(\.shown) == [true, true])
+        #expect(wide.map(\.edge) == ["right", "left"])
+        _ = try await setZoom(2)
+        #expect(try await creases().map(\.shown) == [true, true])
+        _ = try await setZoom("fit-page")
+        #expect(try await creases().map(\.shown) == [false, false])
+    }
+
+    /// A zoomed turn is hinged at the fold, so the app asks where it falls in the view and how much
+    /// of the view the two pages cover. Nothing when the fold isn't on show.
+    @Test func aZoomedSpreadSaysWhereItsFoldIs() async throws {
+        _ = try await open("pdf-book.pdf")
+        _ = await view.next()
+        #expect(try await view.spreadOnShow() == nil)
+        _ = try await setZoom("fit-width")
+        let spread = try #require(try await view.spreadOnShow())
+        #expect(spread.isFoldOnShow)
+        #expect(abs(spread.fold - view.bounds.width / 2) < 2)
+        #expect(spread.frame.minX < 2 && spread.frame.maxX > view.bounds.width - 2)
+        #expect(spread.frame.minY >= 0 && spread.frame.maxY <= view.bounds.height)
+        #expect(spread.frame.height > view.bounds.height / 2)
+        // Panned right until the fold has gone off the left of the view.
+        _ = try await setZoom(4)
+        _ = try await pan(x: "end")
+        let panned = try #require(try await view.spreadOnShow())
+        #expect(!panned.isFoldOnShow)
+        #expect(panned.fold < 0)
+    }
+
+    /// Panned over zoomed pages, a turn keeps the reader where they were on them, across and down, so
+    /// the new spread lies just where the one the page turned over did.
+    @Test func aZoomedTurnKeepsThePan() async throws {
+        _ = try await open("pdf-book.pdf")
+        _ = await view.next()
+        _ = try await setZoom(2)
+        struct Scroll: Decodable { var left, top: Double }
+        let read = """
+            const fxl = document.querySelector('foliate-view').renderer
+            await fxl.rendered
+            return { left: fxl.scrollLeft, top: fxl.scrollTop }
+            """
+        _ = try await view.call("""
+            const fxl = document.querySelector('foliate-view').renderer
+            fxl.scrollLeft = 300
+            fxl.scrollTop = 200
+            return true
+            """, as: Bool.self)
+        let before = try #require(try await view.call(read, as: Scroll.self))
+        #expect(before.left == 300)
+        _ = await view.next()
+        let after = try #require(try await view.call(read, as: Scroll.self))
+        #expect(after.left == 300)
+        #expect(after.top == 200)
+    }
+
+    @Test func onePageAtATimeHasNoFoldToTurnOn() async throws {
+        _ = try await open("pdf-book.pdf", columns: 1)
+        _ = try await setZoom("fit-width")
+        #expect(try await view.spreadOnShow() == nil)
+    }
+
+    @Test func onePageAtATimeHasNoSpine() async throws {
+        _ = try await open("pdf-book.pdf", columns: 1)
+        _ = try await setZoom("fit-width")
+        #expect(try await creases().map(\.shown) == [false])
+    }
+
+    @Test(arguments: [Theme.paper, .sepia, .night])
+    func theSpineOnZoomedPagesIsTheThemes(theme: Theme) async throws {
+        _ = try await open("pdf-book.pdf", theme: theme)
+        _ = await view.next()
+        _ = try await setZoom("fit-width")
+        let spine = ReadingCSS.colors(theme).spine.usingColorSpace(.sRGB)!
+        let expected = [spine.redComponent, spine.greenComponent, spine.blueComponent].map { Double(($0 * 255).rounded()) }
+            + [Double(spine.alphaComponent)]
+        for crease in try await creases() {
+            let parts = crease.color.split(whereSeparator: { !"0123456789.".contains($0) }).compactMap { Double($0) }
+            #expect(parts.count == 4)
+            #expect(zip(parts, expected).allSatisfy { abs($0 - $1) < 0.01 }, "\(crease.color) for \(theme)")
+        }
     }
 
     // MARK: Themes and the drawing's size (Phase 4.3)

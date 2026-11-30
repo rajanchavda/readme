@@ -156,7 +156,10 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     private var restyling: Task<Void, Never>?
     /// How the open book's pages are zoomed. Only a book of fixed pages zooms; each book opens at fit.
     private(set) var zoom = PageZoom.fit {
-        didSet { toolbarModel.zoom = zoom }
+        didSet {
+            toolbarModel.zoom = zoom
+            showOrHideSpine()
+        }
     }
     /// The zoom under way, which `placesKept` waits for.
     private var zooming: Task<Void, Never>?
@@ -165,9 +168,9 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     /// A zoomed book of fixed pages has the whole desk to pan in, rather than its pages' own shape,
     /// which would leave fit width the same as fit page.
     private var fillsDesk: Bool { pageAspect != nil && (isFitWidth || zoom.isPastFit) }
-    /// Past fit, the page changes with no curl: the curl's pictures are of whole pages, and the
-    /// reader sees only part of one.
-    var turnsWithoutCurl: Bool { zoom.pans }
+    /// Past fit, a press turns the view as one sheet, from pictures of it as shown, as the cache's
+    /// are of whole pages and the reader sees only part of one; a swipe pans rather than turns.
+    var turnsAsOneSheet: Bool { zoom.pans }
     private var restyleWanted = false
     private var restyleAnimated = false
     /// Where the queued restyle goes back to, captured before the change it's for began.
@@ -542,8 +545,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         // On the pages, under the turning one.
         desk.addSubview(ribbon, positioned: .below, relativeTo: curl)
         let cache = SpreadCache(visible: book)
-        let turns = TurnCoordinator(book: book, cache: cache, curl: curl, turnsInstantly: { [weak self] in
-            self?.turnsWithoutCurl == true
+        let turns = TurnCoordinator(book: book, cache: cache, curl: curl, isZoomed: { [weak self] in
+            self?.turnsAsOneSheet == true
         })
         zooming?.cancel()
         zooming = nil
@@ -1750,6 +1753,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     var layoutColumns: Int { layout.columns }
     /// Where the book lies on the desk. For tests.
     var bookFrameRect: CGRect { layout.frame }
+    /// Whether the app's own spine is drawn down the middle of the book. For tests.
+    var isSpineShown: Bool { !spine.isHidden }
     var isShowingContents: Bool { isContentsShown }
     var isShowingPageField: Bool { isPageFieldShown }
     var isShowingHighlights: Bool { isHighlightsShown }
@@ -1909,6 +1914,13 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    /// A zoomed book's pages pan and draw their own fold, which pans with them; the spine would stay
+    /// put. Zooming can leave the book's frame as it was (a spread that already fills the desk's
+    /// width), so this follows the zoom as well as the layout.
+    private func showOrHideSpine() {
+        spine.isHidden = layout.columns != 2 || fillsDesk || (session == nil && placeholderBookID == nil)
+    }
+
     /// Puts the book, its curl and the spine where the layout says, at once.
     private func placeViews() {
         CATransaction.begin()
@@ -1920,8 +1932,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         }
         spine.frame = layout.frame
         ribbon.frame = MarkerRibbon.frame(in: layout.frame)
-        // A zoomed book's pages pan, and the spine would stay put as they did.
-        spine.isHidden = layout.columns != 2 || fillsDesk || (session == nil && placeholderBookID == nil)
+        showOrHideSpine()
         placeholder.frame = layout.frame
         if isContentsShown {
             contents.frame = contentsFrame(shown: true)

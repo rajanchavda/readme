@@ -701,8 +701,8 @@ public sealed partial class ReaderView
     /// </summary>
     bool FillsDesk => _pageAspect != null && (_isFitWidth || _zoom.IsPastFit);
 
-    /// <summary>Past fit, the page changes with no curl, and the wheel pans it rather than turning.</summary>
-    internal bool TurnsWithoutCurl => _zoom.Pans;
+    /// <summary>Past fit, a press turns the view as one sheet, and the wheel pans it rather than turning.</summary>
+    internal bool TurnsAsOneSheet => _zoom.Pans;
     internal PageZoom ZoomForChecks => _zoom;
     internal Task ZoomingForChecks => _zooming;
 

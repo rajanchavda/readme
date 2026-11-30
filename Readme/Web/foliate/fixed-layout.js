@@ -29,6 +29,11 @@ const getViewport = (doc, viewport) => {
     return { width: 1000, height: 2000 }
 }
 
+// Readme: the spine's shadow, as the app draws it (SpineShadow.swift): 32 points into each page, its
+// colour's share at each stop, from the page side (0%) to the spine (100%).
+const CREASE_REACH = 32
+const CREASE_FALLOFF = [[0, 0], [37.5, 14], [62.5, 32], [81.25, 50], [100, 68]]
+
 export class FixedLayout extends HTMLElement {
     static observedAttributes = ['zoom']
     #root = this.attachShadow({ mode: 'closed' })
@@ -127,6 +132,16 @@ export class FixedLayout extends HTMLElement {
                 })
                 element.append(foot)
                 frame.foot = foot
+                // Readme: the spine's shadow on this page's inner edge, for when the pages are
+                // zoomed and pan, and the app's own shadow, which stays put, is hidden (#render).
+                const crease = document.createElement('div')
+                crease.setAttribute('part', 'crease')
+                Object.assign(crease.style, {
+                    position: 'absolute', top: '0', bottom: '0', width: `${CREASE_REACH}px`,
+                    pointerEvents: 'none', display: 'none',
+                })
+                element.append(crease)
+                frame.crease = crease
                 resolve(frame)
             }, { once: true })
             iframe.src = src
@@ -220,6 +235,22 @@ export class FixedLayout extends HTMLElement {
             element.style.marginLeft = element === shown[0] ? 'auto' : '0'
             element.style.marginRight = element === shown[shown.length - 1] ? 'auto' : '0'
         }
+        // Readme: two pages side by side, zoomed past fit page (fit width included), draw the
+        // spine's shadow on their inner edges, so it pans with them.
+        const creased = !this.#center && !portrait && this.#zoom !== undefined && this.#zoom !== 'fit-page'
+            && !(typeof this.#zoom === 'number' && !(this.#zoom > 1))
+        for (const [frame, towards] of [[this.#left, 'right'], [this.#right, 'left']]) {
+            const crease = frame?.crease
+            if (!crease) continue
+            Object.assign(crease.style, {
+                display: creased ? 'block' : 'none',
+                left: towards === 'left' ? '0' : 'auto',
+                right: towards === 'right' ? '0' : 'auto',
+                background: `linear-gradient(to ${towards}, ${CREASE_FALLOFF
+                    .map(([at, share]) => `color-mix(in srgb, var(--readme-spine, transparent) ${share}%, transparent) ${at}%`)
+                    .join(', ')})`,
+            })
+        }
         this.#rendered = Promise.allSettled(drawings).then(() => {})
     }
     // Readme: the scale the pages are drawn at, and the one that fits them, for `zoomFactor`.
@@ -278,6 +309,8 @@ export class FixedLayout extends HTMLElement {
         await this.goToSpread(index, side, 'anchor')
     }
     async #showSpread({ left, right, center, side }) {
+        // Readme: emptied, the view can't scroll, which loses where on zoomed pages it was.
+        const { scrollLeft: across, scrollTop: down } = this
         this.#root.replaceChildren()
         this.#left = null
         this.#right = null
@@ -293,15 +326,17 @@ export class FixedLayout extends HTMLElement {
                 : this.#right.blank ? 'left' : side
             this.#render()
         }
-        // Readme: a new spread, zoomed, starts at the top of its pages.
-        this.scrollTop = 0
+        // Readme: a new spread, zoomed, is shown where the last one was on its pages, so the reader
+        // stays put and the fold a page turned over is where the new spread's is.
+        this.scrollTop = down
+        this.scrollLeft = across
     }
     #goLeft() {
         if (this.#center || this.#left?.blank) return
         if (this.#portrait && this.#left?.element?.style?.display === 'none') {
             this.#side = 'left'
             this.#render()
-            this.scrollTop = 0 // Readme: as a new spread does
+            // Readme: kept where it was on the page, as a new spread is.
             this.#reportLocation('page')
             return true
         }
@@ -311,7 +346,7 @@ export class FixedLayout extends HTMLElement {
         if (this.#portrait && this.#right?.element?.style?.display === 'none') {
             this.#side = 'right'
             this.#render()
-            this.scrollTop = 0 // Readme: as a new spread does
+            // Readme: kept where it was on the page, as a new spread is.
             this.#reportLocation('page')
             return true
         }

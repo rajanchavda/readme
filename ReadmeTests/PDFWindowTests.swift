@@ -119,18 +119,39 @@ private func fixture(_ name: String) throws -> URL {
         #expect(reader.zoom.pans)
     }
 
-    /// Past fit, a turn changes the page at once with no curl, a swipe pans rather than turns, and
-    /// the next book opens at fit again.
-    @Test func aZoomedPDFTurnsWithoutTheCurlAndPans() async throws {
+    /// Zoomed, the pages draw their own fold, which pans with them, so the app's spine goes: even in
+    /// a window the spread already fills the width of, where zooming leaves the book's frame as it was.
+    @Test func zoomingHidesTheSpineWhenTheFrameStaysPut() async throws {
+        let reader = reader(width: 1000, height: 900)
+        defer { reader.window?.close() }
+        await reader.open(try fixture("pdf-book.pdf"), at: nil)
+        await reader.settled()
+        #expect(reader.layoutColumns == 2)
+        #expect(reader.isSpineShown)
+        let fit = reader.bookFrameRect
+        reader.perform(.biggerText)
+        await reader.placesKept()
+        #expect(reader.zoom.pans)
+        #expect(reader.bookFrameRect == fit)
+        #expect(!reader.isSpineShown)
+        reader.perform(.fitPage)
+        await reader.placesKept()
+        #expect(reader.zoom == .fit)
+        #expect(reader.isSpineShown)
+    }
+
+    /// Past fit, a press turns the view as one sheet, a swipe pans rather than turns, and the next
+    /// book opens at fit again.
+    @Test func aZoomedPDFTurnsAsOneSheetAndPans() async throws {
         let reader = reader(width: 800, height: 1000)
         defer { reader.window?.close() }
         await reader.open(try fixture("pdf-book.pdf"), at: nil)
         await reader.settled()
-        #expect(!reader.turnsWithoutCurl)
+        #expect(!reader.turnsAsOneSheet)
         #expect(reader.scrollRoute(isOurWindow: true, hasSheet: false, contents: .closed) == .desk)
         reader.perform(.biggerText)
         await reader.placesKept()
-        #expect(reader.turnsWithoutCurl)
+        #expect(reader.turnsAsOneSheet)
         #expect(reader.scrollRoute(isOurWindow: true, hasSheet: false, contents: .closed) == .passOn)
         #expect(try await turn(reader, .forward) == 2)
         #expect(reader.zoom.factor == 1.25)
@@ -138,7 +159,7 @@ private func fixture(_ name: String) throws -> URL {
         await reader.open(try fixture("pdf-short.pdf"), at: nil)
         await reader.settled()
         #expect(reader.zoom == .fit)
-        #expect(!reader.turnsWithoutCurl)
+        #expect(!reader.turnsAsOneSheet)
     }
 
     @Test func aReflowableBookDoesNotZoom() async throws {

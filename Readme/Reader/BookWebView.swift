@@ -528,6 +528,21 @@ final class BookWebView: NSView {
         }
     }
 
+    /// A zoomed two-page spread's fold, as the page draws it, and the part of the view its pages cover,
+    /// in points from the view's top left. The fold can be panned out of view, past either side.
+    struct SpreadOnShow: Decodable, Equatable, Sendable {
+        var fold: CGFloat
+        var x, y, width, height: CGFloat
+        var frame: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+        var isFoldOnShow: Bool { fold - x >= 1 && x + width - fold >= 1 }
+    }
+
+    /// The spread on show, for a turn hinged at its fold, or nil with one page on show or at fit page.
+    func spreadOnShow() async throws -> SpreadOnShow? {
+        guard isOpen else { return nil }
+        return try await call("return readmeBridge.spreadOnShow()", as: SpreadOnShow.self)
+    }
+
     /// Where the reader is, as the page holds it across layout changes: the place last gone to, or
     /// the start of where a turn landed. A book opened at a place it couldn't find has where it opened.
     func place() async -> String? {

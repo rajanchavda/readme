@@ -76,7 +76,7 @@ private func relativeRotation(of layer: CALayer) -> Double {
         reduceMotion: Bool = false, instant: Bool = false, patience: Duration = TurnCoordinator.defaultPatience
     ) -> TurnCoordinator {
         TurnCoordinator(
-            book: view, cache: cache, curl: curl, reduceMotion: { reduceMotion }, turnsInstantly: { instant },
+            book: view, cache: cache, curl: curl, reduceMotion: { reduceMotion }, isZoomed: { instant },
             patience: patience)
     }
 
@@ -138,6 +138,48 @@ private func relativeRotation(of layer: CALayer) -> Double {
             #expect(strip.anchorPoint == CGPoint(x: 0, y: 0.5))
             #expect(abs(strip.position.x - (index == 0 ? 500 : width)) < 0.001)
         }
+    }
+
+    /// Zoomed, the fold can be anywhere in the view, and the spread run off it: the turn is hinged
+    /// there, laid over the part of the view the spread covers, and cut off at the view's edges.
+    @Test func aSpreadCanBeHingedWhereverItsFoldFalls() throws {
+        let half = try spread(width: 1200, left: red, right: red)
+        let area = CGRect(x: -200, y: 50, width: 1200, height: 600)
+        curl.begin(.forward, front: half, back: half, beneathLeft: half, beneathRight: half, spread: area)
+        #expect(curl.beneathLayers.left?.frame == CGRect(x: -200, y: 50, width: 600, height: 600))
+        #expect(curl.beneathLayers.right?.frame == CGRect(x: 400, y: 50, width: 600, height: 600))
+        #expect(curl.stageLayer?.frame == area)
+        #expect(abs((curl.stripLayers.first?.position.x ?? 0) - 600) < 0.001)
+        #expect(curl.castLayer?.frame == area)
+        #expect(curl.layer?.masksToBounds == true)
+        // The pictures have the fold's shadow in them already.
+        #expect(curl.spineLayers.isEmpty)
+        curl.end()
+        #expect(curl.layer?.masksToBounds == false)
+    }
+
+    /// A zoomed turn's pictures are new and large, and can reach the screen a frame or two after the
+    /// still picture covering the view is let go. That picture stays under them until the curl comes
+    /// off, so what shows meanwhile is the page being left, never the new one beneath the curl.
+    @Test(arguments: [true, false])
+    func aHeldPictureStaysUnderTheTurnThatReplacesIt(asSpread: Bool) throws {
+        let still = try spread(width: 1200, left: red, right: red)
+        curl.hold(still)
+        let held = try #require(curl.heldLayer)
+        let half = try spread(width: 1200, left: red, right: red)
+        if asSpread {
+            curl.begin(.forward, front: half, back: half, beneathLeft: half, beneathRight: half,
+                spread: CGRect(x: -200, y: 50, width: 1200, height: 600))
+        } else {
+            curl.beginPage(.forward, front: half, beneath: half, blank: CGColor(gray: 1, alpha: 1))
+        }
+        #expect(curl.heldLayer === held)
+        #expect(held.superlayer === curl.layer)
+        #expect(curl.layer?.sublayers?.first === held)
+        #expect(held.frame == curl.bounds)
+        curl.end()
+        #expect(curl.heldLayer == nil)
+        #expect(held.superlayer == nil)
     }
 
     /// Together the faces show the whole bitmap in order. The back runs the other way along the chain.
@@ -575,31 +617,197 @@ private func relativeRotation(of layer: CALayer) -> Double {
         #expect(!curl.isShowing)
     }
 
-    /// A zoomed page turns with nothing over the view: no curl and no crossfade, whose pictures are of
-    /// whole pages at fit, and no wait for them either.
-    @Test func anInstantTurnShowsNothingOverTheBook() async throws {
+    /// Waits for the curl to start playing, or gives up after two seconds.
+    private func curlPlays() async throws -> Bool {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !curl.isPlaying && !curl.isCrossfading {
+            guard ContinuousClock.now < deadline else { return false }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        return true
+    }
+
+    /// A zoomed page's neighbours aren't in the cache's pictures, which are of whole pages at fit. A
+    /// press turns it as one sheet across the view, from a picture of the view before the move and
+    /// one after, whatever the columns: the spine may well be out of view.
+    @Test func aZoomedTurnCurlsOneSheetFromTheViewAsShown() async throws {
         let start = try await view.open(fixture("long.epub"), at: nil)
         await cache.refresh(around: start)
-        let turns = coordinator(reduceMotion: true, instant: true)
+        let turns = coordinator(instant: true)
         turns.turn(.forward)
-        #expect(!curl.isShowing)
-        #expect(!curl.isCrossfading)
+        #expect(turns.isTurning)
+        #expect(try await curlPlays())
+        #expect(curl.isSinglePage)
+        #expect(curl.stripLayers.count == CurlPose.strips)
         try await waitUntilDone(turns)
         #expect(view.currentLocation?.cfi != start.cfi)
         #expect(!curl.isShowing)
-
     }
 
-    /// With no pictures yet, an instant turn doesn't wait out its patience for them.
-    @Test func anInstantTurnDoesNotWaitForPictures() async throws {
+    /// With the fold of a zoomed spread on show, a press turns the page over it, as at fit, rather
+    /// than the whole view as one sheet.
+    @Test(arguments: [TurnDirection.forward, .backward])
+    func aZoomedSpreadTurnsItsPageOverTheFold(direction: TurnDirection) async throws {
+        await view.applyStyles(css: "", columns: 2, theme: .paper)
+        _ = try await view.open(fixture("pdf-book.pdf"), at: nil)
+        _ = await view.next()
+        if direction == .backward { _ = await view.next() }
+        _ = try await view.call("await readmeBridge.setZoom('fit-width'); return true", as: Bool.self)
+        let start = view.currentLocation?.cfi
+        let turns = coordinator(instant: true)
+        turns.turn(direction)
+        #expect(try await curlPlays())
+        #expect(!curl.isSinglePage)
+        #expect(curl.stripLayers.count == CurlPose.strips)
+        let stage = try #require(curl.stageLayer?.frame)
+        #expect(abs(stage.midX - curl.bounds.width / 2) < 2)
+        try await waitUntilDone(turns)
+        #expect(view.currentLocation?.cfi != start)
+        #expect(!curl.isShowing)
+    }
+
+    /// Panned across the pages, the fold is wherever the reader left it, and a new spread starts at its
+    /// top left, with its fold somewhere else: the page still turns over the fold the reader sees.
+    @Test func aPannedSpreadTurnsItsPageOverTheFoldWhereItIs() async throws {
+        await view.applyStyles(css: "", columns: 2, theme: .paper)
+        _ = try await view.open(fixture("pdf-book.pdf"), at: nil)
+        _ = await view.next()
+        let fold = try await view.call("""
+            await readmeBridge.setZoom(2)
+            const fxl = document.querySelector('foliate-view').renderer
+            fxl.scrollLeft = 600
+            fxl.scrollTop = 200
+            await new Promise(resolve => setTimeout(resolve, 50))
+            return readmeBridge.spreadOnShow().fold
+            """, as: Double.self)
+        let seen = try #require(fold)
+        #expect(seen > 100 && seen < 900)
+        let start = try #require(try await view.spreadOnShow())
+        let turns = coordinator(instant: true)
+        turns.turn(.forward)
+        #expect(try await curlPlays())
+        #expect(!curl.isSinglePage)
+        let stage = try #require(curl.stageLayer?.frame)
+        #expect(abs(stage.midX - seen) < 2)
+        try await waitUntilDone(turns)
+        #expect(!curl.isShowing)
+        // Nothing jumps as the curl comes off: the new spread lies where the old one did, so the
+        // pictures the page turned over are what the view shows.
+        let landed = try #require(try await view.spreadOnShow())
+        #expect(abs(landed.fold - seen) < 1)
+        #expect(abs(landed.y - start.y) < 1 && abs(landed.height - start.height) < 1)
+        #expect(Self.turnAreasMatch(start, landed))
+    }
+
+    private static func turnAreasMatch(_ a: BookWebView.SpreadOnShow, _ b: BookWebView.SpreadOnShow) -> Bool {
+        guard let areas = TurnCoordinator.turnAreas(a, b, scale: 2) else { return false }
+        return abs(areas.current.minX - areas.target.minX) < 1 && abs(areas.current.minY - areas.target.minY) < 1
+    }
+
+    /// The turn's pictures are cut from the view's own and laid back over it. Cut between pixels, the
+    /// page would be redrawn blurred and shifted, and shimmer as the turn starts and ends.
+    @Test(arguments: [1.0, 2.0])
+    func aZoomedTurnIsCutOnWholePixels(scale: Double) throws {
+        let before = BookWebView.SpreadOnShow(fold: 499.3, x: 0, y: 10.25, width: 1000, height: 689.75)
+        let after = BookWebView.SpreadOnShow(fold: 499.3, x: 0.4, y: 10.25, width: 999.6, height: 689.75)
+        let areas = try #require(TurnCoordinator.turnAreas(before, after, scale: scale))
+        for area in [areas.current, areas.target] {
+            for edge in [area.minX, area.minY, area.width, area.height] {
+                #expect(abs(edge * scale - (edge * scale).rounded()) < 0.0001)
+            }
+            // Still covers the pages, and is hinged at the fold, to the pixel.
+            #expect(area.minX <= 0 && area.maxX >= 1000)
+            #expect(area.minY <= 10.25 && area.maxY >= 700)
+            #expect(abs(area.midX - 499.3) <= 0.5 / scale)
+        }
+    }
+
+    /// Cut on whole pixels, the pictures are the view's own pixels, not a redrawing of them.
+    @Test func aCutIsTheViewsOwnPixels() throws {
+        let width = 40, height = 20
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let context = try #require(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue))
+        // A column of a different grey every pixel, which any resampling would blend.
+        for x in 0..<width {
+            context.setFillColor(CGColor(gray: CGFloat(x * 6) / 255, alpha: 1))
+            context.fill(CGRect(x: x, y: 0, width: 1, height: height))
+        }
+        let picture = try #require(context.makeImage())
+        let area = CGRect(x: 5, y: 2, width: 30, height: 10)
+        let cut = try #require(TurnCoordinator.cut(
+            picture, to: area, viewSize: CGSize(width: 20, height: 10), paper: CGColor(gray: 1, alpha: 1)))
+        #expect(cut.width == 60 && cut.height == 20)
+        let data = try #require(cut.dataProvider?.data as Data?)
+        let source = try #require(picture.dataProvider?.data as Data?)
+        // The cut's first column is the picture's tenth: 5 points in, at 2 pixels a point. Its second
+        // row is the picture's sixth: 2 points down.
+        func cutGrey(_ x: Int) -> UInt8 { data[2 * cut.bytesPerRow + x * 4 + 1] }
+        func pictureGrey(_ x: Int) -> UInt8 { source[6 * picture.bytesPerRow + x * 4 + 1] }
+        #expect(pictureGrey(10) != pictureGrey(11))
+        for x in 0..<30 { #expect(cutGrey(x) == pictureGrey(x + 10)) }
+        // Past the picture's right edge is paper.
+        #expect(cutGrey(30) == 255)
+    }
+
+    @Test func aZoomedTurnBackCurlsToo() async throws {
+        _ = try await view.open(fixture("long.epub"), at: nil)
+        let second = try #require(await view.next())
+        let turns = coordinator(instant: true)
+        turns.turn(.backward)
+        #expect(try await curlPlays())
+        #expect(curl.isSinglePage)
+        try await waitUntilDone(turns)
+        #expect(view.currentLocation?.cfi != second.cfi)
+        #expect(view.currentLocation?.isAtStart == true)
+    }
+
+    @Test func aZoomedTurnWithLessMotionCrossfades() async throws {
+        let start = try await view.open(fixture("long.epub"), at: nil)
+        let turns = coordinator(reduceMotion: true, instant: true)
+        turns.turn(.forward)
+        #expect(try await curlPlays())
+        #expect(curl.isCrossfading)
+        #expect(curl.stripLayers.isEmpty)
+        try await waitUntilDone(turns)
+        #expect(view.currentLocation?.cfi != start.cfi)
+        #expect(!curl.isShowing)
+    }
+
+    /// With no pictures in the cache, a zoomed turn doesn't wait out its patience for them.
+    @Test func aZoomedTurnDoesNotWaitForPictures() async throws {
         let start = try await view.open(fixture("long.epub"), at: nil)
         let turns = coordinator(instant: true, patience: .seconds(3))
         let pressed = ContinuousClock.now
         turns.turn(.forward)
-        #expect(!curl.isShowing)
         try await waitUntilDone(turns)
         #expect(view.currentLocation?.cfi != start.cfi)
         #expect(ContinuousClock.now - pressed < .milliseconds(1500))
+    }
+
+    /// Every press counts: one overtaking a zoomed turn ends its curl and moves on from where it lands.
+    @Test func zoomedPressesInQuickSuccessionEachTurn() async throws {
+        _ = try await view.open(fixture("long.epub"), at: nil)
+        let expected = try await locationAfter(3)
+        let turns = coordinator(instant: true)
+        turns.turn(.forward)
+        turns.turn(.forward)
+        try await Task.sleep(for: .milliseconds(30))
+        turns.turn(.forward)
+        try await waitUntilDone(turns)
+        #expect(view.currentLocation?.cfi == expected.cfi)
+        #expect(!curl.isShowing)
+    }
+
+    /// The end of the book has nothing to turn to, and shows nothing.
+    @Test func aZoomedTurnPastTheEndDoesNothing() async throws {
+        let start = try await view.open(fixture("long.epub"), at: nil)
+        let turns = coordinator(instant: true)
+        turns.turn(.backward)
+        #expect(!turns.isTurning)
+        #expect(!curl.isShowing)
+        #expect(view.currentLocation?.cfi == start.cfi)
     }
 
     // MARK: Turning

@@ -907,6 +907,8 @@ globalThis.readmeBridge = {
     // pages are and whether they're bigger than the view, so the app lets it pan and turns without
     // the curl. Flowing text doesn't zoom, and stays at fit.
     setZoom: value => enqueue(async () => await renderer?.setZoom?.(value) ?? { factor: 1, pans: false }),
+    // A zoomed spread's fold and the part of the view its pages cover, for the turn (renderers/fixed.js).
+    spreadOnShow: () => renderer?.spreadOnShow?.() ?? null,
     // Called when Swift resizes the view. The page learns its new size a little later.
     resized: async width => {
         for (let i = 0; i < 20 && Math.abs(innerWidth - width) >= 1; i++)

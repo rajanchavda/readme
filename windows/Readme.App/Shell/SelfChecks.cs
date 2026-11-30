@@ -1054,7 +1054,7 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
         {
             await Key(key, ctrl: true, delay: 1000);
             await reader.ZoomingForChecks;
-            zooms.Add(new { key, reader.ZoomForChecks.Factor, reader.ZoomForChecks.Pans, reader.TurnsWithoutCurl });
+            zooms.Add(new { key, reader.ZoomForChecks.Factor, reader.ZoomForChecks.Pans, reader.TurnsAsOneSheet });
         }
         await Zoom("=");
         await Zoom("=");
