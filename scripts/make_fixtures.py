@@ -1021,6 +1021,10 @@ def rotated_pdf():
                 + b"BT /F1 28 Tf 72 520 Td (Sheet %d, turned upright) Tj ET\n" % (n + 1)
                 + b"BT /F1 14 Tf 72 470 Td (The tide came in slowly over the flats and the boats lay still.) Tj ET\nQ")
     objects = sized_pdf([(612, 792)] * 3, page_extra=lambda n: b" /Rotate 90", content=content)
+    # A link over sheet 1's title, to sheet 3, in the portrait page's own coordinates: the title runs
+    # up from (612 - 520, 72), so its box is x 62 to 97, y 72 to 400.
+    objects.append(b"<< /Type /Annot /Subtype /Link /Rect [62 72 97 400] /Border [0 0 0] /Dest [7 0 R /Fit] >>")
+    objects[2] = objects[2][:-2] + b" /Annots [%d 0 R] >>" % len(objects)
     write_pdf(OUT / "pdf-rotated.pdf", objects, b"<< /Title (Turned Pages) >>")
 
 

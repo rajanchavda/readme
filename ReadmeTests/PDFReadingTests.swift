@@ -600,6 +600,15 @@ private func fixture(_ name: String) throws -> URL {
         #expect(line.count == 3 && line[0] > 5 * line[1])
         // And the layer of words lies over the page as drawn, landscape too.
         #expect(line.count == 3 && abs(line[2] - 792.0 / 612.0) < 0.01)
+        // The link over the title is turned with it: its middle is on the title's words.
+        let linkOnTitle = try await view.call("""
+            const [{ doc }] = document.querySelector('foliate-view').renderer.getContents()
+            const link = doc.querySelector('.annotationLayer a').getBoundingClientRect()
+            const title = [...doc.querySelectorAll('.textLayer span')].find(span => span.textContent.startsWith('Sheet 1')).getBoundingClientRect()
+            const x = link.left + link.width / 2, y = link.top + link.height / 2
+            return link.width > link.height && title.left <= x && x <= title.right && title.top <= y && y <= title.bottom
+            """, as: Bool.self)
+        #expect(linkOnTitle == true)
     }
 
     /// Portrait, landscape and a double-width page: each keeps its own shape in the spreads, and
