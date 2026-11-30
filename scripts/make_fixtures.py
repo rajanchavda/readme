@@ -1052,6 +1052,29 @@ def forms_pdf():
     write_pdf(OUT / "pdf-forms.pdf", objects, b"<< /Title (Harbour Form) >>")
 
 
+def actions_pdf():
+    """Three pages whose first has the links LaTeX beamer and many forms add: a Next Page button (a
+    named action, which Readme doesn't follow), a link to page 3 given by its number rather than its
+    page object, and one to a named destination that isn't there. The outline's one entry also names
+    page 3 by number. The page must still be drawn, and the numbered links lead to page 3."""
+    objects = book_pdf_objects(3, b"Page Buttons")
+    links = [
+        (b"[72 640 300 680]", b"/A << /S /Named /N /NextPage >>"),
+        (b"[72 590 300 620]", b"/Dest [2 /Fit]"),
+        (b"[72 540 300 570]", b"/Dest (nowhere)"),
+    ]
+    numbers = []
+    for rect, action in links:
+        objects.append(b"<< /Type /Annot /Subtype /Link /Rect %s /Border [0 0 0] %s >>" % (rect, action))
+        numbers.append(b"%d 0 R" % len(objects))
+    objects[2] = objects[2][:-2] + b" /Annots [%s] >>" % b" ".join(numbers)
+    root = len(objects) + 1
+    objects.append(b"<< /Type /Outlines /First %d 0 R /Last %d 0 R /Count 1 >>" % (root + 1, root + 1))
+    objects.append(b"<< /Title (Third Sheet) /Parent %d 0 R /Dest [2 /Fit] >>" % root)
+    objects[0] = b"<< /Type /Catalog /Pages 2 0 R /Outlines %d 0 R >>" % root
+    write_pdf(OUT / "pdf-actions.pdf", objects, b"<< /Title (Page Buttons) >>")
+
+
 def aes(key, data, mode="cbc", iv=b"\x00" * 16, pad=False):
     """AES through the openssl command line (no Python crypto library is needed for the fixtures)."""
     import subprocess
@@ -1228,6 +1251,7 @@ def main():
     mixed_sizes_pdf()
     rotated_pdf()
     forms_pdf()
+    actions_pdf()
     aes_password_pdf()
     broken_pdfs()
 

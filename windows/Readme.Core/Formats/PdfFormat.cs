@@ -167,6 +167,7 @@ public sealed class PdfFormat : IBookFormat
         var key = "/Filter"u8;
         for (var index = 0; index < dictionary.Length;)
         {
+            if (AfterString(dictionary, index) is { } after) { index = after; continue; }
             var rest = dictionary.AsSpan(index);
             if (rest.StartsWith("<<"u8)) { depth++; index += 2; continue; }
             if (rest.StartsWith(">>"u8)) { depth--; index += 2; continue; }
@@ -190,6 +191,7 @@ public sealed class PdfFormat : IBookFormat
         var depth = 0;
         for (var index = offset; index + 1 < data.Length;)
         {
+            if (AfterString(data, index) is { } after) { index = after; continue; }
             if (data[index] == '<' && data[index + 1] == '<') { depth++; index += 2; continue; }
             if (data[index] == '>' && data[index + 1] == '>')
             {
@@ -199,6 +201,34 @@ public sealed class PdfFormat : IBookFormat
                 continue;
             }
             index++;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Where a string starting at <paramref name="index"/> ends: a literal <c>( … )</c>, its brackets nested
+    /// and <c>\</c> escaping the next byte, or a hex <c>&lt; … &gt;</c> (one <c>&lt;</c>, not a dictionary's).
+    /// Null when no string starts there. The standard handler's <c>/O</c> and <c>/U</c> are raw bytes in such
+    /// strings, and can hold <c>&lt;&lt;</c> or <c>&gt;&gt;</c>. One that doesn't close runs to the end.
+    /// </summary>
+    static int? AfterString(byte[] data, int index)
+    {
+        if (data[index] == '(')
+        {
+            var depth = 0;
+            for (var at = index; at < data.Length; at++)
+            {
+                if (data[at] == '\\') at++;
+                else if (data[at] == '(') depth++;
+                else if (data[at] == ')' && --depth == 0) return at + 1;
+            }
+            return data.Length;
+        }
+        if (data[index] == '<' && (index + 1 >= data.Length || data[index + 1] != '<'))
+        {
+            var at = index + 1;
+            while (at < data.Length && data[at] != '>') at++;
+            return Math.Min(data.Length, at + 1);
         }
         return null;
     }

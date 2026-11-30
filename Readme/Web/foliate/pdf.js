@@ -133,18 +133,29 @@ const renderLayers = async (page, doc, zoom, state, isCurrent) => {
     // view follows it on the click, through `book.resolveHref` and the `link` event Readme handles
     // (bridge.js), as it does an EPUB's links. Its own onclick does nothing more, so the link isn't
     // followed twice. A web address is an `external-link`, which Readme never follows.
+    // Readme: the rest of PDF.js's link service does nothing. A named action (Next Page, as LaTeX
+    // beamer puts on every slide), an attachment, a layer switch or a script isn't followed.
     const linkService = {
         goToDestination: () => {},
         getDestinationHash: dest => JSON.stringify(dest),
         addLinkAttributes: (link, url) => link.href = url,
+        getAnchorUrl: () => '',
+        executeNamedAction: () => {},
+        executeSetOCGState: () => {},
     }
-    const annotations = await page.getAnnotations()
-    if (!isCurrent()) return
-    div.replaceChildren()
-    // Readme: a form's fields are drawn on the canvas as filled in, and get no inputs over them, as
-    // Readme never writes into a PDF.
-    await new pdfjsLib.AnnotationLayer({ page, viewport, div, linkService })
-        .render({ annotations, renderForms: false })
+    // Readme: the page and its words are drawn by now, so links that can't be laid out lose only
+    // themselves, never the page.
+    try {
+        const annotations = await page.getAnnotations()
+        if (!isCurrent()) return
+        div.replaceChildren()
+        // Readme: a form's fields are drawn on the canvas as filled in, and get no inputs over them, as
+        // Readme never writes into a PDF.
+        await new pdfjsLib.AnnotationLayer({ page, viewport, div, linkService })
+            .render({ annotations, renderForms: false })
+    } catch (error) {
+        if (isCurrent()) console.warn('Could not lay out a page\'s links', error)
+    }
 }
 
 // Readme: PDF.js's selection handling, from its TextLayerBuilder (web/text_layer_builder.js at
@@ -398,20 +409,24 @@ export const makePDF = async (file, { rangeChunkSize, pageMs = PAGE_MS } = {}) =
         }
     }
     book.isExternal = uri => /^\w+:/i.test(uri)
-    book.resolveHref = async href => {
+    // Readme: a destination's page may be its page object or, as some writers give it, the page's
+    // index, which PDF.js's own viewer takes too. One that isn't there (a named destination the file
+    // lacks) throws, as a link that leads nowhere; the contents keep such an entry, leading nowhere,
+    // rather than failing to open the book.
+    const pageIndexOf = async href => {
         const parsed = JSON.parse(href)
         const dest = typeof parsed === 'string'
             ? await pdf.getDestination(parsed) : parsed
-        const index = await pdf.getPageIndex(dest[0])
-        return { index }
+        const page = Array.isArray(dest) ? dest[0] : null
+        if (Number.isInteger(page)) {
+            if (page < 0 || page >= pdf.numPages) throw new Error(`No page ${page} in the book`)
+            return page
+        }
+        if (page == null) throw new Error(`No destination for ${href}`)
+        return pdf.getPageIndex(page)
     }
-    book.splitTOCHref = async href => {
-        const parsed = JSON.parse(href)
-        const dest = typeof parsed === 'string'
-            ? await pdf.getDestination(parsed) : parsed
-        const index = await pdf.getPageIndex(dest[0])
-        return [index, null]
-    }
+    book.resolveHref = async href => ({ index: await pageIndexOf(href) })
+    book.splitTOCHref = async href => [await pageIndexOf(href).catch(() => null), null]
     book.getTOCFragment = doc => doc.documentElement
     // Readme: the cover is page 1 with its long side at 1,200 px, the size the library keeps covers
     // at (CoverImage.maxSide), rather than at 72 dpi, which is blurry on a large display.

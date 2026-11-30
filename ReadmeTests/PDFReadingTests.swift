@@ -655,6 +655,47 @@ private func fixture(_ name: String) throws -> URL {
         #expect(form.darkestInName < 80)
     }
 
+    /// A page with a Next Page button (a named action, as LaTeX beamer puts on every slide) is drawn
+    /// as usual, its words and links with it; the button does nothing.
+    @Test func aPageWithANamedActionIsDrawn() async throws {
+        _ = try await open("pdf-actions.pdf", columns: 1)
+        let page = try #require(try await shown().first)
+        #expect(!page.error)
+        #expect(page.text.contains("Page 1."))
+        let links = try await view.call("""
+            const [{ doc }] = document.querySelector('foliate-view').renderer.getContents()
+            return doc.querySelectorAll('.annotationLayer a').length
+            """, as: Int.self)
+        #expect(links == 3)
+    }
+
+    /// A link and a contents entry that give their page by its number, not its page object, lead
+    /// there, as PDF.js's own viewer takes them.
+    @Test func aDestinationByPageNumberLeadsThere() async throws {
+        _ = try await open("pdf-actions.pdf", columns: 1)
+        let toc = await view.toc()
+        #expect(toc.map(\.title) == ["Third Sheet"])
+        #expect(toc.first?.fraction == 2.0 / 3.0)
+        guard case .went(let location) = await view.go(toHref: try #require(toc.first).href) else {
+            Issue.record("The contents entry led nowhere")
+            return
+        }
+        #expect(location?.page == 3)
+        _ = await view.goToStart()
+        var landed = false
+        view.addLinkListener { if $0 { landed = true } }
+        _ = try await view.call("""
+            const fxl = document.querySelector('foliate-view').renderer
+            await fxl.rendered
+            const [{ doc }] = fxl.getContents()
+            doc.querySelectorAll('.annotationLayer a')[1].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+            return true
+            """, as: Bool.self)
+        for _ in 0..<100 where !landed { try await Task.sleep(for: .milliseconds(30)) }
+        #expect(landed)
+        #expect(view.currentLocation?.page == 3)
+    }
+
     /// A page that isn't there says so in its place, and is still the end of the book; the pages
     /// before it read as usual.
     @Test func aLostPageSaysItCouldNotBeDisplayed() async throws {

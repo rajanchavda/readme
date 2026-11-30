@@ -66,6 +66,23 @@ public sealed class PdfFormatTests
         Assert.IsNull(Verdict(standard));
     }
 
+    /// <summary>
+    /// The standard handler's <c>/O</c> and <c>/U</c> are often raw bytes in literal strings, which can hold
+    /// <c>&gt;&gt;</c>, <c>&lt;&lt;</c> and escaped brackets; they're skipped, so <c>/Filter</c> after them is still read.
+    /// </summary>
+    [TestMethod]
+    public void StringsInTheEncryptionDictionaryAreSkipped()
+    {
+        using var folder = new TempFolder();
+        var path = Write(folder, "strings.pdf",
+            Ascii("%PDF-1.4\n1 0 obj << >> endobj\n9 0 obj << /O (a>>b\\)c<<d) /U <3e3e> /P -4 /Filter /Standard /V 2 >> endobj\n"),
+            Ascii("trailer << /Root 1 0 R /Encrypt 9 0 R >>\n%%EOF\n"));
+        Assert.IsNull(Verdict(path));
+        var inline = Write(folder, "inline.pdf",
+            Ascii("%PDF-1.4\n1 0 obj << >> endobj\ntrailer << /Root 1 0 R /Encrypt << /O (x<<y) /Filter /EBX_HANDLER >> >>\n%%EOF\n"));
+        Assert.AreEqual(ImportError.CopyProtected, Verdict(inline));
+    }
+
     /// <summary>The encryption dictionary can be anywhere in the file, past the first and last megabyte.</summary>
     [TestMethod]
     public void AnEncryptionDictionaryInTheMiddleIsFound()

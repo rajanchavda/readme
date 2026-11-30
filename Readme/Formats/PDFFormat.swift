@@ -113,6 +113,7 @@ struct PDFFormat: BookFormat {
         var index = 0
         let key = Array("/Filter".utf8)
         while index < bytes.count {
+            if let after = afterString(bytes, index) { index = after; continue }
             if bytes[index...].starts(with: [0x3C, 0x3C]) { depth += 1; index += 2; continue }
             if bytes[index...].starts(with: [0x3E, 0x3E]) { depth -= 1; index += 2; continue }
             if depth == 1, bytes[index...].starts(with: key) {
@@ -136,6 +137,7 @@ struct PDFFormat: BookFormat {
         guard bytes[index...].starts(with: [0x3C, 0x3C]) else { return nil }
         var depth = 0
         while index + 1 < bytes.count {
+            if let after = afterString(bytes, index) { index = after; continue }
             if bytes[index] == 0x3C, bytes[index + 1] == 0x3C { depth += 1; index += 2; continue }
             if bytes[index] == 0x3E, bytes[index + 1] == 0x3E {
                 depth -= 1
@@ -144,6 +146,36 @@ struct PDFFormat: BookFormat {
                 continue
             }
             index += 1
+        }
+        return nil
+    }
+
+    /// Where a string starting at `index` ends: a literal `( … )`, its brackets nested and `\`
+    /// escaping the next byte, or a hex `< … >` (one `<`, not a dictionary's `<<`). Nil when no
+    /// string starts there. The standard handler's `/O` and `/U` are raw bytes in such strings, and
+    /// can hold `<<` or `>>`, which mustn't count as a dictionary's brackets. One that doesn't close
+    /// runs to the end.
+    private static func afterString(_ bytes: [UInt8], _ index: Int) -> Int? {
+        if bytes[index] == UInt8(ascii: "(") {
+            var depth = 0
+            var at = index
+            while at < bytes.count {
+                switch bytes[at] {
+                case UInt8(ascii: "\\"): at += 1
+                case UInt8(ascii: "("): depth += 1
+                case UInt8(ascii: ")"):
+                    depth -= 1
+                    if depth == 0 { return at + 1 }
+                default: break
+                }
+                at += 1
+            }
+            return bytes.count
+        }
+        if bytes[index] == 0x3C, index + 1 >= bytes.count || bytes[index + 1] != 0x3C {
+            var at = index + 1
+            while at < bytes.count, bytes[at] != 0x3E { at += 1 }
+            return min(bytes.count, at + 1)
         }
         return nil
     }
