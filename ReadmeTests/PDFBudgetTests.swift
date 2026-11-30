@@ -9,6 +9,8 @@ import Testing
 /// the folder this prints when it skips. For memory, run `scratchpad/watch-footprint.sh`-style
 /// watcher beside it (see PDFSpikeTests `measure`): the sandbox keeps the app from reading another
 /// process's footprint, so it asks through files in that folder.
+private final class BudgetToken {}
+
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(10))) struct PDFBudgetTests {
     private static let folder = FileManager.default.temporaryDirectory.appendingPathComponent("readme-measure")
@@ -99,6 +101,31 @@ import Testing
         #expect(sheet == 1020)
         #expect(kept <= 12)
         #expect((drawn["mean"] ?? .infinity) < 100)
+    }
+
+    /// Phase 6.3's pass: where opening's time goes, a small PDF beside the 2,000-page one (so what's
+    /// the reader page and PDF.js starting, and what's the book), and a search that has to read every
+    /// page's text, for words on the last page alone, within the search's 120-second timeout.
+    @Test func openingAndSearchingTwoThousandPages() async throws {
+        guard hasBook else { return }
+        let (window, view) = makeView()
+        defer { window.close() }
+        await view.applyStyles(css: "", columns: 2)
+        let small = try #require(Bundle(for: BudgetToken.self).url(forResource: "Fixtures", withExtension: nil))
+            .appendingPathComponent("pdf-book.pdf")
+        var opens: [String: [Int]] = [:]
+        for (name, url) in [("12 pages", small), ("2,000 pages", Self.book), ("12 pages", small), ("2,000 pages", Self.book)] {
+            let started = ContinuousClock.now
+            _ = try await view.open(url, at: nil)
+            opens[name, default: []].append(Int((ContinuousClock.now - started) / .milliseconds(1)))
+        }
+        let started = ContinuousClock.now
+        let outcome = try #require(await view.search("Page 2000", limit: 100))
+        let searchMs = Int((ContinuousClock.now - started) / .milliseconds(1))
+        print("budget: open \(opens.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value) ms" }.joined(separator: " ")) "
+              + "search of all 2,000 pages=\(searchMs) ms matches=\(outcome.matches.count)")
+        #expect(outcome.matches.count == 1)
+        #expect(searchMs < 120_000)
     }
 
     /// The reading view and the curl's offscreen one, each holding the same PDF, as while reading.

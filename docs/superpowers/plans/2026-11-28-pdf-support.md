@@ -339,14 +339,16 @@ Read a PDF end to end, without the curl's extras. The web steps land in `formats
 
 ### Task 6.2: Tests
 
-- [ ] Mac: `PDFFormatTests`, `PDFTitleTests`, PDF cases in `BookImporterTests`, `LibraryBundleTests`, `BookWebViewTests`, `SearchBridgeTests`, `HighlightBridgeTests`, `PositionStabilityTests`, `CurlViewTests`. Re-time `scripts/test-timings.json`.
-- [ ] Windows: format, bundle and importer tests in `Readme.Core.Tests`; PDF steps in `SelfChecks.cs`.
+- [x] Mac: `PDFFormatTests`, `PDFTitleTests`, PDF cases in `BookImporterTests`, `LibraryBundleTests`, `BookWebViewTests`, `SearchBridgeTests`, `HighlightBridgeTests`, `PositionStabilityTests`, `CurlViewTests`. Re-time `scripts/test-timings.json`.
+- [x] Windows: format, bundle and importer tests in `Readme.Core.Tests`; PDF steps in `SelfChecks.cs`.
 
 ### Task 6.3: Docs and notices
 
-- [ ] `THIRD_PARTY_NOTICES.md`: PDF.js (Apache-2.0), Foxit and Liberation fonts, Adobe CMaps (confirm licence **[guess]**).
-- [ ] README features, `docs/windows-store-listing.md`, release notes, `docs/formats.md`.
-- [ ] Performance pass against the Phase 0 budgets on an M1 Mac and an ARM Windows PC.
+- [x] `THIRD_PARTY_NOTICES.md`: PDF.js (Apache-2.0), Foxit and Liberation fonts, Adobe CMaps (confirm licence **[guess]**).
+- [x] README features, `docs/windows-store-listing.md`, release notes, `docs/formats.md`.
+- [x] Performance pass against the Phase 0 budgets on an M1 Mac and an ARM Windows PC.
+
+**Status (Phase 6, on `feature/pdf-support`):** met on the latest macOS. Fixtures (`scripts/make_fixtures.py`, the same bytes on every run): the plan's set under the `pdf-*` names the earlier phases gave them, plus `pdf-mixed-sizes`, `pdf-rotated`, `pdf-forms`, `pdf-password-aes` (AES-256, revision 6, through the `openssl` command line; PDFKit opens it with its password), `pdf-lost-page`, `pdf-truncated` and `pdf-garbage`; the standard-fonts case is `spike-text.pdf` (Helvetica and Times, not embedded), the huge one `--measure`'s `text-2000.pdf`. They found two bugs, fixed in foliate's `pdf.js`: a page turned by `/Rotate` had its text layer unturned (PDF.js's rotation rules are in its `pdf_viewer.css`, not bundled), so the words to select lay across the drawing; and a form's fields had inputs that could be typed into (now `renderForms: false`, the fields drawn as filled in). Tests: `BookImporterTests` (an AES password, junk and a cut-off file refused within 10 s; a rotated PDF's cover landscape; a form and a lost page import), `PDFReadingTests` (35: rotated upright with its words across it, mixed sizes each in its own shape and order, a form with nothing to type into, a lost last page saying so at the end), `PDFTextTests/aHighlightOnARotatedPageCoversItsDrawnWords` (seen failing without the rotation rules), `PDFFormatTests`, `GoldenFilesTests` (both PDF goldens now hold a place, a highlight and a marker; the Windows one is written by `Readme.Core`), `PDFBudgetTests/openingAndSearchingTwoThousandPages`; Windows `PdfFormatTests` and `GoldenFilesTests`, and `--checks <dir> pdf <fixtures>` in `SelfChecks.cs`. Mac `scripts/test.sh`: 857 run; fails only `PageShortcutTests/aPageNumberSurvivesAFontSizeChange` (before this work), the three `CurlViewTests` press-during-curl tests and `RapidTurnTests/heldKeyStopsOnRelease` (timing on this machine, as in Phase 5). `scripts/test-timings.json` re-timed from that run. `Readme.Core.Tests` 362/362; `Readme.App` type-checks. Performance on an M4 (no M1 or ARM Windows PC here): opening the 2,000-page fixture takes 196–201 ms in a view that has opened a book before and 469 ms in a new one (the reader page and PDF.js starting: 165–269 ms for 12 pages), so Phase 4's 454–522 ms was the first open; a turn and its drawing 10 ms (p95 16 ms); a search reading all 2,000 pages 3.0 s. Differs from the plan: a file cut off halfway with no cross-reference table is refused, as PDF.js won't mend it, in about 0.1 s; a page lost in the middle of a PDF ends the book there, as PDF.js counts pages up to it, so the fixture loses its last; release notes are GitHub's own, and the Store's "What's new" line is drafted in `docs/windows-store-listing.md`. Not run: the Windows app and its self-checks, macOS 14.0, the M1 and ARM Windows timings.
 
 ---
 

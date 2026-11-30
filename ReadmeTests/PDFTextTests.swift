@@ -212,6 +212,49 @@ private func fixture(_ name: String) throws -> URL {
         #expect(back.onWords)
     }
 
+    /// On a page turned by /Rotate, a highlight of a line covers that line as drawn: the words to
+    /// select are turned with the drawing, not left lying across it (Phase 6.1's rotated fixture).
+    @Test func aHighlightOnARotatedPageCoversItsDrawnWords() async throws {
+        _ = try await open("pdf-rotated.pdf")
+        var heard: BookWebView.SelectionInfo?
+        view.onSelection = { heard = $0 ?? heard }
+        _ = try await view.call("""
+            \(Self.page)
+            const title = textOf(spans.find(span => span.textContent.startsWith('Sheet 1, turned')))
+            const range = doc.createRange()
+            range.setStart(title, 0)
+            range.setEnd(title, title.data.length)
+            doc.getSelection().removeAllRanges()
+            doc.getSelection().addRange(range)
+            doc.dispatchEvent(new Event('pointerup'))
+            return true
+            """, as: Bool.self)
+        await waitFor { heard != nil }
+        let info = try #require(heard)
+        #expect(info.text.hasPrefix("Sheet 1, turned upright"))
+        await view.addHighlight(info.cfi)
+        // The share of the highlight's area that is ink on the canvas beneath it: the title's
+        // letters fill a good part of their box; the blank page beside them none.
+        let ink = try #require(try await view.call("""
+            \(Self.page)
+            const canvas = doc.querySelector('#canvas canvas')
+            const shown = canvas.getBoundingClientRect()
+            const sx = canvas.width / shown.width, sy = canvas.height / shown.height
+            const context = canvas.getContext('2d')
+            let dark = 0, all = 0
+            for (const rect of overlayer.element.querySelectorAll('rect')) {
+                const { x, y, width, height } = rect.getBBox()
+                const left = Math.max(0, Math.round((x - shown.left) * sx)), top = Math.max(0, Math.round((y - shown.top) * sy))
+                const w = Math.min(canvas.width - left, Math.round(width * sx)), h = Math.min(canvas.height - top, Math.round(height * sy))
+                if (w <= 0 || h <= 0) continue
+                const data = context.getImageData(left, top, w, h).data
+                for (let i = 0; i < data.length; i += 4) { all++; if (data[i] < 128) dark++ }
+            }
+            return all ? dark / all : 0
+            """, as: Double.self))
+        #expect(ink > 0.05)
+    }
+
     // MARK: Re-anchoring (Task 5.3)
 
     /// The CFI of `words` on the line of the page on show that starts "Line `line` of sheet".
