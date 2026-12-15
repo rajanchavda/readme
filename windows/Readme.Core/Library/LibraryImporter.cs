@@ -115,6 +115,8 @@ public sealed class LibraryImporter(LibraryStore store, BookImporter importer, L
             store.ApplyImported(id, contents.Info.AddedAt, contents.Info.LastReadAt, contents.Position);
             // Only a book new here takes the bundle's pin: how this shelf is arranged is this machine's own.
             if (contents.Info.PinnedAt is { } pinnedAt) store.RestorePin(id, pinnedAt);
+            store.JoinCollections(contents.Info.Collections ?? [], id);
+            if (contents.Info.FinishedAt is { } finishedAt) store.RestoreFinished(id, finishedAt);
             await Task.Run(() =>
             {
                 store.Highlights.Merge(contents.Highlights, id);
@@ -148,6 +150,10 @@ public sealed class LibraryImporter(LibraryStore store, BookImporter importer, L
             further = contents.Position;
         }
         store.ApplyImported(id, null, contents.Info.LastReadAt, further);
+        // Unlike pins, collections only add up: joining one moves nothing, and nothing here is taken away.
+        store.JoinCollections(contents.Info.Collections ?? [], id);
+        // Finished there and not here, it's finished; finished here, it keeps its own date.
+        if (contents.Info.FinishedAt is { } finishedAt) store.RestoreFinished(id, finishedAt);
         // The picture of where it was left may no longer be where it opens.
         if (further != null) spreads?.Remove(id);
         return true;

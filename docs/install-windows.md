@@ -27,8 +27,20 @@ The Store keeps Readme up to date by itself.
 5. Click **Next** through where to put it and whether to add a desktop icon, then **Install**, then
    **Finish** to open Readme.
 
-Readme is now in the Start menu. To update it, download and run the newer installer the same way:
-it replaces the old version and keeps your books. Close Readme first, or the installer closes it.
+Readme is now in the Start menu.
+
+## Updates
+
+Readme updates itself. The second time you open it, it asks whether to check for updates
+automatically: if you agree, it asks GitHub once a day and tells you when a new version is out. You
+can also check any time, or turn the daily check on or off, in the **…** menu at the top right of
+the shelf. **Download Update** fetches the new installer while you keep reading and checks it
+against the release's SHA-256, then **Restart Now** closes Readme, installs it and opens Readme
+again where you were; **Later** installs it the next time you close Readme. Your books stay as they
+are.
+
+You can also update by hand: download and run the newer installer the same way as the first time.
+It replaces the old version and keeps your books. Close Readme first, or the installer closes it.
 
 To check a download, put the `.sha256` file from the release next to it and, in PowerShell, compare
 `(Get-FileHash .\Readme-Setup-<version>-x64.exe).Hash` with the first word in the `.sha256` file.

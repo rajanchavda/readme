@@ -27,6 +27,8 @@ private func fixtureURL(_ name: String) throws -> URL {
         let folder = try libraryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         try FileManager.default.copyItem(at: golden("library.json"), to: folder.appendingPathComponent("library.json"))
+        // With its collections, or the store would let go of a collection it doesn't know.
+        try FileManager.default.copyItem(at: golden("collections.json"), to: folder.appendingPathComponent("collections.json"))
         let books = LibraryStore(directory: folder).books
         #expect(books.count == 2)
         let long = try #require(books.first)
@@ -39,11 +41,30 @@ private func fixtureURL(_ name: String) throws -> URL {
         #expect(long.chapterTitle == "Chapter 3")
         #expect(long.chapterMinutesLeft == 7.25)
         #expect(long.pinnedAt == nil)
+        #expect(long.collectionIDs == [try #require(UUID(uuidString: "4F2B6C1E-8C1A-4D2B-9E57-0C7A1B3D5E9F"))])
+        #expect(long.progress == 0.42)
+        #expect(long.finishedAt == Date(timeIntervalSinceReferenceDate: 784_700_000))
         let pinned = books[1]
         #expect(pinned.title == "Les Misérables")
         #expect(pinned.author == nil)
         #expect(pinned.lastReadAt == nil)
         #expect(pinned.pinnedAt == Date(timeIntervalSinceReferenceDate: 784_600_000))
+        #expect(pinned.collectionIDs.isEmpty)
+        #expect(pinned.progress == nil)
+    }
+
+    @MainActor
+    @Test func collectionsFileLoads() throws {
+        let folder = try libraryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for name in ["library.json", "collections.json"] {
+            try FileManager.default.copyItem(at: golden(name), to: folder.appendingPathComponent(name))
+        }
+        let store = LibraryStore(directory: folder)
+        #expect(store.collections.map(\.name) == ["Self-Help"])
+        #expect(store.collections.first?.createdAt == Date(timeIntervalSinceReferenceDate: 784_050_000))
+        // The long book's collection is known, so it isn't dropped.
+        #expect(store.books.first?.collectionIDs == store.collections.map(\.id))
     }
 
     @Test func highlightsLoad() async throws {

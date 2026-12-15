@@ -93,13 +93,17 @@ Download `Readme-Setup-<version>-x64.exe` (or `-arm64.exe` for an ARM PC) from t
 for you alone, with no administrator password, and adds Readme to the Start menu and to **Open
 with** for EPUBs. It isn't signed with a paid certificate yet, so Windows says **"Windows protected
 your PC"** the first time: click **More info**, then **Run anyway**. The full steps, updating and
-uninstalling are in [docs/install-windows.md](docs/install-windows.md).
+uninstalling are in [docs/install-windows.md](docs/install-windows.md). Installed this way, it
+updates itself like the Mac app: **Check for Updates…** is in the **…** menu at the top right of
+the shelf.
 
 It's also on its way to the Microsoft Store, which will install and update it with no warning.
 
 **Private on Windows too.** No accounts and no tracking. Readme opens only the books you give it,
-keeps its library in `Documents\Readme`, and doesn't go online itself: a book can't load anything
-from the web. The Store app runs as a desktop app with full trust rather than in a sandbox, and
+keeps its library in `Documents\Readme`, and a book can't load anything from the web. The only
+thing it asks online is GitHub's latest release, when you check for updates or let it check once a
+day; an update's installer is downloaded from the release and checked against its SHA-256 before
+it runs. The Store app leaves updates to the Store. The Store app runs as a desktop app with full trust rather than in a sandbox, and
 uninstalling it keeps your library.
 
 ## Keyboard shortcuts

@@ -17,5 +17,7 @@ static class AppPaths
     public static string Library => Override != null ? Path.Combine(Override, "Library") : LibraryStore.DefaultDirectory;
     public static string Settings => Path.Combine(AppData, "settings.json");
     public static string Window => Path.Combine(AppData, "window.json");
+    public static string UpdateSettings => Path.Combine(AppData, "updates.json");
+    public static string Updates => Path.Combine(AppData, "Updates");
     public static string WebViewData => Path.Combine(AppData, "WebView2");
 }
