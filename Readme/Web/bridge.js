@@ -909,6 +909,9 @@ globalThis.readmeBridge = {
     setZoom: value => enqueue(async () => await renderer?.setZoom?.(value) ?? { factor: 1, pans: false }),
     // A zoomed spread's fold and the part of the view its pages cover, for the turn (renderers/fixed.js).
     spreadOnShow: () => renderer?.spreadOnShow?.() ?? null,
+    // Not `spotAt`, which says what's under a click.
+    pageSpotAt: (x, y) => renderer?.pageSpotAt?.(x, y) ?? null,
+    showPageSpot: (spotX, spotY, x, y) => renderer?.showPageSpot?.(spotX, spotY, x, y),
     // Called when Swift resizes the view. The page learns its new size a little later.
     resized: async width => {
         for (let i = 0; i < 20 && Math.abs(innerWidth - width) >= 1; i++)

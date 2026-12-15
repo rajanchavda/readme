@@ -46,6 +46,16 @@ document.head.append(themeStyle)
 
 export const makeRenderer = view => {
     let theme = 'paper'
+    // The part of the view the pages on show cover, in pixels from its top left, or null.
+    const pagesBox = () => {
+        const rects = (view.renderer?.getContents?.() ?? [])
+            .map(({ doc }) => doc.defaultView?.frameElement?.parentElement?.getBoundingClientRect())
+            .filter(rect => rect && rect.width >= 1 && rect.height >= 1)
+        if (!rects.length) return null
+        const left = Math.min(...rects.map(rect => rect.left)), top = Math.min(...rects.map(rect => rect.top))
+        const right = Math.max(...rects.map(rect => rect.right)), bottom = Math.max(...rects.map(rect => rect.bottom))
+        return { left, top, width: right - left, height: bottom - top }
+    }
     return {
         get element() { return view.renderer },
         get atStart() { return !!view.renderer?.atStart },
@@ -93,6 +103,20 @@ export const makeRenderer = view => {
             const maxY = Math.min(innerHeight, Math.max(left.bottom, right.bottom))
             if (maxX - x < 1 || maxY - y < 1) return null
             return { fold, x, y, width: maxX - x, height: maxY - y }
+        },
+        // The spot of the pages at `x`, `y` in the view, as shares of their width and height from their
+        // top left, which is the same spot at any zoom. A pinch keeps the one between the fingers.
+        pageSpotAt: (x, y) => {
+            const box = pagesBox()
+            return box ? { x: (x - box.left) / box.width, y: (y - box.top) / box.height } : null
+        },
+        // Pans so the spot `spotX`, `spotY` (see `pageSpotAt`) lies at `x`, `y` in the view, as near as the
+        // pages' edges let it.
+        showPageSpot: (spotX, spotY, x, y) => {
+            const box = pagesBox(), fxl = view.renderer
+            if (!box || !fxl) return
+            fxl.scrollLeft += box.left + spotX * box.width - x
+            fxl.scrollTop += box.top + spotY * box.height - y
         },
         // 'paper', 'sepia' or 'night'. See THEME_FILTERS.
         setTheme: name => {

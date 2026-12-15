@@ -143,6 +143,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     private var isFullscreen = false
     private var keyMonitor: Any?
     private var scrollMonitor: Any?
+    private var magnifyMonitor: Any?
     private var clickMonitor: Any?
     /// The left button went down where it's no click on the page, as one that brings the window
     /// forward is, so it's ignored until it's let go.
@@ -246,6 +247,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: window)
 
         for view in [cover, spine, progressBar, placeholder] { view.wantsLayer = true }
+        setUpPinchCover()
         cover.isHidden = true
         placeholder.isHidden = true
         placeholder.layer?.contentsGravity = .resize
@@ -256,6 +258,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         desk.addSubview(notice)
         ribbon.alphaValue = 0
         desk.addSubview(ribbon, positioned: .above, relativeTo: spine)
+        // Over the pages, the spine and any curl, under the ribbon and the toolbar.
+        desk.addSubview(pinchCover, positioned: .above, relativeTo: spine)
         toolbar.translatesAutoresizingMaskIntoConstraints = false
         desk.addSubview(toolbar)
         NSLayoutConstraint.activate([
@@ -374,6 +378,22 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         ) { [weak self] event in
             self?.followClick(event)
             return event
+        }
+        // A monitor, because the web view takes pinches over the book, and does nothing with them.
+        magnifyMonitor = NSEvent.addLocalMonitorForEvents(matching: .magnify) { [weak self] event in
+            guard let self, let window = self.window, event.window === window, window.attachedSheet == nil,
+                  !self.isShowingLibrary
+            else { return event }
+            let phase: PinchPhase
+            if event.phase.contains(.began) {
+                phase = .began
+            } else if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+                phase = .ended
+            } else {
+                phase = .changed
+            }
+            let point = self.desk.convert(event.locationInWindow, from: nil)
+            return self.pinch(phase, magnification: event.magnification, at: point) ? nil : event
         }
         // A monitor, because the web view takes scrolling over the book. Nothing in it scrolls, as
         // the book's in pages.
@@ -550,6 +570,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         })
         zooming?.cancel()
         zooming = nil
+        dropPinch()
         zoom = .fit
         isFitWidth = false
         desk.cancelEdgeTurn()
@@ -970,6 +991,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         await session?.turns.landed()
         await jumping?.value
         await restyling?.value
+        await pinchCommit?.value
         await zooming?.value
         await writer?.written()
     }
@@ -1051,6 +1073,158 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
             }
         }
     }
+
+    // MARK: Pinch
+
+    enum PinchPhase { case began, changed, ended }
+
+    /// Takes a pinch over the desk. True if it zooms the book, false if it's left alone.
+    ///
+    /// A pinch zooms a PDF to wherever the fingers stop, between fit and 400%, about the point between
+    /// them, as Preview does. Drawing the pages at each size as the fingers move would be far too slow,
+    /// so while they move it's a picture of the book that grows and shrinks, over the desk. When they
+    /// let go the book is zoomed to match, panned so the spot that was under the fingers still is, and
+    /// the picture comes off once the pages are drawn. `point` is on the desk.
+    @discardableResult
+    func pinch(_ phase: PinchPhase, magnification: CGFloat, at point: CGPoint) -> Bool {
+        guard let book = session?.book, capabilities.zoom else { return false }
+        switch phase {
+        case .began:
+            // A pinch that comes while the last is still being drawn is let go: it would start from
+            // a picture of a zoom that's about to change.
+            guard pinchCommit == nil else {
+                activePinch = nil
+                return true
+            }
+            activePinch = ActivePinch(at: point, factor: zoom.factor, frame: layout.frame)
+            pinchPictureTaking = Task { [weak self, weak book] in
+                guard let book, let image = await self?.snapshot(of: book), let self,
+                      self.activePinch != nil || self.pinchCommit != nil
+                else { return }
+                self.showPinchPicture(image)
+            }
+        case .changed:
+            guard var pinch = activePinch else { return true }
+            pinch.scale *= 1 + magnification
+            pinch.scale = min(Self.maxPinchFactor / pinch.factor, max(1 / pinch.factor, pinch.scale))
+            activePinch = pinch
+            placePinchPicture()
+        case .ended:
+            guard let pinch = activePinch else { return true }
+            activePinch = nil
+            let factor = pinch.factor * pinch.scale
+            guard abs(factor - pinch.factor) > 0.005 else {
+                pinchPictureTaking?.cancel()
+                hidePinchPicture()
+                return true
+            }
+            let taking = pinchPictureTaking
+            pinchCommit = Task { [weak self, weak book] in
+                guard let self, let book else { return }
+                await self.zooming?.value
+                guard !Task.isCancelled, self.session?.book === book else { return }
+                let spot = try? await book.spot(at: self.bookPoint(pinch.at))
+                guard !Task.isCancelled, self.session?.book === book else { return }
+                self.zoomBook(factor < 1.005 ? .fitPage : .factor(min(Self.maxPinchFactor, factor)))
+                await self.zooming?.value
+                guard !Task.isCancelled else { return }
+                if let spot, self.session?.book === book {
+                    try? await book.show(spot, at: self.bookPoint(pinch.at))
+                    await book.settle()
+                    await self.painted(book)
+                }
+                await taking?.value
+                guard !Task.isCancelled else { return }
+                self.hidePinchPicture()
+                self.pinchCommit = nil
+            }
+        }
+        return true
+    }
+
+    /// The largest zoom, as a multiple of fit page: the last of foliate's zoom steps.
+    private static let maxPinchFactor = 4.0
+
+    private struct ActivePinch {
+        /// Where the fingers came down, on the desk.
+        var at: CGPoint
+        /// The zoom when they did.
+        var factor: Double
+        /// Where the book was then.
+        var frame: CGRect
+        /// How much the fingers have spread since.
+        var scale: CGFloat = 1
+    }
+    private var activePinch: ActivePinch?
+    private var pinchPictureTaking: Task<Void, Never>?
+    private var pinchCommit: Task<Void, Never>?
+    /// Over the desk, the colour of it, while a pinch is under way and until its zoom is drawn.
+    private let pinchCover = NSView()
+    private let pinchPicture = CALayer()
+    /// Where the pinch's picture was taken, which it's scaled about the fingers from.
+    private var pinchPictureFrame: CGRect = .zero
+
+    private func setUpPinchCover() {
+        pinchCover.wantsLayer = true
+        pinchCover.isHidden = true
+        pinchCover.layer?.masksToBounds = true
+        pinchCover.layer?.addSublayer(pinchPicture)
+    }
+
+    /// `point` on the desk, in points from the book's top left, where the book is now.
+    private func bookPoint(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: point.x - layout.frame.minX, y: layout.frame.maxY - point.y)
+    }
+
+    private func showPinchPicture(_ image: CGImage) {
+        guard let pinch = activePinch else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pinchCover.frame = desk.bounds
+        pinchCover.layer?.backgroundColor = desk.layer?.backgroundColor
+        pinchPicture.transform = CATransform3DIdentity
+        pinchPicture.frame = pinch.frame
+        pinchPictureFrame = pinch.frame
+        pinchPicture.contents = image
+        pinchPicture.contentsGravity = .resize
+        pinchCover.isHidden = false
+        CATransaction.commit()
+        placePinchPicture()
+    }
+
+    /// Scales the picture about where the fingers came down, which stays put, as the spot of the page
+    /// there will once it's zoomed.
+    private func placePinchPicture() {
+        guard let pinch = activePinch, !pinchCover.isHidden else { return }
+        let centre = CGPoint(x: pinchPictureFrame.midX, y: pinchPictureFrame.midY)
+        let shift = CGPoint(x: (pinch.at.x - centre.x) * (1 - pinch.scale), y: (pinch.at.y - centre.y) * (1 - pinch.scale))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pinchPicture.transform = CATransform3DScale(
+            CATransform3DMakeTranslation(shift.x, shift.y, 0), pinch.scale, pinch.scale, 1)
+        CATransaction.commit()
+    }
+
+    private func hidePinchPicture() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pinchCover.isHidden = true
+        pinchPicture.contents = nil
+        CATransaction.commit()
+    }
+
+    /// Lets go of a pinch, its picture and the zoom it was waiting to make, as another book opens.
+    private func dropPinch() {
+        activePinch = nil
+        pinchPictureTaking?.cancel()
+        pinchPictureTaking = nil
+        pinchCommit?.cancel()
+        pinchCommit = nil
+        hidePinchPicture()
+    }
+
+    /// Whether the picture a pinch zooms is over the book. For tests.
+    var isPinchCoverShown: Bool { !pinchCover.isHidden }
 
     /// Lays the book out again where `bookFrame` now puts it, and waits for it to settle there.
     private func layOutBook(_ book: BookWebView) async {
@@ -2119,11 +2293,12 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     /// Monitors would keep acting for a window that's gone. `show` puts them back.
     func windowWillClose(_ notification: Notification) {
         desk.cancelEdgeTurn()
-        for monitor in [keyMonitor, scrollMonitor, clickMonitor].compactMap({ $0 }) {
+        for monitor in [keyMonitor, scrollMonitor, clickMonitor, magnifyMonitor].compactMap({ $0 }) {
             NSEvent.removeMonitor(monitor)
         }
         keyMonitor = nil
         scrollMonitor = nil
+        magnifyMonitor = nil
         clickMonitor = nil
     }
 

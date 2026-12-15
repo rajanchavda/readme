@@ -537,6 +537,28 @@ final class BookWebView: NSView {
         var isFoldOnShow: Bool { fold - x >= 1 && x + width - fold >= 1 }
     }
 
+    /// A spot on the pages on show, as shares of their width and height from their top left, so it
+    /// can be found again at another zoom.
+    struct PageSpot: Codable, Equatable, Sendable {
+        var x, y: Double
+    }
+
+    /// The spot of the pages under `point`, in points from the view's top left. Nil with no fixed
+    /// pages on show.
+    func spot(at point: CGPoint) async throws -> PageSpot? {
+        guard isOpen else { return nil }
+        return try await call(
+            "return readmeBridge.pageSpotAt(x, y)", arguments: ["x": point.x, "y": point.y], as: PageSpot.self)
+    }
+
+    /// Pans the pages so `spot` lies under `point`, as near as the pages' edges allow.
+    func show(_ spot: PageSpot, at point: CGPoint) async throws {
+        guard isOpen else { return }
+        _ = try await call(
+            "readmeBridge.showPageSpot(x, y, atX, atY); return true",
+            arguments: ["x": spot.x, "y": spot.y, "atX": point.x, "atY": point.y], as: Bool.self)
+    }
+
     /// The spread on show, for a turn hinged at its fold, or nil with one page on show or at fit page.
     func spreadOnShow() async throws -> SpreadOnShow? {
         guard isOpen else { return nil }

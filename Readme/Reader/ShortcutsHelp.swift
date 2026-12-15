@@ -24,6 +24,8 @@ enum ShortcutsHelp {
                 row(.smallerText),
                 row(.fitPage),
                 row(.fitWidth),
+                // A trackpad's, as a book of fixed pages zooms to wherever the fingers stop.
+                Row(keys: ["Pinch"], description: "Zoom in or out on a page"),
             ]),
             Section(title: "Moving Around", rows: [
                 row(.goToStart),

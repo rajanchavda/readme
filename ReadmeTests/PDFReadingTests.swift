@@ -492,6 +492,31 @@ private func fixture(_ name: String) throws -> URL {
         #expect(after.top == 200)
     }
 
+    /// A pinch zooms about the point between the fingers: the spot of the page there is found before
+    /// the zoom and put back under it after, whatever the zoom and the pan were.
+    @Test(arguments: [(1.0, 2.5), (2.0, 3.0), (3.0, 1.5)])
+    func aSpotOnThePageCanBeKeptWhereItWasThroughAZoom(from: Double, to: Double) async throws {
+        _ = try await open("pdf-book.pdf")
+        _ = await view.next()
+        _ = try await setZoom(from)
+        _ = try await view.call("""
+            const fxl = document.querySelector('foliate-view').renderer
+            fxl.scrollLeft = 900
+            fxl.scrollTop = 600
+            return true
+            """, as: Bool.self)
+        // Panned well in, so zooming out about it doesn't need the pages past their edges.
+        let point = CGPoint(x: 420, y: 260)
+        let spot = try #require(try await view.spot(at: point))
+        #expect(spot.x > 0 && spot.x < 1 && spot.y > 0 && spot.y < 1)
+        _ = try await setZoom(to)
+        try await view.show(spot, at: point)
+        let landed = try #require(try await view.spot(at: point))
+        // Within a point of the page, at the zoom it's drawn at.
+        #expect(abs(landed.x - spot.x) < 0.002)
+        #expect(abs(landed.y - spot.y) < 0.002)
+    }
+
     @Test func onePageAtATimeHasNoFoldToTurnOn() async throws {
         _ = try await open("pdf-book.pdf", columns: 1)
         _ = try await setZoom("fit-width")

@@ -162,6 +162,71 @@ private func fixture(_ name: String) throws -> URL {
         #expect(!reader.turnsAsOneSheet)
     }
 
+    // MARK: Pinch
+
+    /// The point of the book under `point` on the desk, in points from the book's top left.
+    private func bookPoint(_ reader: ReaderWindowController, _ point: CGPoint) -> CGPoint {
+        let frame = reader.bookFrameRect
+        return CGPoint(x: point.x - frame.minX, y: frame.maxY - point.y)
+    }
+
+    /// Pinches on the desk at `point`, the fingers spreading by each of `steps` in turn, and waits
+    /// for the zoom the pinch ends on.
+    private func pinch(_ reader: ReaderWindowController, at point: CGPoint, _ steps: [CGFloat]) async -> Bool {
+        guard reader.pinch(.began, magnification: 0, at: point) else { return false }
+        for step in steps { _ = reader.pinch(.changed, magnification: step, at: point) }
+        _ = reader.pinch(.ended, magnification: 0, at: point)
+        await reader.placesKept()
+        return true
+    }
+
+    /// A pinch zooms a PDF to wherever the fingers stop, not a step, about the point between them:
+    /// the spot of the page there is still under it once the page is drawn at the new size.
+    @Test func pinchingZoomsAboutTheFingers() async throws {
+        let reader = reader(width: 1000, height: 900)
+        defer { reader.window?.close() }
+        await reader.open(try fixture("pdf-book.pdf"), at: nil)
+        await reader.settled()
+        let book = try #require(reader.book)
+        let fit = reader.bookFrameRect
+        let point = CGPoint(x: fit.minX + fit.width * 0.3, y: fit.minY + fit.height * 0.6)
+        let spot = try #require(try await book.spot(at: bookPoint(reader, point)))
+        #expect(await pinch(reader, at: point, [0.5, 0.2]))
+        #expect(abs(reader.zoom.factor - 1.8) < 0.01)
+        #expect(reader.zoom.pans)
+        #expect(!reader.isSpineShown)
+        let landed = try #require(try await book.spot(at: bookPoint(reader, point)))
+        #expect(abs(landed.x - spot.x) < 0.01)
+        #expect(abs(landed.y - spot.y) < 0.01)
+        #expect(!reader.isPinchCoverShown)
+    }
+
+    /// Pinched in, a page stops at fit; spread out, at 400%.
+    @Test func aPinchStopsAtFitAndAt400Percent() async throws {
+        let reader = reader(width: 1000, height: 900)
+        defer { reader.window?.close() }
+        await reader.open(try fixture("pdf-book.pdf"), at: nil)
+        await reader.settled()
+        let middle = CGPoint(x: reader.bookFrameRect.midX, y: reader.bookFrameRect.midY)
+        #expect(await pinch(reader, at: middle, [1, 1, 1]))
+        #expect(abs(reader.zoom.factor - 4) < 0.01)
+        #expect(await pinch(reader, at: middle, [-0.5, -0.5, -0.5]))
+        #expect(reader.zoom == .fit)
+        #expect(reader.isSpineShown)
+        #expect(!reader.isPinchCoverShown)
+    }
+
+    /// A book of flowing text has no zoom, so a pinch is left to the web view, which ignores it.
+    @Test func aPinchLeavesAReflowableBookAlone() async throws {
+        let reader = reader()
+        defer { reader.window?.close() }
+        await reader.open(try fixture("long.epub"), at: nil)
+        await reader.settled()
+        let middle = CGPoint(x: reader.bookFrameRect.midX, y: reader.bookFrameRect.midY)
+        #expect(await pinch(reader, at: middle, [1]) == false)
+        #expect(reader.zoom == .fit)
+    }
+
     @Test func aReflowableBookDoesNotZoom() async throws {
         let reader = reader()
         defer { reader.window?.close() }
