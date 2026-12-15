@@ -464,7 +464,23 @@ sealed class LibraryView
         var export = new MenuFlyoutItem { Text = "Export Library…", IsEnabled = _library.Books.Count > 0 };
         export.Click += async (_, _) => { if (ExportLibrary != null) await ExportLibrary(); };
         menu.Items.Add(export);
+        // The Mac's Readme menu has these; a copy the Store or a build runs can't update itself.
+        if (Updates is not { } updates) return;
+        menu.Items.Add(new MenuFlyoutSeparator());
+        var check = new MenuFlyoutItem { Text = "Check for Updates…" };
+        check.Click += async (_, _) => await updates.CheckNowAsync();
+        menu.Items.Add(check);
+        var automatic = new ToggleMenuFlyoutItem { Text = "Check for Updates Automatically", IsChecked = updates.Checker.Automatic == true };
+        automatic.Click += (_, _) =>
+        {
+            updates.Checker.Automatic = automatic.IsChecked;
+            if (automatic.IsChecked) _ = updates.CheckNowIfDueAsync();
+        };
+        menu.Items.Add(automatic);
     }
+
+    /// <summary>Updates, for a copy installed from GitHub; null otherwise.</summary>
+    public AppUpdates? Updates { get; set; }
 
     /// <summary>For the self-checks: what the shelf's own menu offers, and whether each is enabled.</summary>
     internal IReadOnlyList<string> MoreMenu()

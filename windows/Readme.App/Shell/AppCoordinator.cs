@@ -96,6 +96,16 @@ sealed class AppCoordinator
         _shelf.ImportBundles = paths => ImportBundlesAsync(paths);
         _shelf.OpenFile = ChooseBookAsync;
         _shelf.ExportLibrary = () => ExportAsync(_library.Books);
+        if (AppUpdates.IsInstalledCopy || Environment.GetEnvironmentVariable("README_UPDATES") == "1")
+        {
+            _updates = new AppUpdates(AppPaths.UpdateSettings, AppPaths.Updates, () => _content.XamlRoot);
+            _updates.RestartRequested += () =>
+            {
+                _relaunch = true;
+                CloseAsUser();
+            };
+            _shelf.Updates = _updates;
+        }
 
         _hidden.Control.Width = 600;
         _hidden.Control.Height = 800;
@@ -182,6 +192,11 @@ sealed class AppCoordinator
     /// <summary>Straight into the book last read, at its place, or the shelf; or the books given on the command line.</summary>
     async Task OpenAsUsualAsync()
     {
+        if (_updates != null && !_arguments.Contains("--checks"))
+        {
+            _updates.ClearFinished();
+            _ = _updates.RunAsync();
+        }
         // Books whose copy has gone are taken off the shelf quietly, as on Mac.
         _library.RemoveMissing(File.Exists);
         var (files, bundles) = LibraryView.Split(_arguments.Where(a => File.Exists(a)
@@ -289,8 +304,17 @@ sealed class AppCoordinator
         try { if (!_isShowingLibrary) await _reader.KeepPlaceAsync(); }
         catch (Exception error) { Debug.WriteLine(error); }
         _closeKept = true;
+        // An update waiting runs now: at once with Restart Now, which opens Readme again after, or as
+        // Readme closes after Later. The installer closes what's left of this copy first.
+        _updates?.InstallOnClose(_relaunch);
         _window.Close();
     }
+
+    AppUpdates? _updates;
+    bool _relaunch;
+
+    /// <summary>For the self-checks.</summary>
+    internal AppUpdates? Updates => _updates;
 
     /// <summary>
     /// Closes the way the close button does (WM_CLOSE), which is what raises AppWindow.Closing and so

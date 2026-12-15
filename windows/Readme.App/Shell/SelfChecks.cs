@@ -50,6 +50,7 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
             else if (mode == "collections") await CollectionsAsync(rest[1]);
             else if (mode == "edges") await EdgesAsync(rest[1]);
             else if (mode == "enterfullscreen") await EnterFullscreenAsync(rest[1]);
+            else if (mode == "updates") await UpdatesAsync();
             else await ReadAsync(rest.ElementAtOrDefault(1) ?? throw new ArgumentException("read needs a book"));
         }
         catch (Exception error)
@@ -769,6 +770,116 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
         Record("notABundle", app.Shelf.NoticeLines());
         await Task.Delay(300);
         await Shot("b6-refused");
+    }
+
+    /// <summary>
+    /// Updates, against a pretend GitHub: the shelf menu's items, Check for Updates… finding 9.9,
+    /// Download Update fetching and checking the installer, Later keeping it, Check for Updates…
+    /// bringing the question back, then Restart Now; and the installer each would run. Nothing runs.
+    /// </summary>
+    async Task UpdatesAsync()
+    {
+        app.ShowLibrary(animated: false);
+        await Task.Delay(500);
+        var folder = Path.Combine(outDir, "updates");
+        if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        var installer = Enumerable.Range(0, 2_000_000).Select(i => (byte)(i * 13)).ToArray();
+        const string base_ = "https://github.com/rajanchavda/readme/releases/download/v9.9/";
+        string Asset(string name) => $$"""{"name": "{{name}}", "browser_download_url": "{{base_ + name}}"}""";
+        var assets = string.Join(",", new[] { "x64", "arm64" }.SelectMany(arch => new[] { Asset($"Readme-Setup-9.9-{arch}.exe"), Asset($"Readme-Setup-9.9-{arch}.exe.sha256") }));
+        var json = System.Text.Encoding.UTF8.GetBytes($$"""
+            {"tag_name": "v9.9", "html_url": "https://github.com/rajanchavda/readme/releases/tag/v9.9", "draft": false, "prerelease": false, "assets": [{{assets}}]}
+            """);
+        var launched = new List<string>();
+        var updates = new AppUpdates(Path.Combine(folder, "updates.json"), folder, () => app.Shelf.Root.XamlRoot,
+            new HttpClient(new PretendDownloads(installer)), _ => Task.FromResult(json), Core.Updates.AppVersion.Parse("1.6"),
+            (file, arguments) => { launched.Add($"{Path.GetFileName(file)} {arguments}"); return null; });
+        app.Shelf.Updates = updates;
+        Record("menu", app.Shelf.MoreMenu());
+
+        Task<string?> Dialog(string title) => Opened(updates, title);
+
+        var checking = updates.CheckNowAsync();
+        Record("offered", await Dialog("Readme 9.9 is available"));
+        await Shot("u1-offered");
+        Press(updates.OpenDialog!, "Download Update");
+        await checking;
+        Record("downloading", await Dialog("Downloading Readme 9.9"));
+        await Shot("u2-downloading");
+        Record("ready", await Dialog("Readme 9.9 is ready to install"));
+        await Shot("u3-ready");
+        Record("installer", new { path = updates.ReadyInstaller != null ? Path.GetFileName(updates.ReadyInstaller) : null, same = updates.ReadyInstaller != null && File.ReadAllBytes(updates.ReadyInstaller).SequenceEqual(installer) });
+        Press(updates.OpenDialog!, "Later");
+        await Task.Delay(500);
+        Record("laterLeavesItWaiting", new { updates.IsUpdating, dialog = updates.OpenDialog?.Title });
+
+        // Asking again brings the question back rather than checking.
+        _ = updates.CheckNowAsync();
+        Record("askingAgain", await Dialog("Readme 9.9 is ready to install"));
+        var restarting = false;
+        updates.RestartRequested += () => restarting = true;
+        Press(updates.OpenDialog!, "Restart Now");
+        await Task.Delay(500);
+        Record("restartNowRestarts", restarting);
+        updates.InstallOnClose(reopen: true);
+        updates.InstallOnClose(reopen: false);
+        Record("launched", launched);
+
+        // A wrong checksum: nothing is kept, and the reader is told.
+        var bad = new AppUpdates(Path.Combine(folder, "bad.json"), Path.Combine(folder, "bad"), () => app.Shelf.Root.XamlRoot,
+            new HttpClient(new PretendDownloads(installer, wrongChecksum: true)), _ => Task.FromResult(json), Core.Updates.AppVersion.Parse("1.6"), (_, _) => null);
+        var badCheck = bad.CheckNowAsync();
+        await Opened(bad, "Readme 9.9 is available");
+        Press(bad.OpenDialog!, "Download Update");
+        await badCheck;
+        await Opened(bad, "The update couldn't be downloaded");
+        Record("badChecksum", new { title = bad.OpenDialog?.Title, text = (bad.OpenDialog?.Content as TextBlock)?.Text, bad.IsUpdating, kept = Directory.GetFiles(Path.Combine(folder, "bad")).Length });
+        await Shot("u4-bad");
+        Press(bad.OpenDialog!, "OK");
+
+        // Up to date.
+        var current = new AppUpdates(Path.Combine(folder, "current.json"), folder, () => app.Shelf.Root.XamlRoot,
+            new HttpClient(new PretendDownloads(installer)), _ => Task.FromResult(json), Core.Updates.AppVersion.Parse("9.9"), (_, _) => null);
+        var upToDate = current.CheckNowAsync();
+        await Opened(current, "Readme is up to date");
+        Record("upToDate", new { title = current.OpenDialog?.Title, text = (current.OpenDialog?.Content as TextBlock)?.Text });
+        Press(current.OpenDialog!, "OK");
+        await upToDate;
+        app.Shelf.Updates = null;
+    }
+
+    /// <summary>The dialog with this title, once it's up and drawn, so its buttons can be pressed; null if it never came.</summary>
+    static async Task<string?> Opened(AppUpdates updates, string title)
+    {
+        for (var i = 0; i < 100 && updates.OpenDialog?.Title as string != title; i++) await Task.Delay(100);
+        await Task.Delay(500);
+        return updates.OpenDialog?.Title as string;
+    }
+
+    /// <summary>GitHub's downloads, played: the installer, a little at a time so its progress shows, and its checksum.</summary>
+    sealed class PretendDownloads(byte[] installer, bool wrongChecksum = false) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith(".sha256", StringComparison.Ordinal))
+            {
+                var hash = wrongChecksum ? new string('0', 64) : Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(installer));
+                return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(hash + "  installer.exe\n") };
+            }
+            var pipe = new System.IO.Pipelines.Pipe();
+            _ = Task.Run(async () =>
+            {
+                for (var at = 0; at < installer.Length; at += 100_000)
+                {
+                    await pipe.Writer.WriteAsync(installer.AsMemory(at, Math.Min(100_000, installer.Length - at)), cancellationToken);
+                    await Task.Delay(120, cancellationToken);
+                }
+                await pipe.Writer.CompleteAsync();
+            }, cancellationToken);
+            var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StreamContent(pipe.Reader.AsStream()) };
+            response.Content.Headers.ContentLength = installer.Length;
+            return response;
+        }
     }
 
     /// <summary>Presses the dialog's button with this text, as a click would, through its automation peer.</summary>
