@@ -119,6 +119,9 @@ sealed class AppCoordinator
         _window.AppWindow.Changed += (_, change) =>
         {
             // The size it has when it's neither maximized nor full screen, which is what's restored.
+            // Going into full screen reports the screen's size while the presenter is still the
+            // windowed one, so changes are ignored from just before it until it's left.
+            if (_holdBounds) return;
             if ((change.DidPositionChange || change.DidSizeChange) && _window.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Restored })
                 _restoredBounds = new RectInt32(_window.AppWindow.Position.X, _window.AppWindow.Position.Y, _window.AppWindow.Size.Width, _window.AppWindow.Size.Height);
         };
@@ -199,9 +202,13 @@ sealed class AppCoordinator
         {
             case LaunchRoute.Read read:
                 await OpenAsync(read.Book, read.Cfi);
+                // Once the book is open, so its place is kept through the change, as when the reader
+                // goes into full screen themselves.
+                RestoreFullscreen();
                 break;
             default:
                 ShowLibrary(animated: false);
+                RestoreFullscreen();
                 break;
         }
     }
@@ -217,7 +224,9 @@ sealed class AppCoordinator
             presenter.PreferredMinimumWidth = (int)(MinimumWidth * scale);
             presenter.PreferredMinimumHeight = (int)(MinimumHeight * scale);
         }
-        if (WindowPlacement.Load(AppPaths.Window) is { } placement && placement.Restore(appWindow)) return;
+        var saved = WindowPlacement.Load(AppPaths.Window);
+        _wasFullscreen = saved?.IsFullscreen == true;
+        if (saved != null && saved.Restore(appWindow)) return;
         // The first time: the mockup's stage, centred on the display.
         appWindow.ResizeClient(new SizeInt32((int)(ContentWidth * scale), (int)(ContentHeight * scale)));
         var work = DisplayArea.GetFromWindowId(appWindow.Id, DisplayAreaFallback.Primary).WorkArea;
@@ -233,13 +242,34 @@ sealed class AppCoordinator
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern uint GetDpiForWindow(nint hwnd);
 
+    /// <summary>Whether the window was in full screen when Readme last closed.</summary>
+    bool _wasFullscreen;
+
+    /// <summary>Goes back into full screen if the window was there when Readme last closed, once, at launch.</summary>
+    void RestoreFullscreen()
+    {
+        if (!_wasFullscreen) return;
+        _wasFullscreen = false;
+        if (_window.AppWindow.Presenter.Kind != AppWindowPresenterKind.FullScreen) ToggleFullscreen();
+    }
+
     public void ToggleFullscreen()
     {
         var appWindow = _window.AppWindow;
         var on = appWindow.Presenter.Kind != AppWindowPresenterKind.FullScreen;
         _reader.SetFullscreen(on);
+        if (on)
+        {
+            if (appWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Restored })
+                _restoredBounds = new RectInt32(appWindow.Position.X, appWindow.Position.Y, appWindow.Size.Width, appWindow.Size.Height);
+            _holdBounds = true;
+        }
         appWindow.SetPresenter(on ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Overlapped);
+        if (!on) _holdBounds = false;
     }
+
+    /// <summary>True while in full screen, when the window's own size isn't the one to keep.</summary>
+    bool _holdBounds;
 
     /// <summary>
     /// Closing waits for the turns and restyles under way and writes the reader's place, then the
@@ -255,7 +285,7 @@ sealed class AppCoordinator
         catch (Exception error) { Debug.WriteLine(error); }
         var maximized = sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized };
         if (sender.Presenter.Kind == AppWindowPresenterKind.Overlapped || _restoredBounds != null)
-            WindowPlacement.Of(sender, maximized, _restoredBounds).Save(AppPaths.Window);
+            WindowPlacement.Of(sender, maximized, _restoredBounds, sender.Presenter.Kind == AppWindowPresenterKind.FullScreen).Save(AppPaths.Window);
         try { if (!_isShowingLibrary) await _reader.KeepPlaceAsync(); }
         catch (Exception error) { Debug.WriteLine(error); }
         _closeKept = true;

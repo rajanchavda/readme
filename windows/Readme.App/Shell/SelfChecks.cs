@@ -49,6 +49,7 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
             else if (mode == "finishing") await FinishingAsync(rest[1]);
             else if (mode == "collections") await CollectionsAsync(rest[1]);
             else if (mode == "edges") await EdgesAsync(rest[1]);
+            else if (mode == "enterfullscreen") await EnterFullscreenAsync(rest[1]);
             else await ReadAsync(rest.ElementAtOrDefault(1) ?? throw new ArgumentException("read needs a book"));
         }
         catch (Exception error)
@@ -605,6 +606,9 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
         for (var i = 0; i < 100 && reader.Location == null; i++) await Task.Delay(150);
         await Task.Delay(800);
         Record("reopened", Where());
+        // Full screen comes back once the book is open, as the text size depends on it.
+        await Task.Delay(1500);
+        Record("reopenedFullscreen", new { reader.IsFullscreen, presenter = app.AppWindow.Presenter.Kind.ToString() });
         Record("window", new { app.AppWindow.Position.X, app.AppWindow.Position.Y, app.AppWindow.Size.Width, app.AppWindow.Size.Height });
         await Shot("7-reopened");
         // Where the saved place lands once everything has loaded, against where the reopen put it.
@@ -1334,6 +1338,16 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
             results.Add(new { selectedBefore, after = await After("click near the edge with text selected", 900) });
         }
         Record("clicks", results);
+    }
+
+    /// <summary>Opens a book, goes into full screen and closes as the close button does, for <c>resume</c> to check it comes back so.</summary>
+    async Task EnterFullscreenAsync(string book)
+    {
+        await app.ImportAndOpenAsync([book]);
+        await Task.Delay(1000);
+        app.ToggleFullscreen();
+        await Task.Delay(1500);
+        Record("fullscreen", new { reader.IsFullscreen, presenter = app.AppWindow.Presenter.Kind.ToString(), at = Where() });
     }
 
     object? Where() => reader.Location is { } l
