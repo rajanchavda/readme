@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Web.WebView2.Core;
+using Readme.Core.Formats;
 using Readme.Core.Model;
 using Readme.Core.Reader;
 using Readme.Core.Storage;
@@ -9,7 +10,14 @@ using Windows.Storage.Streams;
 
 namespace Readme.App.Reader;
 
-public sealed class BookWebViewException(string message) : Exception(message);
+public sealed class BookWebViewException(string message) : Exception(message)
+{
+    /// <summary>What formats/pdf.js rejects with for a PDF that needs a password (<c>PASSWORD_REQUIRED</c>).</summary>
+    public const string PasswordCode = "readme:password-required";
+
+    /// <summary>Whether the book is a PDF that needs a password.</summary>
+    public bool IsPasswordRequired => Message.Contains(PasswordCode, StringComparison.Ordinal);
+}
 
 /// <summary>A key pressed in the page, as bridge.js reports it.</summary>
 public readonly record struct PageKey(string Key, Modifiers Modifiers, bool IsRepeat);
@@ -18,7 +26,7 @@ public readonly record struct PageKey(string Key, Modifiers Modifiers, bool IsRe
 public sealed record SelectionInfo(string Cfi, string Text, double Fraction, string? ChapterTitle, Box Rect);
 
 /// <summary>
-/// Shows one EPUB, paginated by foliate-js in a WebView2 (BookWebView.swift). Moves run in the order
+/// Shows one book, paginated by foliate-js in a WebView2 (BookWebView.swift). Moves run in the order
 /// they're asked for and return the new location, or null if nothing moved. <see cref="Relocated"/>
 /// hears each settled location once, whatever caused it.
 ///
@@ -53,6 +61,11 @@ public sealed class BookWebView
     public string Css { get; private set; } = "";
     public int Columns { get; private set; } = 2;
     public double? ColumnWidth { get; private set; }
+    /// <summary>
+    /// The theme, which a book of fixed pages (a PDF) is tinted or inverted for, as its own colours can't
+    /// be restyled; flowing text takes the theme from <see cref="Css"/>. Its name in the page (bridge.js).
+    /// </summary>
+    public string Theme { get; private set; } = "paper";
     public int RejectedMessages { get; private set; }
 
     public event Action<ReaderLocation>? Relocated;
@@ -72,9 +85,16 @@ public sealed class BookWebView
     public event Action<SelectionInfo?>? SelectionChanged;
     /// <summary>A click on a highlight, with its box in the view.</summary>
     public event Action<string, Box>? HighlightClicked;
+    /// <summary>
+    /// The page found a highlight's words away from its CFI (a PDF's text laid out differently by a
+    /// newer PDF.js, say) and drew it there: the CFI it had and the one to keep.
+    /// </summary>
+    public event Action<string, string>? HighlightMoved;
 
     /// <summary>The highlights drawn, and their colour, as last set.</summary>
     public IReadOnlyList<string> HighlightCfis { get; private set; } = [];
+    /// <summary>The words each highlight was made on, by CFI, so the page can find one again by them.</summary>
+    public IReadOnlyDictionary<string, string> HighlightTexts { get; private set; } = new Dictionary<string, string>();
     public string HighlightColor { get; private set; } = "";
 
     /// <summary>
@@ -167,6 +187,7 @@ public sealed class BookWebView
         CurrentLocation = null;
         // A new page has none drawn.
         HighlightCfis = [];
+        HighlightTexts = new Dictionary<string, string>();
         if (!System.IO.File.Exists(file)) throw new BookWebViewException("The book's file can't be read");
         await LoadReaderAsync();
         if (generation != _openGeneration) throw new OperationCanceledException();
@@ -174,7 +195,7 @@ public sealed class BookWebView
         JsonElement reply;
         try
         {
-            reply = await CallAsync($"readmeBridge.open({Js(url)}, {Js(cfi)}, {Js(Css)}, {Columns}, {Js(ColumnWidth)})", OpenTimeout);
+            reply = await CallAsync($"readmeBridge.open({Js(url)}, {Js(cfi)}, {Js(Css)}, {Columns}, {Js(ColumnWidth)}, {Js(Theme)})", OpenTimeout);
         }
         catch (BookWebViewException) when (generation != _openGeneration)
         {
@@ -269,23 +290,31 @@ public sealed class BookWebView
     /// <summary>The words at <paramref name="cfi"/> glow for a moment in <paramref name="color"/>.</summary>
     public Task FlashAsync(string cfi, string color) => TryAsync($"readmeBridge.flash({Js(cfi)}, {Js(color)})");
 
-    /// <summary>Draws exactly <paramref name="cfis"/> as highlights, in <paramref name="color"/>.</summary>
-    public async Task SetHighlightsAsync(IReadOnlyList<string> cfis, string color)
+    /// <summary>
+    /// Draws exactly <paramref name="cfis"/> as highlights, in <paramref name="color"/>.
+    /// <paramref name="texts"/> are their words, by CFI.
+    /// </summary>
+    public async Task SetHighlightsAsync(IReadOnlyList<string> cfis, string color, IReadOnlyDictionary<string, string>? texts = null)
     {
         HighlightCfis = cfis;
+        HighlightTexts = (texts ?? new Dictionary<string, string>())
+            .Where(pair => cfis.Contains(pair.Key)).ToDictionary(pair => pair.Key, pair => pair.Value);
         HighlightColor = color;
-        if (IsOpen) await TryAsync($"readmeBridge.setHighlights({Js(cfis)}, {Js(color)})");
+        if (IsOpen) await TryAsync($"readmeBridge.setHighlights({Js(cfis)}, {Js(color)}, {Js(HighlightTexts)})");
     }
 
-    public async Task AddHighlightAsync(string cfi)
+    /// <summary>Draws a highlight on <paramref name="cfi"/>, made on the words <paramref name="text"/>.</summary>
+    public async Task AddHighlightAsync(string cfi, string? text = null)
     {
         HighlightCfis = [.. HighlightCfis.Where(c => c != cfi), cfi];
-        await TryAsync($"readmeBridge.addHighlight({Js(cfi)})");
+        if (text != null) HighlightTexts = new Dictionary<string, string>(HighlightTexts) { [cfi] = text };
+        await TryAsync($"readmeBridge.addHighlight({Js(cfi)}, {Js(text)})");
     }
 
     public async Task RemoveHighlightAsync(string cfi)
     {
         HighlightCfis = [.. HighlightCfis.Where(c => c != cfi)];
+        HighlightTexts = HighlightTexts.Where(pair => pair.Key != cfi).ToDictionary(pair => pair.Key, pair => pair.Value);
         await TryAsync($"readmeBridge.removeHighlight({Js(cfi)})");
     }
 
@@ -392,6 +421,58 @@ public sealed class BookWebView
         catch (Exception error) when (error is BookWebViewException or TimeoutException) { return (null, null); }
     }
 
+    /// <summary>What the reader offers for the open book's format, or a reflowable book's if it doesn't say.</summary>
+    public async Task<BookCapabilities> CapabilitiesAsync()
+    {
+        try
+        {
+            var info = await CallAsync("readmeBridge.bookInfo()");
+            return info.TryGetProperty("capabilities", out var value) && BookCapabilities.From(value) is { } capabilities
+                ? capabilities : BookCapabilities.Reflowable;
+        }
+        catch (Exception error) when (error is BookWebViewException or TimeoutException) { return BookCapabilities.Reflowable; }
+    }
+
+    /// <summary>
+    /// False for a book with no text to search or highlight, such as a PDF of scanned pages; null when
+    /// it couldn't be told. It reads the first pages' text, so it's asked once the book is laid out.
+    /// </summary>
+    public async Task<bool?> HasTextAsync()
+    {
+        try
+        {
+            var value = await CallAsync("readmeBridge.hasText()");
+            return value.ValueKind is JsonValueKind.True or JsonValueKind.False ? value.GetBoolean() : null;
+        }
+        catch (Exception error) when (error is BookWebViewException or TimeoutException) { return null; }
+    }
+
+    /// <summary>
+    /// For a book of fixed pages (a PDF), its first page's width over its height, which the window
+    /// sizes the book by; null for flowing text (BookWebView.Info.pageAspect on the Mac).
+    /// </summary>
+    public async Task<double?> PageAspectAsync()
+    {
+        try
+        {
+            var info = await CallAsync("readmeBridge.bookInfo()");
+            return info.TryGetProperty("pageAspect", out var value) && value.ValueKind == JsonValueKind.Number
+                && value.GetDouble() is > 0 and var aspect ? aspect : null;
+        }
+        catch (Exception error) when (error is BookWebViewException or TimeoutException) { return null; }
+    }
+
+    /// <summary>Every page's printed label, in order, for Go to Page, or null when the book's pages have none.</summary>
+    public async Task<IReadOnlyList<string>?> PageLabelsAsync()
+    {
+        try
+        {
+            var reply = await CallAsync("readmeBridge.pageLabels()");
+            return reply.ValueKind == JsonValueKind.Array ? reply.Deserialize<List<string>>(Json.Library) : null;
+        }
+        catch (Exception error) when (error is BookWebViewException or TimeoutException) { return null; }
+    }
+
     /// <summary>The book's own cover image, as the file holds it, or null if it has none or it can't be read.</summary>
     public async Task<byte[]?> CoverAsync()
     {
@@ -401,6 +482,40 @@ public sealed class BookWebView
             return reply.ValueKind == JsonValueKind.String ? Convert.FromBase64String(reply.GetString()!) : null;
         }
         catch (Exception error) when (error is BookWebViewException or TimeoutException or FormatException) { return null; }
+    }
+
+    /// <summary>
+    /// What <see cref="BookInfoAsync"/> and <see cref="CoverAsync"/> would say of the book in
+    /// <paramref name="file"/>, read through its format's web adapter alone, with no pages laid out and
+    /// nothing left open (BookWebView.swift's <c>details(of:)</c>). For importing a format whose renderer
+    /// isn't built yet (fixed layout, until Phase 3 of the PDF plan).
+    /// </summary>
+    public async Task<(string? Title, string? Author, byte[]? Cover)> DetailsAsync(string file)
+    {
+        await InitializeAsync();
+        var generation = ++_openGeneration;
+        IsOpen = false;
+        CurrentLocation = null;
+        HighlightCfis = [];
+        if (!System.IO.File.Exists(file)) throw new BookWebViewException("The book's file can't be read");
+        await LoadReaderAsync();
+        if (generation != _openGeneration) throw new OperationCanceledException();
+        JsonElement reply;
+        try
+        {
+            reply = await CallAsync($"readmeBridge.details({Js(_scheme.Serve(file))})", OpenTimeout);
+        }
+        catch (BookWebViewException) when (generation != _openGeneration)
+        {
+            throw new OperationCanceledException();
+        }
+        if (generation != _openGeneration) throw new OperationCanceledException();
+        static string? Text(JsonElement e, string name) =>
+            e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        byte[]? cover = null;
+        try { cover = Text(reply, "cover") is { } encoded ? Convert.FromBase64String(encoded) : null; }
+        catch (FormatException) { }
+        return (Text(reply, "title"), Text(reply, "author"), cover);
     }
 
     /// <summary>Lets go of the book: nothing more is read or kept from it, until the next open.</summary>
@@ -417,21 +532,48 @@ public sealed class BookWebView
     /// Applies reading styles and columns, and holds the reader's place; they also apply to any book
     /// opened later. By the time this returns, the position has re-settled.
     /// </summary>
-    public async Task ApplyStylesAsync(string css, int columns, double? columnWidth)
+    public async Task ApplyStylesAsync(string css, int columns, double? columnWidth, Theme theme = Core.Reader.Theme.Paper)
     {
         Css = css;
         Columns = Math.Max(1, columns);
         ColumnWidth = columnWidth;
+        Theme = ThemeName(theme);
         if (!IsOpen) return;
         var heard = _relocationsHeard;
         try
         {
-            await CallAsync($"readmeBridge.applyStyles({Js(css)}, {Columns}, {Js(columnWidth)})");
+            await CallAsync($"readmeBridge.applyStyles({Js(css)}, {Columns}, {Js(columnWidth)}, {Js(Theme)})");
             Take(Location(await CallAsync("readmeBridge.location()")), heard);
         }
         catch (Exception error) when (error is BookWebViewException or TimeoutException)
         {
             Debug.WriteLine($"Applying styles failed: {error.Message}");
+        }
+    }
+
+    /// <summary>The theme's name in the reader page: "paper", "sepia" or "night".</summary>
+    public static string ThemeName(Theme theme) => theme.ToString().ToLowerInvariant();
+
+    /// <summary>
+    /// Zooms a book of fixed pages (<c>capabilities.zoom</c>) and answers how it's zoomed once the pages
+    /// are drawn (BookWebView.swift's <c>setZoom</c>); a book of flowing text stays at fit. Null if no
+    /// book is open or the page didn't answer.
+    /// </summary>
+    public async Task<PageZoom?> SetZoomAsync(PageZoom.Request request)
+    {
+        if (!IsOpen) return null;
+        try
+        {
+            var reply = await CallAsync($"readmeBridge.setZoom({Js(request.Argument)})");
+            return reply.ValueKind == JsonValueKind.Object
+                && reply.TryGetProperty("factor", out var factor) && factor.ValueKind == JsonValueKind.Number
+                && reply.TryGetProperty("pans", out var pans) && pans.ValueKind is JsonValueKind.True or JsonValueKind.False
+                ? new PageZoom(factor.GetDouble(), pans.GetBoolean()) : null;
+        }
+        catch (Exception error) when (error is BookWebViewException or TimeoutException)
+        {
+            Debug.WriteLine($"Zooming failed: {error.Message}");
+            return null;
         }
     }
 
@@ -557,7 +699,27 @@ public sealed class BookWebView
                 if (message.TryGetProperty("cfi", out var cfi) && cfi.GetString() is { } value && Rect(message) is { } rect)
                     HighlightClicked?.Invoke(value, rect);
                 break;
+            case "highlight-moved":
+                if (message.TryGetProperty("cfi", out var from) && from.ValueKind == JsonValueKind.String
+                    && message.TryGetProperty("to", out var to) && to.ValueKind == JsonValueKind.String)
+                    MovedHighlight(from.GetString()!, to.GetString()!);
+                break;
         }
+    }
+
+    void MovedHighlight(string from, string to)
+    {
+        if (!HighlightCfis.Contains(from)) return;
+        HighlightCfis = HighlightCfis.Contains(to)
+            ? [.. HighlightCfis.Where(c => c != from)]
+            : [.. HighlightCfis.Select(c => c == from ? to : c)];
+        if (HighlightTexts.TryGetValue(from, out var text))
+        {
+            var texts = HighlightTexts.Where(pair => pair.Key != from).ToDictionary(pair => pair.Key, pair => pair.Value);
+            texts[to] = text;
+            HighlightTexts = texts;
+        }
+        HighlightMoved?.Invoke(from, to);
     }
 
     static Box? Rect(JsonElement message)

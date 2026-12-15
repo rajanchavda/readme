@@ -8,9 +8,14 @@ enum BookWebViewError: Error, Equatable {
     case javaScript(String)
     case timedOut
     case superseded
+    /// A PDF that needs a password, which formats/pdf.js says with `passwordCode`.
+    case passwordProtected
+
+    /// What formats/pdf.js rejects with for a PDF that needs a password (`PASSWORD_REQUIRED`).
+    static let passwordCode = "readme:password-required"
 }
 
-/// Shows one EPUB, paginated by foliate-js in a `WKWebView`.
+/// Shows one book, paginated by foliate-js in a `WKWebView`, through its format's web adapter.
 ///
 /// To use it offscreen, host it in a window: `webView` is exposed for `takeSnapshot`. It keeps
 /// working in a window that isn't on screen, although WebKit slows the page's timers there.
@@ -41,6 +46,9 @@ final class BookWebView: NSView {
     private(set) var columns = 2
     /// The width, in points, columns should have, or nil to let foliate pick. See `SpreadLayout`.
     private(set) var columnWidth: Double?
+    /// The theme, which a book of fixed pages (a PDF) is tinted or inverted for, as its own colours
+    /// can't be restyled. Flowing text takes the theme from `css`.
+    private(set) var theme = Theme.paper
     var isBookOpen: Bool { isOpen }
     let webView: WKWebView
     /// Messages the page sent that weren't the bridge's. Nothing in a book should be able to send any.
@@ -56,7 +64,8 @@ final class BookWebView: NSView {
         """#
     private static let log = Logger(subsystem: "com.rajanchavda.Readme", category: "BookWebView")
 
-    private let scheme: BookScheme
+    /// Internal, not private, so tests can serve a book of their own.
+    let scheme: BookScheme
     private let delegate = BookWebViewDelegate()
     private var isOpen = false
     private var isBlockingRemoteLoads = false
@@ -78,7 +87,13 @@ final class BookWebView: NSView {
     private var openReply: Reply?
     private var loadTimer: Task<Void, Never>?
 
-    override init(frame: NSRect) {
+    override convenience init(frame: NSRect) {
+        self.init(frame: frame, formats: .standard)
+    }
+
+    /// A view that opens `formats`. Those that bring their own web adapter (`BookFormat.webAdapter`)
+    /// have it added to the reader page before its modules load.
+    init(frame: NSRect, formats: BookFormats) {
         let webRoot = Bundle.main.resourceURL!.appendingPathComponent("Web", isDirectory: true)
         scheme = BookScheme(webRoot: webRoot)
         let configuration = WKWebViewConfiguration()
@@ -86,6 +101,11 @@ final class BookWebView: NSView {
         configuration.websiteDataStore = .nonPersistent()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.userContentController.add(delegate, name: "readme")
+        for adapter in formats.all.compactMap(\.webAdapter) {
+            configuration.userContentController.addUserScript(WKUserScript(
+                source: "(globalThis.readmeFormatQueue ??= []).push(\(adapter))",
+                injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         webView = WKWebView(frame: NSRect(origin: .zero, size: frame.size), configuration: configuration)
         super.init(frame: frame)
         delegate.owner = self
@@ -141,13 +161,14 @@ final class BookWebView: NSView {
         let location: ReaderLocation?
         do {
             location = try await call(
-                "return await readmeBridge.open(url, cfi, css, columns, columnWidth)",
+                "return await readmeBridge.open(url, cfi, css, columns, columnWidth, theme)",
                 arguments: [
                     "url": bookURL.absoluteString,
                     "cfi": cfi ?? NSNull(),
                     "css": css,
                     "columns": columns,
                     "columnWidth": columnWidth ?? NSNull(),
+                    "theme": theme.rawValue,
                 ],
                 as: ReaderLocation.self,
                 timeout: Self.openTimeout,
@@ -155,6 +176,7 @@ final class BookWebView: NSView {
         } catch BookWebViewError.javaScript(let message) {
             // The page was replaced by a newer open, which is why this call failed.
             guard generation == openGeneration else { throw BookWebViewError.superseded }
+            if message.contains(BookWebViewError.passwordCode) { throw BookWebViewError.passwordProtected }
             throw BookWebViewError.openFailed(message)
         }
         guard generation == openGeneration else { throw BookWebViewError.superseded }
@@ -162,12 +184,52 @@ final class BookWebView: NSView {
         isOpen = true
         self.bookURL = url
         currentLocation = location
-        if !highlightCFIs.isEmpty { await setHighlights(highlightCFIs, color: highlightColor) }
+        if !highlightCFIs.isEmpty { await setHighlights(highlightCFIs, texts: highlightTexts, color: highlightColor) }
         guard generation == openGeneration else { throw BookWebViewError.superseded }
         if let markerCFI { await setMarker(markerCFI) }
         guard generation == openGeneration else { throw BookWebViewError.superseded }
         if bounds.size != sizeAtOpen { scheduleRelayout() }
         return currentLocation ?? location
+    }
+
+    /// What `info()` and `coverData()` would say of the book at `url`, read through its format's web
+    /// adapter alone, with no pages laid out and nothing left open. For importing a format whose
+    /// renderer isn't built yet (fixed layout, until Phase 3 of the PDF plan).
+    func details(of url: URL) async throws -> (info: Info, cover: Data?) {
+        openGeneration += 1
+        let generation = openGeneration
+        openReply?.finish(.failure(BookWebViewError.superseded))
+        openReply = nil
+        isOpen = false
+        currentLocation = nil
+        bookURL = nil
+        guard FileManager.default.isReadableFile(atPath: url.path) else { throw BookWebViewError.unreadable }
+        try await blockRemoteLoads()
+        guard generation == openGeneration else { throw BookWebViewError.superseded }
+        try await loadReader()
+        guard generation == openGeneration else { throw BookWebViewError.superseded }
+        struct Details: Decodable, Sendable {
+            var title: String?
+            var author: String?
+            var format: String?
+            var capabilities: BookCapabilities?
+            var cover: String?
+        }
+        let details: Details?
+        do {
+            details = try await call(
+                "return await readmeBridge.details(url)",
+                arguments: ["url": scheme.serve(book: url).absoluteString],
+                as: Details.self, timeout: Self.openTimeout, isOpenCall: true)
+        } catch BookWebViewError.javaScript(let message) {
+            guard generation == openGeneration else { throw BookWebViewError.superseded }
+            if message.contains(BookWebViewError.passwordCode) { throw BookWebViewError.passwordProtected }
+            throw BookWebViewError.openFailed(message)
+        }
+        guard generation == openGeneration else { throw BookWebViewError.superseded }
+        guard let details else { throw BookWebViewError.openFailed("The book said nothing") }
+        let info = Info(title: details.title, author: details.author, format: details.format, capabilities: details.capabilities)
+        return (info, details.cover.flatMap { Data(base64Encoded: $0) })
     }
 
     /// A required part of the design. WebKit won't run in a sandboxed app without the
@@ -271,14 +333,35 @@ final class BookWebView: NSView {
     /// The highlights drawn on the book, and their colour. Kept here so a book opened later has them too.
     private(set) var highlightCFIs: [String] = []
     private(set) var highlightColor = "#f2c744"
+    /// The words each highlight was made on, by CFI, so the page can find a highlight again by its
+    /// words when its CFI no longer leads to them (see `onHighlightMoved`).
+    private(set) var highlightTexts: [String: String] = [:]
 
-    /// Draws exactly these highlights, in `color`.
-    func setHighlights(_ cfis: [String], color: String) async {
+    /// Draws exactly these highlights, in `color`. `texts` are their words, by CFI.
+    func setHighlights(_ cfis: [String], texts: [String: String] = [:], color: String) async {
         highlightCFIs = cfis
+        highlightTexts = texts.filter { cfis.contains($0.key) }
         highlightColor = color
         guard isOpen else { return }
         _ = try? await call(
-            "await readmeBridge.setHighlights(cfis, color)", arguments: ["cfis": cfis, "color": color], as: Bool.self)
+            "await readmeBridge.setHighlights(cfis, color, texts)",
+            arguments: ["cfis": cfis, "color": color, "texts": highlightTexts], as: Bool.self)
+    }
+
+    /// Hears the page find a highlight's words somewhere other than its CFI leads (a PDF's text laid
+    /// out differently by a newer PDF.js, say): the CFI it had and the one it's drawn at now, which
+    /// is the one to keep.
+    var onHighlightMoved: ((_ from: String, _ to: String) -> Void)?
+
+    private func highlightMoved(from: String, to: String) {
+        guard let place = highlightCFIs.firstIndex(of: from) else { return }
+        if highlightCFIs.contains(to) {
+            highlightCFIs.remove(at: place)
+        } else {
+            highlightCFIs[place] = to
+        }
+        if let text = highlightTexts.removeValue(forKey: from) { highlightTexts[to] = text }
+        onHighlightMoved?(from, to)
     }
 
     /// The reading marker, as the page keeps it: a point at the start of the spread it was set on.
@@ -303,13 +386,18 @@ final class BookWebView: NSView {
         return reply.cfi
     }
 
-    func addHighlight(_ cfi: String) async {
+    /// Draws a highlight on `cfi`, made on the words `text`.
+    func addHighlight(_ cfi: String, text: String? = nil) async {
         if !highlightCFIs.contains(cfi) { highlightCFIs.append(cfi) }
-        _ = try? await call("await readmeBridge.addHighlight(cfi)", arguments: ["cfi": cfi], as: Bool.self)
+        if let text { highlightTexts[cfi] = text }
+        _ = try? await call(
+            "await readmeBridge.addHighlight(cfi, text)", arguments: ["cfi": cfi, "text": text ?? NSNull()],
+            as: Bool.self)
     }
 
     func removeHighlight(_ cfi: String) async {
         highlightCFIs.removeAll { $0 == cfi }
+        highlightTexts[cfi] = nil
         _ = try? await call("await readmeBridge.removeHighlight(cfi)", arguments: ["cfi": cfi], as: Bool.self)
     }
 
@@ -440,6 +528,43 @@ final class BookWebView: NSView {
         }
     }
 
+    /// A zoomed two-page spread's fold, as the page draws it, and the part of the view its pages cover,
+    /// in points from the view's top left. The fold can be panned out of view, past either side.
+    struct SpreadOnShow: Decodable, Equatable, Sendable {
+        var fold: CGFloat
+        var x, y, width, height: CGFloat
+        var frame: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+        var isFoldOnShow: Bool { fold - x >= 1 && x + width - fold >= 1 }
+    }
+
+    /// A spot on the pages on show, as shares of their width and height from their top left, so it
+    /// can be found again at another zoom.
+    struct PageSpot: Codable, Equatable, Sendable {
+        var x, y: Double
+    }
+
+    /// The spot of the pages under `point`, in points from the view's top left. Nil with no fixed
+    /// pages on show.
+    func spot(at point: CGPoint) async throws -> PageSpot? {
+        guard isOpen else { return nil }
+        return try await call(
+            "return readmeBridge.pageSpotAt(x, y)", arguments: ["x": point.x, "y": point.y], as: PageSpot.self)
+    }
+
+    /// Pans the pages so `spot` lies under `point`, as near as the pages' edges allow.
+    func show(_ spot: PageSpot, at point: CGPoint) async throws {
+        guard isOpen else { return }
+        _ = try await call(
+            "readmeBridge.showPageSpot(x, y, atX, atY); return true",
+            arguments: ["x": spot.x, "y": spot.y, "atX": point.x, "atY": point.y], as: Bool.self)
+    }
+
+    /// The spread on show, for a turn hinged at its fold, or nil with one page on show or at fit page.
+    func spreadOnShow() async throws -> SpreadOnShow? {
+        guard isOpen else { return nil }
+        return try await call("return readmeBridge.spreadOnShow()", as: SpreadOnShow.self)
+    }
+
     /// Where the reader is, as the page holds it across layout changes: the place last gone to, or
     /// the start of where a turn landed. A book opened at a place it couldn't find has where it opened.
     func place() async -> String? {
@@ -472,7 +597,7 @@ final class BookWebView: NSView {
     func flash(_ cfi: String, color: String) async {
         guard isOpen else { return }
         _ = try? await call(
-            "readmeBridge.flash(cfi, color); return true", arguments: ["cfi": cfi, "color": color], as: Bool.self)
+            "await readmeBridge.flash(cfi, color); return true", arguments: ["cfi": cfi, "color": color], as: Bool.self)
     }
 
     /// The page number in the spread's corner, and its colour, as the page draws it. For tests.
@@ -488,10 +613,22 @@ final class BookWebView: NSView {
 
     // MARK: Library details
 
-    /// What the book says about itself, as the library lists it.
+    /// What the book says about itself, as the library lists it, and its format and what the reader
+    /// offers for it.
     struct Info: Decodable, Sendable, Equatable {
         var title: String?
         var author: String?
+        var format: String? = nil
+        var capabilities: BookCapabilities? = nil
+        /// For a book of fixed pages (a PDF), its first page's width over its height, which the
+        /// window sizes the book by. Nil for flowing text.
+        var pageAspect: Double? = nil
+    }
+
+    /// Every page's printed label, in order, for Go to Page, or nil when the book's pages have none.
+    func pageLabels() async -> [String]? {
+        guard isOpen else { return nil }
+        return try? await call("return readmeBridge.pageLabels()", as: [String].self)
     }
 
     func info() async -> Info? {
@@ -502,6 +639,13 @@ final class BookWebView: NSView {
             Self.log.error("Reading the book's details failed: \(String(describing: error), privacy: .public)")
             return nil
         }
+    }
+
+    /// Whether the book has any text to search or highlight: false for a PDF of scanned pages, nil
+    /// when it couldn't be told. It reads the first pages' text, so it's asked once the book is laid out.
+    func hasText() async -> Bool? {
+        guard isOpen else { return nil }
+        return try? await call("return await readmeBridge.hasText()", as: Bool?.self) ?? nil
     }
 
     /// The cover image as the book holds it, in whatever format that is, or nil if it has none or it
@@ -537,16 +681,20 @@ final class BookWebView: NSView {
     ///
     /// `columnWidth` is how wide each column should be, so that line width shows in the text. The page
     /// works out what to give foliate from its own size, and does so again when the view is resized.
-    func applyStyles(css: String, columns: Int, columnWidth: Double? = nil) async {
+    func applyStyles(css: String, columns: Int, columnWidth: Double? = nil, theme: Theme = .paper) async {
         self.css = css
         self.columns = max(1, columns)
         self.columnWidth = columnWidth
+        self.theme = theme
         guard isOpen else { return }
         let heard = relocationsHeard
         do {
             _ = try await call(
-                "await readmeBridge.applyStyles(css, columns, columnWidth)",
-                arguments: ["css": css, "columns": self.columns, "columnWidth": columnWidth ?? NSNull()],
+                "await readmeBridge.applyStyles(css, columns, columnWidth, theme)",
+                arguments: [
+                    "css": css, "columns": self.columns, "columnWidth": columnWidth ?? NSNull(),
+                    "theme": theme.rawValue,
+                ],
                 as: Bool.self)
             let location = try await call(
                 "return readmeBridge.location()", as: ReaderLocation.self)
@@ -554,6 +702,20 @@ final class BookWebView: NSView {
             take(location, ifNothingHeardSince: heard)
         } catch {
             Self.log.error("Applying styles failed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// Zooms a book of fixed pages (`capabilities.zoom`): "in" or "out" a step between fit and 400%,
+    /// "fit-page", "fit-width", or a multiple of fit page. Answers how it's zoomed once the pages are
+    /// drawn; a book of flowing text stays at fit. Nil if no book is open or the page didn't answer.
+    func setZoom(_ value: PageZoom.Request) async -> PageZoom? {
+        guard isOpen else { return nil }
+        do {
+            return try await call(
+                "return await readmeBridge.setZoom(value)", arguments: ["value": value.argument], as: PageZoom.self)
+        } catch {
+            Self.log.error("Zooming failed: \(String(describing: error), privacy: .public)")
+            return nil
         }
     }
 
@@ -646,6 +808,12 @@ final class BookWebView: NSView {
             } else {
                 onSelection?(nil)
             }
+        case ("highlight-moved", _):
+            if let from = event.cfi, let to = event.to {
+                highlightMoved(from: from, to: to)
+            } else {
+                rejectedMessageCount += 1
+            }
         case ("highlight", _):
             if let cfi = event.cfi, let rect = event.rect {
                 onHighlightClicked?(cfi, CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height))
@@ -675,6 +843,8 @@ final class BookWebView: NSView {
         var load: String?
         var landed: Bool?
         var cfi: String?
+        /// For `highlight-moved`, the CFI the highlight is at now.
+        var to: String?
         var text: String?
         var fraction: Double?
         var label: String?
@@ -742,5 +912,35 @@ private final class BookWebViewDelegate: NSObject, WKNavigationDelegate, WKScrip
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         owner?.webContentProcessDied()
+    }
+}
+
+/// How a book of fixed pages is zoomed: how many times the size that fits the window its pages are
+/// drawn at, and whether that's bigger than the window, so the page pans under the wheel and turns
+/// without the curl, whose pictures are of whole pages.
+struct PageZoom: Decodable, Equatable, Sendable {
+    var factor: Double
+    var pans: Bool
+
+    static let fit = PageZoom(factor: 1, pans: false)
+
+    /// Bigger than fit page, so the book has the whole desk (`BookFrame` `fillsDesk`).
+    var isPastFit: Bool { factor > 1.001 }
+
+    /// What `BookWebView.setZoom` is asked for.
+    enum Request: Equatable, Sendable {
+        case zoomIn, zoomOut, fitPage, fitWidth
+        /// A multiple of fit page, such as the zoom already chosen, again after the book's resized.
+        case factor(Double)
+
+        var argument: String {
+            switch self {
+            case .zoomIn: "in"
+            case .zoomOut: "out"
+            case .fitPage: "fit-page"
+            case .fitWidth: "fit-width"
+            case let .factor(factor): String(factor)
+            }
+        }
     }
 }

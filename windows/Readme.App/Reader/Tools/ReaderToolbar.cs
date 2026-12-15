@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using Readme.Core.Formats;
 using Readme.Core.Layout;
 using Readme.Core.Reader;
 
@@ -58,8 +59,12 @@ sealed class ReaderToolbar
         if (!awake) _isOver = false;
     }
 
-    /// <summary>Shows the settings and state as they are now, in the theme's colours.</summary>
-    public void Show(ReaderSettings settings, Theme theme, string? timeLeft, bool isFullscreen, bool isMarked)
+    /// <summary>
+    /// Shows the settings and state as they are now, in the theme's colours, with the text controls and
+    /// the time left only where the book's format offers them.
+    /// </summary>
+    public void Show(ReaderSettings settings, Theme theme, string? timeLeft, bool isFullscreen, bool isMarked, BookCapabilities capabilities,
+        PageZoom? zoom = null)
     {
         var ink = ToolColors.ChromeInk(theme);
         Root.Background = ToolStyle.Chrome(theme);
@@ -70,16 +75,35 @@ sealed class ReaderToolbar
             button.Click += (_, _) => SettingsChanged?.Invoke(settings with { Theme = choice });
             _row.Children.Add(button);
         }
-        _row.Children.Add(TextMenu(settings, ink));
-        var smaller = ToolStyle.Quiet(new Button { Content = "A−" }, ink, help: Help(ReaderCommand.SmallerText, "Smaller text"));
-        smaller.IsEnabled = settings.FontSize > ReaderCommands.MinFontSize;
-        smaller.Click += (_, _) => Command?.Invoke(ReaderCommand.SmallerText);
-        var bigger = ToolStyle.Quiet(new Button { Content = "A+" }, ink, help: Help(ReaderCommand.BiggerText, "Bigger text"));
-        bigger.IsEnabled = settings.FontSize < ReaderCommands.MaxFontSize;
-        bigger.Click += (_, _) => Command?.Invoke(ReaderCommand.BiggerText);
-        _row.Children.Add(smaller);
-        _row.Children.Add(bigger);
-        if (timeLeft != null)
+        if (capabilities.TextSettings)
+        {
+            _row.Children.Add(TextMenu(settings, ink));
+            var smaller = ToolStyle.Quiet(new Button { Content = "A−" }, ink, help: Help(ReaderCommand.SmallerText, "Smaller text"));
+            smaller.IsEnabled = settings.FontSize > ReaderCommands.MinFontSize;
+            smaller.Click += (_, _) => Command?.Invoke(ReaderCommand.SmallerText);
+            var bigger = ToolStyle.Quiet(new Button { Content = "A+" }, ink, help: Help(ReaderCommand.BiggerText, "Bigger text"));
+            bigger.IsEnabled = settings.FontSize < ReaderCommands.MaxFontSize;
+            bigger.Click += (_, _) => Command?.Invoke(ReaderCommand.BiggerText);
+            _row.Children.Add(smaller);
+            _row.Children.Add(bigger);
+        }
+        // A book of fixed pages zooms where flowing text would change size, between fit page and 400%
+        // (renderers/fixed.js ZOOM_STEPS), and fits its width.
+        if (capabilities.ZoomsInsteadOfText)
+        {
+            var factor = (zoom ?? PageZoom.Fit).Factor;
+            var zoomOut = ToolStyle.Quiet(new Button { Content = "−" }, ink, help: Help(ReaderCommand.SmallerText, "Zoom out"));
+            zoomOut.IsEnabled = factor > 1.001;
+            zoomOut.Click += (_, _) => Command?.Invoke(ReaderCommand.SmallerText);
+            var zoomIn = ToolStyle.Quiet(new Button { Content = "+" }, ink, help: Help(ReaderCommand.BiggerText, "Zoom in"));
+            zoomIn.IsEnabled = factor < 3.999;
+            zoomIn.Click += (_, _) => Command?.Invoke(ReaderCommand.BiggerText);
+            _row.Children.Add(zoomOut);
+            _row.Children.Add(zoomIn);
+            // Segoe Fluent Icons' "Fit page width" arrows.
+            _row.Children.Add(IconButton(Glyph("\uE9A6"), Help(ReaderCommand.FitWidth, "Fit width"), ReaderCommand.FitWidth, ink));
+        }
+        if (capabilities.TimeLeft && timeLeft != null)
             _row.Children.Add(new TextBlock
             {
                 Text = timeLeft,

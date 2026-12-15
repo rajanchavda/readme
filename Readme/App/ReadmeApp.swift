@@ -61,6 +61,8 @@ struct ReadmeApp: App {
                 CommandGroup(after: .toolbar) {
                     item(.biggerText)
                     item(.smallerText)
+                    item(.fitPage)
+                    item(.fitWidth)
                     Divider()
                     item(.toggleTOC)
                     item(.toggleHighlights)
@@ -130,7 +132,7 @@ private struct CommandItem: View {
     let action: () -> Void
 
     var body: some View {
-        Button(command.title, action: action)
+        Button(command.title(for: state.capabilities), action: action)
             .keyboardShortcut(
                 KeyEquivalent(Character(command.shortcut.key)),
                 modifiers: ReadmeApp.modifiers(command.shortcut.modifiers))
@@ -139,6 +141,7 @@ private struct CommandItem: View {
 
     private var isDisabled: Bool {
         if state.isShowingLibrary && command != .showLibrary && command != .toggleFullscreen { return true }
+        if !state.capabilities.allows(command) { return true }
         return command == .goToMarker && !state.hasMarker
     }
 }

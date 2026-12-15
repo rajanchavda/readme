@@ -39,6 +39,33 @@ private func mark(_ cfi: String, fraction: Double, text: String = "some words") 
         #expect(await store.highlights(bookID: "book").count == 1)
     }
 
+    @Test func aMovedHighlightKeepsItsNewPlace() async throws {
+        let folder = try positionsFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = HighlightStore(directory: folder)
+        let one = mark("epubcfi(/6/2!/4/4/2,/1:0,/1:4)", fraction: 0.1)
+        let two = mark("epubcfi(/6/4!/4/4/2,/1:0,/1:4)", fraction: 0.2)
+        await store.add(one, bookID: "book")
+        await store.add(two, bookID: "book")
+        await store.move(from: one.cfi, to: "epubcfi(/6/2!/4/4/6,/1:0,/1:4)", bookID: "book")
+        let kept = await HighlightStore(directory: folder).highlights(bookID: "book")
+        #expect(kept.map(\.cfi) == ["epubcfi(/6/2!/4/4/6,/1:0,/1:4)", two.cfi])
+        #expect(kept.first?.id == one.id)
+        #expect(kept.first?.text == one.text)
+    }
+
+    @Test func aHighlightMovedOntoAnotherIsKeptOnce() async throws {
+        let folder = try positionsFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = HighlightStore(directory: folder)
+        let one = mark("epubcfi(/6/2!/4/4/2,/1:0,/1:4)", fraction: 0.1)
+        let two = mark("epubcfi(/6/2!/4/4/6,/1:0,/1:4)", fraction: 0.1)
+        await store.add(one, bookID: "book")
+        await store.add(two, bookID: "book")
+        await store.move(from: one.cfi, to: two.cfi, bookID: "book")
+        #expect(await store.highlights(bookID: "book").map(\.id) == [two.id])
+    }
+
     @Test func removeTakesOutOne() async throws {
         let folder = try positionsFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

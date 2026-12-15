@@ -41,8 +41,13 @@ public interface ICurl<TImage> where TImage : class
     void SetProgress(double t);
     /// <summary>Runs from one progress to another at the curl's pace, then lays the page flat where it fell.</summary>
     void Play(double from, double to, Action completion);
-    /// <summary>Fades one whole spread into another, for readers who've asked for less motion.</summary>
-    void Crossfade(TImage from, TImage to, Action completion);
+    /// <summary>Covers the book with a still picture of it, until a turn begins over it or the curl comes off.</summary>
+    void Hold(TImage picture);
+    /// <summary>
+    /// Fades one whole spread into another, for readers who've asked for less motion. <paramref name="withSpine"/>
+    /// is false for pictures of zoomed pages, which have their spine in them, wherever it fell.
+    /// </summary>
+    void Crossfade(TImage from, TImage to, Action completion, bool withSpine = true);
     /// <summary>Finishes whatever's playing at once, completion included.</summary>
     void SnapToEnd();
     /// <summary>Takes the curl off, showing what's underneath.</summary>
@@ -100,6 +105,18 @@ public sealed class TurnCoordinator<TImage> where TImage : class
     readonly SpreadCache<TImage> _cache;
     readonly ICurl<TImage> _curl;
     readonly Func<bool> _reduceMotion;
+    /// <summary>
+    /// Whether the pages are zoomed past fit, which the cache's pictures, of whole pages at fit, don't show.
+    /// A press then turns the view as one sheet, from pictures of it taken before and after the move
+    /// (<see cref="TurnSheet"/>), and fingers pan rather than turn.
+    /// </summary>
+    readonly Func<bool> _isZoomed;
+    /// <summary>The visible book, for pictures of it as shown and for when its move has been drawn.</summary>
+    readonly ISpreadView<TImage>? _view;
+    /// <summary>A zoomed press's turn, from the press until its curl starts playing.</summary>
+    CancellationTokenSource? _sheetStop;
+    /// <summary>The direction of that turn while it hasn't moved the book yet, as it waits for its first picture.</summary>
+    TurnDirection? _sheetUnmoved;
     readonly TimeSpan _patience;
 
     /// <summary>Moves of the book that haven't finished settling.</summary>
@@ -122,8 +139,11 @@ public sealed class TurnCoordinator<TImage> where TImage : class
     int _linksLanding;
     readonly List<TaskCompletionSource> _linkWaiters = [];
 
-    public TurnCoordinator(ITurnBook book, SpreadCache<TImage> cache, ICurl<TImage> curl, Func<bool> reduceMotion, TimeSpan? patience = null)
+    public TurnCoordinator(ITurnBook book, SpreadCache<TImage> cache, ICurl<TImage> curl, Func<bool> reduceMotion, TimeSpan? patience = null,
+        Func<bool>? isZoomed = null, ISpreadView<TImage>? view = null)
     {
+        _isZoomed = isZoomed ?? (() => false);
+        _view = view;
         _book = book;
         _cache = cache;
         _curl = curl;
@@ -138,7 +158,7 @@ public sealed class TurnCoordinator<TImage> where TImage : class
     }
 
     /// <summary>True from a turn being accepted until the web view shows where it landed.</summary>
-    public bool IsTurning => _swipe != null || _waitingTurn != null || _moves > 0 || _curl.IsShowing;
+    public bool IsTurning => _swipe != null || _waitingTurn != null || _sheetStop != null || _moves > 0 || _curl.IsShowing;
 
     /// <summary>Raised when a move of the book is asked for (with its direction), and when every move under way has landed.</summary>
     public event Action<TurnDirection>? Moving;
@@ -153,6 +173,15 @@ public sealed class TurnCoordinator<TImage> where TImage : class
     {
         if (_book.CurrentLocation == null) return;
         if (isRepeat && (_unlanded > 0 || _waitingTurn != null)) return;
+        if (_isZoomed())
+        {
+            FinishEarlierTurns();
+            if (_unlanded == 0 && IsPastTheEnd(direction)) return;
+            // A press that overtakes a move still landing just moves, as a held key's do.
+            if (_unlanded > 0 || _view == null) Move(direction);
+            else TurnSheet(direction);
+            return;
+        }
         FinishEarlierTurns();
         if (_unlanded == 0 && StartOrDecline(direction)) return;
         Wait(direction, _patience);
@@ -170,6 +199,7 @@ public sealed class TurnCoordinator<TImage> where TImage : class
     public async Task LandedAsync()
     {
         if (_waitingTask is { } waiting) await waiting;
+        if (_sheetTask is { } sheet) await sheet;
         foreach (var move in _underWay.Values.ToList()) await move;
     }
 
@@ -199,6 +229,19 @@ public sealed class TurnCoordinator<TImage> where TImage : class
     /// <summary>Whatever's under way has to end before anything new can begin.</summary>
     void FinishEarlierTurns()
     {
+        // A zoomed turn still taking its pictures comes off, and makes its move if it hasn't.
+        if (_sheetStop is { } sheet)
+        {
+            sheet.Cancel();
+            _sheetStop = null;
+            _curlNumber++;
+            _curl.End();
+            if (_sheetUnmoved is { } unmoved)
+            {
+                _sheetUnmoved = null;
+                Move(unmoved);
+            }
+        }
         // As if the fingers let go where they are, not moving.
         if (_swipe is { } held) FinishSwipe(held.Tracker.Ended(0));
         _curl.SnapToEnd();
@@ -213,7 +256,8 @@ public sealed class TurnCoordinator<TImage> where TImage : class
 
     void StartSwipe(TurnDirection direction)
     {
-        if (_book.CurrentLocation == null) return;
+        // A zoomed page pans under the fingers; it has no page to hold up.
+        if (_book.CurrentLocation == null || _isZoomed()) return;
         FinishEarlierTurns();
         var tracker = new SwipeTracker(IsSinglePage ? _curl.Width : _curl.Width / 2);
         tracker.Began();
@@ -400,6 +444,56 @@ public sealed class TurnCoordinator<TImage> where TImage : class
             _curl.Play(forward ? 0 : 1, forward ? 1 : 0, () => Uncover(number, landing));
         }
     }
+
+    /// <summary>
+    /// Turns zoomed pages (TurnCoordinator.swift `turnSheet`): a picture of the view as it is covers it, the
+    /// book moves beneath, and once the new place is drawn at the same zoom, a picture of it is what the
+    /// turning sheet uncovers. It turns as one page across the view, as the spine may be out of view. Any
+    /// picture that doesn't come leaves the page to change without a curl.
+    /// </summary>
+    void TurnSheet(TurnDirection direction)
+    {
+        var view = _view!;
+        var number = ++_curlNumber;
+        var stop = new CancellationTokenSource();
+        _sheetStop = stop;
+        _sheetUnmoved = direction;
+        _sheetTask = Run();
+
+        async Task Run()
+        {
+            var before = await view.SnapshotAsync();
+            if (stop.IsCancellationRequested) return;
+            _sheetUnmoved = null;
+            if (before == null)
+            {
+                _sheetStop = null;
+                await Move(direction);
+                return;
+            }
+            _curl.Hold(before);
+            await Move(direction);
+            await view.SettleAsync();
+            if (stop.IsCancellationRequested || number != _curlNumber) return;
+            var after = await view.SnapshotAsync();
+            if (stop.IsCancellationRequested || number != _curlNumber) return;
+            _sheetStop = null;
+            if (after == null)
+            {
+                _curl.End();
+                return;
+            }
+            if (_reduceMotion()) _curl.Crossfade(before, after, () => Uncover(number, null), withSpine: false);
+            else
+            {
+                _curl.Begin(direction, CurlPieces<TImage>.Of(direction, before, after, isSinglePage: true));
+                var forward = direction == TurnDirection.Forward;
+                _curl.Play(forward ? 0 : 1, forward ? 1 : 0, () => Uncover(number, null));
+            }
+        }
+    }
+
+    Task? _sheetTask;
 
     /// <summary>The web view's move. They reach the book in the order they're made, and after any jump made before them.</summary>
     Task Move(TurnDirection direction)

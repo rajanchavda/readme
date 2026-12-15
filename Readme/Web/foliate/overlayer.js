@@ -14,6 +14,10 @@ export class Overlayer {
     get element() {
         return this.#svg
     }
+    // Readme: what's drawn, by key, so the view can draw them again from scratch (see view.js).
+    get keys() {
+        return [...this.#map.keys()]
+    }
     add(key, range, draw, options) {
         if (this.#map.has(key)) this.remove(key)
         if (typeof range === 'function') range = range(this.#svg.getRootNode())

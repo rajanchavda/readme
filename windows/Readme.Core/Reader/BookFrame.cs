@@ -32,7 +32,16 @@ public sealed record BookFrame
     public const double FullscreenSpreadWidth = 1500;
     public const double PageWidth = 560;
 
-    public BookFrame(double width, double height, ReaderSettings settings, bool fullscreen)
+    /// <param name="pageAspect">
+    /// The width over the height of a book of fixed pages (a PDF's first page), or null for flowing
+    /// text. Fixed pages are as big as the desk allows, one or two across by
+    /// <see cref="SpreadLayout.PdfColumns"/>, and the book is exactly as wide as they are.
+    /// </param>
+    /// <param name="fillsDesk">
+    /// Zoomed, fixed pages have the desk's whole reading area to pan in, as many across as at fit.
+    /// </param>
+    public BookFrame(double width, double height, ReaderSettings settings, bool fullscreen, double? pageAspect = null,
+        bool fillsDesk = false)
     {
         var scale = fullscreen ? ReadingCss.FullscreenScale : 1;
         FontSize = settings.FontSize * scale;
@@ -40,6 +49,15 @@ public sealed record BookFrame
         var inset = fullscreen ? (width * FullscreenMarginShare, height * FullscreenMarginShare) : (Margin, Margin);
         var area = new Box(inset.Item1, inset.Item2, width - 2 * inset.Item1, height - 2 * inset.Item2);
         var available = Math.Max(0, Math.Floor(area.Width));
+
+        if (pageAspect is double aspect && aspect > 0)
+        {
+            var pagesHeight = Math.Max(0, Math.Floor(area.Height));
+            Columns = SpreadLayout.PdfColumns(available, pagesHeight, aspect);
+            var pagesWidth = fillsDesk ? available : Math.Min(available, Round(Columns * aspect * pagesHeight));
+            Frame = new Box(Round(area.X + (area.Width - pagesWidth) / 2), Round(area.Y), pagesWidth, pagesHeight);
+            return;
+        }
 
         // Wider than usual if the text is large enough to need it for two pages, so a big enough
         // window always shows two.

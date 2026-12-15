@@ -263,6 +263,16 @@ export class View extends HTMLElement {
         this.renderer.addEventListener('relocate', e => this.#onRelocate(e.detail))
         this.renderer.addEventListener('create-overlayer', e =>
             e.detail.attach(this.#createOverlayer(e.detail)))
+        // Readme: a page whose text was made anew (a PDF page drawn again) has its annotations
+        // found in the new text, and the overlay announced again for those it couldn't hold before
+        // the text was there.
+        this.renderer.addEventListener('redraw-overlayer', ({ detail: { index, overlayer, waits } }) => {
+            if (!overlayer) return
+            const add = annotation => waits.push(this.addAnnotation(annotation).catch(e => console.warn(e)))
+            for (const value of overlayer.keys) add({ value })
+            for (const item of this.#searchResults.get(index) ?? []) add(item)
+            this.#emit('create-overlay', { index, waits })
+        })
         this.renderer.open(book)
         this.#root.append(this.renderer)
 
@@ -297,6 +307,8 @@ export class View extends HTMLElement {
     close() {
         this.renderer?.destroy()
         this.renderer?.remove()
+        // Readme: the book lets go of what it holds, such as a PDF's pages and its worker.
+        this.book?.destroy?.()
         this.#sectionProgress = null
         this.#tocProgress = null
         this.#pageProgress = null

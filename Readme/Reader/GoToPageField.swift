@@ -5,8 +5,17 @@ import AppKit
 enum GoToPage {
     /// The typed page, for `BookWebView.go(toPage:)`. A number outside the book means the nearest
     /// page in it. Nil if it isn't a whole number.
-    static func page(forTyped typed: String, pageCount: Int) -> Int? {
+    ///
+    /// A book whose pages have printed labels (a PDF's "iii", "12") goes by them first, ignoring
+    /// case, so "7" is the page printed 7 and "iii" the third of the front matter. Text that's no
+    /// label is a page counted from the first, as for any book.
+    static func page(forTyped typed: String, pageCount: Int, labels: [String]? = nil) -> Int? {
         let text = typed.trimmingCharacters(in: .whitespaces)
+        if pageCount > 0, !text.isEmpty, let labels,
+           let index = labels.firstIndex(where: { $0.caseInsensitiveCompare(text) == .orderedSame }),
+           index < pageCount {
+            return index + 1
+        }
         guard pageCount > 0, text.wholeMatch(of: /-?[0-9]+/) != nil else { return nil }
         // Too long for an Int is still a number, past one end or the other.
         let number = Int(text) ?? (text.hasPrefix("-") ? 1 : pageCount)

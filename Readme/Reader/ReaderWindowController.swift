@@ -40,6 +40,28 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     var onLibraryFind: (() -> Void)?
     /// Hears whether the open book has a reading marker, for the menu.
     var onMarkerChange: ((Bool) -> Void)?
+    /// Hears what the open book's format offers, for the menus.
+    var onCapabilitiesChange: ((BookCapabilities) -> Void)?
+    /// What the open book's format offers. Commands and controls it doesn't are left out.
+    private(set) var capabilities = BookCapabilities.reflowable {
+        didSet {
+            guard capabilities != oldValue else { return }
+            toolbarModel.capabilities = capabilities
+            onCapabilitiesChange?(capabilities)
+        }
+    }
+    /// For a book of fixed pages (a PDF), its first page's width over its height, which the book is
+    /// sized by (`BookFrame`). Nil for flowing text, and until the book has said.
+    private var pageAspect: Double?
+    /// The open book's printed page labels, which Go to Page goes by first, or nil if it has none.
+    private var pageLabels: [String]?
+
+    /// Where the book lies on the desk now, and how many pages across.
+    private func bookFrame() -> BookFrame {
+        BookFrame(
+            in: desk.bounds.size, settings: settings, fullscreen: isFullscreen, pageAspect: pageAspect,
+            fillsDesk: fillsDesk)
+    }
     /// Hears the library being shown, or put away.
     var onShowingLibraryChange: ((Bool) -> Void)?
 
@@ -115,12 +137,13 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     private let defaults: UserDefaults
     /// Where each book was left. Without one, books open at their start and nothing is kept.
     private let positions: PositionStore?
-    private var settings: ReaderSettings
+    private(set) var settings: ReaderSettings
     private var session: Session?
     private var layout: BookFrame
     private var isFullscreen = false
     private var keyMonitor: Any?
     private var scrollMonitor: Any?
+    private var magnifyMonitor: Any?
     private var clickMonitor: Any?
     /// The left button went down where it's no click on the page, as one that brings the window
     /// forward is, so it's ignored until it's let go.
@@ -132,6 +155,23 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
 
     /// Restyles run one at a time, and those asked for while one runs are folded into the next.
     private var restyling: Task<Void, Never>?
+    /// How the open book's pages are zoomed. Only a book of fixed pages zooms; each book opens at fit.
+    private(set) var zoom = PageZoom.fit {
+        didSet {
+            toolbarModel.zoom = zoom
+            showOrHideSpine()
+        }
+    }
+    /// The zoom under way, which `placesKept` waits for.
+    private var zooming: Task<Void, Never>?
+    /// Fit width was asked for, and nothing since: the pages fill the desk's width.
+    private var isFitWidth = false
+    /// A zoomed book of fixed pages has the whole desk to pan in, rather than its pages' own shape,
+    /// which would leave fit width the same as fit page.
+    private var fillsDesk: Bool { pageAspect != nil && (isFitWidth || zoom.isPastFit) }
+    /// Past fit, a press turns the view as one sheet, from pictures of it as shown, as the cache's
+    /// are of whole pages and the reader sees only part of one; a swipe pans rather than turns.
+    var turnsAsOneSheet: Bool { zoom.pans }
     private var restyleWanted = false
     private var restyleAnimated = false
     /// Where the queued restyle goes back to, captured before the change it's for began.
@@ -207,6 +247,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: window)
 
         for view in [cover, spine, progressBar, placeholder] { view.wantsLayer = true }
+        setUpPinchCover()
         cover.isHidden = true
         placeholder.isHidden = true
         placeholder.layer?.contentsGravity = .resize
@@ -217,6 +258,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         desk.addSubview(notice)
         ribbon.alphaValue = 0
         desk.addSubview(ribbon, positioned: .above, relativeTo: spine)
+        // Over the pages, the spine and any curl, under the ribbon and the toolbar.
+        desk.addSubview(pinchCover, positioned: .above, relativeTo: spine)
         toolbar.translatesAutoresizingMaskIntoConstraints = false
         desk.addSubview(toolbar)
         NSLayoutConstraint.activate([
@@ -336,11 +379,27 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
             self?.followClick(event)
             return event
         }
+        // A monitor, because the web view takes pinches over the book, and does nothing with them.
+        magnifyMonitor = NSEvent.addLocalMonitorForEvents(matching: .magnify) { [weak self] event in
+            guard let self, let window = self.window, event.window === window, window.attachedSheet == nil,
+                  !self.isShowingLibrary
+            else { return event }
+            let phase: PinchPhase
+            if event.phase.contains(.began) {
+                phase = .began
+            } else if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+                phase = .ended
+            } else {
+                phase = .changed
+            }
+            let point = self.desk.convert(event.locationInWindow, from: nil)
+            return self.pinch(phase, magnification: event.magnification, at: point) ? nil : event
+        }
         // A monitor, because the web view takes scrolling over the book. Nothing in it scrolls, as
         // the book's in pages.
         scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
             guard let self, let window = self.window, !self.isShowingLibrary else { return event }
-            let route = ScrollRoute(
+            let route = self.scrollRoute(
                 isOurWindow: event.window === window, hasSheet: window.attachedSheet != nil,
                 contents: self.scrollPlace(at: self.desk.convert(event.locationInWindow, from: nil)))
             switch route {
@@ -375,11 +434,11 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         window.toggleFullScreen(nil)
     }
 
-    /// Asks for one or more EPUBs in a sheet, and hands them to `chosen`.
+    /// Asks for one or more books in a sheet, and hands them to `chosen`.
     func chooseBook(_ chosen: @escaping ([URL]) -> Void) {
         guard let window, window.attachedSheet == nil else { return }
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [UTType(filenameExtension: "epub") ?? .data]
+        panel.allowedContentTypes = BookFormats.standard.contentTypes
         panel.allowsMultipleSelection = true
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, !panel.urls.isEmpty else { return }
@@ -486,8 +545,12 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         searchSelection = nil
         contentsLoading?.cancel()
         tableOfContents = nil
+        // The shape kept with the book's last spread, so the book and that picture are laid out as
+        // they'll be once it has opened. The open book has the last word.
+        pageAspect = record.flatMap { spreads?.pageAspect(bookID: $0.id) }
+        pageLabels = nil
 
-        layout = BookFrame(in: desk.bounds.size, settings: settings, fullscreen: isFullscreen)
+        layout = bookFrame()
         let book = BookWebView(frame: layout.frame)
         let curl = CurlView(frame: layout.frame)
         // Shown once it has the book, so an empty white page never flashes up.
@@ -502,7 +565,14 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         // On the pages, under the turning one.
         desk.addSubview(ribbon, positioned: .below, relativeTo: curl)
         let cache = SpreadCache(visible: book)
-        let turns = TurnCoordinator(book: book, cache: cache, curl: curl)
+        let turns = TurnCoordinator(book: book, cache: cache, curl: curl, isZoomed: { [weak self] in
+            self?.turnsAsOneSheet == true
+        })
+        zooming?.cancel()
+        zooming = nil
+        dropPinch()
+        zoom = .fit
+        isFitWidth = false
         desk.cancelEdgeTurn()
         session = Session(book: book, curl: curl, cache: cache, turns: turns, record: record)
         jumpsLanding = 0
@@ -539,7 +609,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
             defer { if self?.openingBook === book { self?.openingBook = nil } }
             do {
                 guard let self else { return }
-                await book.applyStyles(css: self.css(), columns: self.layout.columns, columnWidth: self.layout.columnWidth)
+                await book.applyStyles(
+                    css: self.css(), columns: self.layout.columns, columnWidth: self.layout.columnWidth, theme: self.theme)
                 var bookID = record?.id
                 if bookID == nil { bookID = await self.bookID(of: url) }
                 var saved: ReaderLocation?
@@ -553,7 +624,13 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
                     let marks = await store.highlights(bookID: bookID)
                     guard !Task.isCancelled, self.session?.book === book else { return }
                     self.bookHighlights = marks
-                    await book.setHighlights(marks.map(\.cfi), color: Self.highlightColor(self.theme))
+                    // Set here, as the session learns the book's ID only once it's open, and a
+                    // highlight can move as the book opens.
+                    book.onHighlightMoved = { [weak self, weak book] from, to in
+                        guard let self, let book, self.session?.book === book else { return }
+                        self.highlightMoved(from: from, to: to, bookID: bookID, in: book)
+                    }
+                    await book.setHighlights(marks.map(\.cfi), texts: Self.texts(of: marks), color: Self.highlightColor(self.theme))
                 }
                 if let bookID, let store = self.library?.markers {
                     let marker = await store.marker(bookID: bookID)
@@ -564,6 +641,25 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
                 let location = try await book.open(url, at: start)
                 guard !Task.isCancelled, self.session?.book === book else { return }
                 self.session?.bookID = bookID
+                let info = await book.info()
+                guard !Task.isCancelled, self.session?.book === book else { return }
+                self.capabilities = info?.capabilities ?? .reflowable
+                // Fixed pages are laid out by their shape, which only the open book knows: as big as
+                // the desk allows, one or two across.
+                let aspect = info?.pageAspect
+                if aspect != nil || self.pageAspect != nil {
+                    self.pageAspect = aspect
+                    if aspect != nil {
+                        self.pageLabels = await book.pageLabels()
+                        guard !Task.isCancelled, self.session?.book === book else { return }
+                    }
+                    self.layout = self.bookFrame()
+                    self.placeViews()
+                    self.applyColors(animated: false)
+                    await book.applyStyles(
+                    css: self.css(), columns: self.layout.columns, columnWidth: self.layout.columnWidth, theme: self.theme)
+                    guard !Task.isCancelled, self.session?.book === book else { return }
+                }
                 // The book opens on the page that holds its place, which starts before it. A place it
                 // couldn't find is replaced by where it opened, or by the same share of the way through.
                 var place = await book.place() ?? location.cfi
@@ -577,7 +673,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
                 self.places.moved(to: place)
                 let opened = self.places.capture(place)
                 self.window?.title = record?.title ?? url.deletingPathExtension().lastPathComponent
-                self.show(location)
+                self.show(book.currentLocation ?? location)
                 await book.settle()
                 guard !Task.isCancelled, self.session?.book === book else { return }
                 self.openingBook = nil
@@ -592,7 +688,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
                 if record != nil { self.showBook(animated: true) }
                 self.updateRibbon(animated: false)
                 // The book opens where it was left. If the reader marked a page elsewhere, it says so.
-                if let marker = self.bookMarker, book.currentLocation?.isMarked == false {
+                let mentionsMarker = self.bookMarker != nil && book.currentLocation?.isMarked == false
+                if let marker = self.bookMarker, mentionsMarker {
                     self.showNotice("Marker on page \(marker.page) — ⌘⇧D to go there")
                 }
                 // Over the last spread, if that's showing, so the page never dims on its way in.
@@ -608,6 +705,13 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
                 })
                 if let here = book.currentLocation { await cache.refresh(around: here) }
                 self.rememberSpread()
+                // Asked last, as it reads the first pages' text: a scanned PDF can be read, but not
+                // searched or highlighted, which it says unless the marker's notice is showing.
+                if !mentionsMarker {
+                    let hasText = await book.hasText()
+                    guard !Task.isCancelled, self.session?.book === book else { return }
+                    if ScanNotice.shouldSay(hasText: hasText, key: bookID ?? url.path) { self.showNotice(ScanNotice.text) }
+                }
             } catch {
                 Self.log.error("Opening failed: \(String(describing: error), privacy: .public)")
                 guard !Task.isCancelled, let self, self.session?.book === book else { return }
@@ -726,7 +830,9 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     @discardableResult
     func showLastSpread(of book: Book) -> Bool {
         guard let spreads else { return false }
-        layout = BookFrame(in: desk.bounds.size, settings: settings, fullscreen: isFullscreen)
+        // The book's pages' shape, kept with its picture: the book before it may have had others.
+        pageAspect = spreads.pageAspect(bookID: book.id)
+        layout = bookFrame()
         guard let image = spreads.image(bookID: book.id, signature: spreadSignature()) else { return false }
         placeholderBookID = book.id
         hint.isHidden = true
@@ -798,7 +904,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         guard let image, self.session?.book === session.book, session.book.currentLocation?.cfi == here.cfi,
               !isLayingOut, !isResizeSettling
         else { return }
-        spreads.save(image, signature: signature(of: image, in: session.book), bookID: bookID)
+        spreads.save(image, signature: signature(of: image, in: session.book), pageAspect: pageAspect, bookID: bookID)
     }
 
     /// Takes the picture that's waiting now, and returns once it's written.
@@ -885,6 +991,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         await session?.turns.landed()
         await jumping?.value
         await restyling?.value
+        await pinchCommit?.value
+        await zooming?.value
         await writer?.written()
     }
 
@@ -893,15 +1001,25 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     func perform(_ command: ReaderCommand) {
         // Over the library, only what's about the window does anything.
         if isShowingLibrary && command != .toggleFullscreen && command != .showLibrary { return }
+        // Nor what the book's format doesn't offer.
+        guard capabilities.allows(command) else { return }
         // An edge click's turn still waiting would land after whatever the command does.
         desk.cancelEdgeTurn()
         // The shortcuts are put away once one is used.
         if command != .showShortcuts { closeShortcuts() }
         switch command {
         case .biggerText, .smallerText:
+            if capabilities.zoomsInsteadOfText {
+                zoomBook(command == .biggerText ? .zoomIn : .zoomOut)
+                return
+            }
             var changed = settings
             changed.fontSize = ReaderCommand.fontSize(after: command, from: settings.fontSize)
             change(changed)
+        case .fitPage:
+            zoomBook(.fitPage)
+        case .fitWidth:
+            zoomBook(.fitWidth)
         case .toggleFullscreen:
             window?.toggleFullScreen(nil)
         case .showLibrary:
@@ -926,6 +1044,202 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         case .showShortcuts:
             if isShortcutsShown { closeShortcuts() } else { showShortcuts() }
         }
+    }
+
+    // MARK: Zoom
+
+    /// Zooms the open book, one step after another as the commands come, and keeps what it answers.
+    /// Past fit the book takes the whole desk, and back at fit its pages' shape again (`fillsDesk`);
+    /// fit width takes the desk first, as it's the desk's width the pages fill.
+    private func zoomBook(_ request: PageZoom.Request) {
+        guard let book = session?.book else { return }
+        let earlier = zooming
+        zooming = Task { [weak self, weak book] in
+            await earlier?.value
+            guard let self, let book, !Task.isCancelled, self.session?.book === book else { return }
+            self.isFitWidth = request == .fitWidth
+            if self.isFitWidth { await self.layOutBook(book) }
+            guard !Task.isCancelled, self.session?.book === book,
+                  var zoom = await book.setZoom(request), self.session?.book === book
+            else { return }
+            self.zoom = zoom
+            if self.bookFrame() != self.layout {
+                await self.layOutBook(book)
+                guard !Task.isCancelled, self.session?.book === book else { return }
+                // The same zoom in the book's new size, which may pan where it didn't, or not.
+                zoom = await book.setZoom(self.isFitWidth ? .fitWidth : .factor(zoom.factor)) ?? zoom
+                guard self.session?.book === book else { return }
+                self.zoom = zoom
+            }
+        }
+    }
+
+    // MARK: Pinch
+
+    enum PinchPhase { case began, changed, ended }
+
+    /// Takes a pinch over the desk. True if it zooms the book, false if it's left alone.
+    ///
+    /// A pinch zooms a PDF to wherever the fingers stop, between fit and 400%, about the point between
+    /// them, as Preview does. Drawing the pages at each size as the fingers move would be far too slow,
+    /// so while they move it's a picture of the book that grows and shrinks, over the desk. When they
+    /// let go the book is zoomed to match, panned so the spot that was under the fingers still is, and
+    /// the picture comes off once the pages are drawn. `point` is on the desk.
+    @discardableResult
+    func pinch(_ phase: PinchPhase, magnification: CGFloat, at point: CGPoint) -> Bool {
+        guard let book = session?.book, capabilities.zoom else { return false }
+        switch phase {
+        case .began:
+            // A pinch that comes while the last is still being drawn is let go: it would start from
+            // a picture of a zoom that's about to change.
+            guard pinchCommit == nil else {
+                activePinch = nil
+                return true
+            }
+            activePinch = ActivePinch(at: point, factor: zoom.factor, frame: layout.frame)
+            pinchPictureTaking = Task { [weak self, weak book] in
+                guard let book, let image = await self?.snapshot(of: book), let self,
+                      self.activePinch != nil || self.pinchCommit != nil
+                else { return }
+                self.showPinchPicture(image)
+            }
+        case .changed:
+            guard var pinch = activePinch else { return true }
+            pinch.scale *= 1 + magnification
+            pinch.scale = min(Self.maxPinchFactor / pinch.factor, max(1 / pinch.factor, pinch.scale))
+            activePinch = pinch
+            placePinchPicture()
+        case .ended:
+            guard let pinch = activePinch else { return true }
+            activePinch = nil
+            let factor = pinch.factor * pinch.scale
+            guard abs(factor - pinch.factor) > 0.005 else {
+                pinchPictureTaking?.cancel()
+                hidePinchPicture()
+                return true
+            }
+            let taking = pinchPictureTaking
+            pinchCommit = Task { [weak self, weak book] in
+                guard let self, let book else { return }
+                await self.zooming?.value
+                guard !Task.isCancelled, self.session?.book === book else { return }
+                let spot = try? await book.spot(at: self.bookPoint(pinch.at))
+                guard !Task.isCancelled, self.session?.book === book else { return }
+                self.zoomBook(factor < 1.005 ? .fitPage : .factor(min(Self.maxPinchFactor, factor)))
+                await self.zooming?.value
+                guard !Task.isCancelled else { return }
+                if let spot, self.session?.book === book {
+                    try? await book.show(spot, at: self.bookPoint(pinch.at))
+                    await book.settle()
+                    await self.painted(book)
+                }
+                await taking?.value
+                guard !Task.isCancelled else { return }
+                self.hidePinchPicture()
+                self.pinchCommit = nil
+            }
+        }
+        return true
+    }
+
+    /// The largest zoom, as a multiple of fit page: the last of foliate's zoom steps.
+    private static let maxPinchFactor = 4.0
+
+    private struct ActivePinch {
+        /// Where the fingers came down, on the desk.
+        var at: CGPoint
+        /// The zoom when they did.
+        var factor: Double
+        /// Where the book was then.
+        var frame: CGRect
+        /// How much the fingers have spread since.
+        var scale: CGFloat = 1
+    }
+    private var activePinch: ActivePinch?
+    private var pinchPictureTaking: Task<Void, Never>?
+    private var pinchCommit: Task<Void, Never>?
+    /// Over the desk, the colour of it, while a pinch is under way and until its zoom is drawn.
+    private let pinchCover = NSView()
+    private let pinchPicture = CALayer()
+    /// Where the pinch's picture was taken, which it's scaled about the fingers from.
+    private var pinchPictureFrame: CGRect = .zero
+
+    private func setUpPinchCover() {
+        pinchCover.wantsLayer = true
+        pinchCover.isHidden = true
+        pinchCover.layer?.masksToBounds = true
+        pinchCover.layer?.addSublayer(pinchPicture)
+    }
+
+    /// `point` on the desk, in points from the book's top left, where the book is now.
+    private func bookPoint(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: point.x - layout.frame.minX, y: layout.frame.maxY - point.y)
+    }
+
+    private func showPinchPicture(_ image: CGImage) {
+        guard let pinch = activePinch else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pinchCover.frame = desk.bounds
+        pinchCover.layer?.backgroundColor = desk.layer?.backgroundColor
+        pinchPicture.transform = CATransform3DIdentity
+        pinchPicture.frame = pinch.frame
+        pinchPictureFrame = pinch.frame
+        pinchPicture.contents = image
+        pinchPicture.contentsGravity = .resize
+        pinchCover.isHidden = false
+        CATransaction.commit()
+        placePinchPicture()
+    }
+
+    /// Scales the picture about where the fingers came down, which stays put, as the spot of the page
+    /// there will once it's zoomed.
+    private func placePinchPicture() {
+        guard let pinch = activePinch, !pinchCover.isHidden else { return }
+        let centre = CGPoint(x: pinchPictureFrame.midX, y: pinchPictureFrame.midY)
+        let shift = CGPoint(x: (pinch.at.x - centre.x) * (1 - pinch.scale), y: (pinch.at.y - centre.y) * (1 - pinch.scale))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pinchPicture.transform = CATransform3DScale(
+            CATransform3DMakeTranslation(shift.x, shift.y, 0), pinch.scale, pinch.scale, 1)
+        CATransaction.commit()
+    }
+
+    private func hidePinchPicture() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pinchCover.isHidden = true
+        pinchPicture.contents = nil
+        CATransaction.commit()
+    }
+
+    /// Lets go of a pinch, its picture and the zoom it was waiting to make, as another book opens.
+    private func dropPinch() {
+        activePinch = nil
+        pinchPictureTaking?.cancel()
+        pinchPictureTaking = nil
+        pinchCommit?.cancel()
+        pinchCommit = nil
+        hidePinchPicture()
+    }
+
+    /// Whether the picture a pinch zooms is over the book. For tests.
+    var isPinchCoverShown: Bool { !pinchCover.isHidden }
+
+    /// Lays the book out again where `bookFrame` now puts it, and waits for it to settle there.
+    private func layOutBook(_ book: BookWebView) async {
+        layout = bookFrame()
+        placeViews()
+        applyColors(animated: false)
+        await book.applyStyles(css: css(), columns: layout.columns, columnWidth: layout.columnWidth, theme: theme)
+        await book.settle()
+    }
+
+    /// Where a scroll over the window goes. A page bigger than the window pans under it, so the
+    /// scroll goes to the web view, and never turns the page.
+    func scrollRoute(isOurWindow: Bool, hasSheet: Bool, contents: ScrollRoute.Contents) -> ScrollRoute {
+        let route = ScrollRoute(isOurWindow: isOurWindow, hasSheet: hasSheet, contents: contents)
+        return route == .desk && zoom.pans ? .passOn : route
     }
 
     // MARK: Shortcuts
@@ -1176,7 +1490,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     @discardableResult
     func goToPage(typed: String) -> Bool {
         guard let here = session?.book.currentLocation,
-              let page = GoToPage.page(forTyped: typed, pageCount: here.pageCount)
+              let page = GoToPage.page(forTyped: typed, pageCount: here.pageCount, labels: pageLabels)
         else { return false }
         jump { await $0.go(toPage: page) }
         return true
@@ -1340,7 +1654,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
             hideHighlightBar()
             return
         }
-        guard highlightStore != nil, session?.bookID != nil, !isContentsShown, !isHighlightsShown else { return }
+        guard capabilities.highlights, highlightStore != nil, session?.bookID != nil, !isContentsShown,
+              !isHighlightsShown else { return }
         selection = info
         if bookHighlights.contains(where: { $0.cfi == info.cfi }) {
             targetedHighlight = info.cfi
@@ -1399,7 +1714,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
             cfi: info.cfi, text: info.text, chapterTitle: info.chapterTitle, fraction: info.fraction)
         Task { [weak self] in
             await store.add(highlight, bookID: bookID)
-            await session.book.addHighlight(info.cfi)
+            await session.book.addHighlight(info.cfi, text: info.text)
             await session.book.clearSelection()
             await self?.highlightsChanged(bookID: bookID, in: session.book)
         }
@@ -1412,6 +1727,21 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
             await store.remove(id: highlight.id, bookID: bookID)
             await session.book.removeHighlight(highlight.cfi)
             await self?.highlightsChanged(bookID: bookID, in: session.book)
+        }
+    }
+
+    /// Each highlight's words, by CFI, so the page can find one again by them.
+    static func texts(of marks: [Highlight]) -> [String: String] {
+        Dictionary(marks.map { ($0.cfi, $0.text) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// The page found a highlight's words away from its CFI and drew it there: that's kept.
+    private func highlightMoved(from: String, to: String, bookID: String, in book: BookWebView) {
+        guard let store = highlightStore else { return }
+        if let place = bookHighlights.firstIndex(where: { $0.cfi == from }) { bookHighlights[place].cfi = to }
+        Task { [weak self] in
+            await store.move(from: from, to: to, bookID: bookID)
+            await self?.highlightsChanged(bookID: bookID, in: book)
         }
     }
 
@@ -1432,7 +1762,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         let color = Self.highlightColor(theme)
         guard color != book.highlightColor else { return }
         Task { [weak self] in
-            await book.setHighlights(book.highlightCFIs, color: color)
+            await book.setHighlights(book.highlightCFIs, texts: book.highlightTexts, color: color)
             guard let self, self.session?.book === book, let here = book.currentLocation else { return }
             await self.session?.cache.refresh(around: here)
         }
@@ -1595,6 +1925,10 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     private(set) var loadsStarted = 0
     var book: BookWebView? { session?.book }
     var layoutColumns: Int { layout.columns }
+    /// Where the book lies on the desk. For tests.
+    var bookFrameRect: CGRect { layout.frame }
+    /// Whether the app's own spine is drawn down the middle of the book. For tests.
+    var isSpineShown: Bool { !spine.isHidden }
     var isShowingContents: Bool { isContentsShown }
     var isShowingPageField: Bool { isPageFieldShown }
     var isShowingHighlights: Bool { isHighlightsShown }
@@ -1666,7 +2000,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func applyLayout(animated: Bool, returningTo capture: PlaceKeeper.Capture?) async {
-        layout = BookFrame(in: desk.bounds.size, settings: settings, fullscreen: isFullscreen)
+        layout = bookFrame()
         let css = css()
         guard let session, session.book.isBookOpen else {
             placeViews()
@@ -1678,7 +2012,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         if restyles && animated { await coverBook(session) }
         placeViews()
         if restyles {
-            await book.applyStyles(css: css, columns: layout.columns, columnWidth: layout.columnWidth)
+            await book.applyStyles(css: css, columns: layout.columns, columnWidth: layout.columnWidth, theme: theme)
         }
         // Read after the restyle, so a page turned meanwhile is kept.
         if let cfi = places.target(capture), book.currentLocation?.cfi != cfi {
@@ -1754,6 +2088,13 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    /// A zoomed book's pages pan and draw their own fold, which pans with them; the spine would stay
+    /// put. Zooming can leave the book's frame as it was (a spread that already fills the desk's
+    /// width), so this follows the zoom as well as the layout.
+    private func showOrHideSpine() {
+        spine.isHidden = layout.columns != 2 || fillsDesk || (session == nil && placeholderBookID == nil)
+    }
+
     /// Puts the book, its curl and the spine where the layout says, at once.
     private func placeViews() {
         CATransaction.begin()
@@ -1765,7 +2106,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         }
         spine.frame = layout.frame
         ribbon.frame = MarkerRibbon.frame(in: layout.frame)
-        spine.isHidden = layout.columns != 2 || (session == nil && placeholderBookID == nil)
+        showOrHideSpine()
         placeholder.frame = layout.frame
         if isContentsShown {
             contents.frame = contentsFrame(shown: true)
@@ -1863,7 +2204,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
             places.beginLayoutChange(at: place)
             isResizeOwnChange = true
         }
-        let wanted = BookFrame(in: desk.bounds.size, settings: settings, fullscreen: isFullscreen)
+        let wanted = bookFrame()
         // A change in the number of pages can't wait for the window to stop, or two columns would
         // squeeze onto one page.
         // Restyles during a live resize or fullscreen transition go back to where it began.
@@ -1952,11 +2293,12 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     /// Monitors would keep acting for a window that's gone. `show` puts them back.
     func windowWillClose(_ notification: Notification) {
         desk.cancelEdgeTurn()
-        for monitor in [keyMonitor, scrollMonitor, clickMonitor].compactMap({ $0 }) {
+        for monitor in [keyMonitor, scrollMonitor, clickMonitor, magnifyMonitor].compactMap({ $0 }) {
             NSEvent.removeMonitor(monitor)
         }
         keyMonitor = nil
         scrollMonitor = nil
+        magnifyMonitor = nil
         clickMonitor = nil
     }
 

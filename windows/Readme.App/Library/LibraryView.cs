@@ -202,7 +202,7 @@ sealed class LibraryView
             var title = ShelfStyle.Line("Drop a book here", 34, ShelfStyle.Text, BundledFonts.Fraunces);
             title.FontWeight = FontWeights.Light;
             info.Children.Add(title);
-            info.Children.Add(ShelfStyle.Line("Any EPUB file will do. Or press Ctrl+O.", 17, ShelfStyle.Soft, italic: true));
+            info.Children.Add(ShelfStyle.Line("Any EPUB or PDF will do. Or press Ctrl+O.", 17, ShelfStyle.Soft, italic: true));
         }
         row.Children.Add(info);
         return Shelf(row, ShelfLayout.LedgeHeight);

@@ -113,10 +113,19 @@ public static partial class GoToPage
     [GeneratedRegex("^-?[0-9]+$")]
     private static partial Regex WholeNumber();
 
-    /// <summary>The typed page. A number outside the book means the nearest page in it; null if it isn't a whole number.</summary>
-    public static int? Page(string typed, int pageCount)
+    /// <summary>
+    /// The typed page. A number outside the book means the nearest page in it; null if it isn't a whole
+    /// number. A book whose pages have printed labels (a PDF's "iii", "12") goes by them first,
+    /// ignoring case, so "7" is the page printed 7; other text is a page counted from the first.
+    /// </summary>
+    public static int? Page(string typed, int pageCount, IReadOnlyList<string>? labels = null)
     {
         var text = typed.Trim();
+        if (pageCount > 0 && text.Length > 0 && labels != null)
+        {
+            for (var i = 0; i < labels.Count && i < pageCount; i++)
+                if (string.Equals(labels[i], text, StringComparison.OrdinalIgnoreCase)) return i + 1;
+        }
         if (pageCount <= 0 || !WholeNumber().IsMatch(text)) return null;
         // Too long for an int is still a number, past one end or the other.
         var number = int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n)
@@ -172,6 +181,8 @@ public static class ShortcutsHelp
                 new(["Left"], "Previous page"),
                 RowFor(ReaderCommand.BiggerText),
                 RowFor(ReaderCommand.SmallerText),
+                RowFor(ReaderCommand.FitPage),
+                RowFor(ReaderCommand.FitWidth),
             ]),
             new("Moving Around", [
                 RowFor(ReaderCommand.GoToStart),
@@ -210,8 +221,10 @@ public static class ShortcutsHelp
 
     public static string Description(ReaderCommand command) => command switch
     {
-        ReaderCommand.BiggerText => "Bigger text",
-        ReaderCommand.SmallerText => "Smaller text",
+        ReaderCommand.BiggerText => "Bigger text, or zoom in on a page",
+        ReaderCommand.SmallerText => "Smaller text, or zoom out",
+        ReaderCommand.FitPage => "Fit the page to the window",
+        ReaderCommand.FitWidth => "Fit the page to the window's width",
         ReaderCommand.ToggleToc => "Show or hide the contents",
         ReaderCommand.ToggleHighlights => "Show or hide your highlights",
         ReaderCommand.ToggleMarker => "Mark or unmark this page",

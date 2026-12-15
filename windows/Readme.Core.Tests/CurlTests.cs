@@ -366,10 +366,18 @@ sealed class FakeCurl(int playTime = 30) : ICurl<Pic>
         }
     }
 
-    public void Crossfade(Pic from, Pic to, Action completion)
+    public void Hold(Pic picture)
+    {
+        _completion = null;
+        _play++;
+        IsShowing = true;
+        Log.Add($"hold {picture.Spread}");
+    }
+
+    public void Crossfade(Pic from, Pic to, Action completion, bool withSpine = true)
     {
         IsShowing = true;
-        Log.Add($"crossfade {from.Spread}->{to.Spread}");
+        Log.Add($"crossfade {from.Spread}->{to.Spread}{(withSpine ? "" : " without spine")}");
         Play(0, 1, completion);
     }
 
@@ -494,12 +502,13 @@ public sealed class TurnCoordinatorTests
 {
     sealed record Setup(FakeView Book, SpreadCache<Pic> Cache, FakeCurl Curl, TurnCoordinator<Pic> Turns);
 
-    static async Task<Setup> Ready(int count = 20, int at = 5, bool reduceMotion = false, bool fill = true)
+    static async Task<Setup> Ready(int count = 20, int at = 5, bool reduceMotion = false, bool fill = true,
+        bool instant = false, TimeSpan? patience = null)
     {
         var book = new FakeView(count, at);
         var cache = new SpreadCache<Pic>(book, new FakeView(count, 0));
         var curl = new FakeCurl();
-        var turns = new TurnCoordinator<Pic>(book, cache, curl, () => reduceMotion);
+        var turns = new TurnCoordinator<Pic>(book, cache, curl, () => reduceMotion, patience, isZoomed: () => instant, view: book);
         if (fill)
         {
             await cache.RefreshAsync(book.CurrentLocation!);
@@ -530,6 +539,96 @@ public sealed class TurnCoordinatorTests
         Assert.IsFalse(s.Curl.IsShowing);
         CollectionAssert.AreEqual(new[] { "begin Forward", "play 0->1", "end" }, s.Curl.Log);
         Assert.IsFalse(s.Turns.IsTurning);
+    });
+
+    /// <summary>
+    /// A zoomed page's neighbours aren't in the cache's pictures, which are of whole pages at fit. A press
+    /// holds a picture of the view over it, moves the book, and turns one sheet across the view from that
+    /// picture to one of where it landed, whatever the columns: the spine may well be out of view.
+    /// </summary>
+    [TestMethod]
+    public void AZoomedTurnCurlsOneSheetFromTheViewAsShown() => OneThread.Run(async () =>
+    {
+        var s = await Ready(instant: true);
+        s.Turns.Turn(TurnDirection.Forward);
+        Assert.IsTrue(s.Turns.IsTurning);
+        await Quiet(s);
+        Assert.AreEqual(6, s.Book.Index);
+        Assert.IsFalse(s.Curl.IsShowing);
+        CollectionAssert.AreEqual(new[] { "hold 5", "begin Forward", "play 0->1", "end" }, s.Curl.Log);
+        Assert.AreEqual(new CurlPieces<Pic>.PagePieces(new Pic(5), new Pic(6)), s.Curl.Pieces);
+    });
+
+    [TestMethod]
+    public void AZoomedTurnBackCurlsToo() => OneThread.Run(async () =>
+    {
+        var s = await Ready(instant: true);
+        s.Turns.Turn(TurnDirection.Backward);
+        await Quiet(s);
+        Assert.AreEqual(4, s.Book.Index);
+        CollectionAssert.AreEqual(new[] { "hold 5", "begin Backward", "play 1->0", "end" }, s.Curl.Log);
+        Assert.AreEqual(new CurlPieces<Pic>.PagePieces(new Pic(4), new Pic(5)), s.Curl.Pieces);
+    });
+
+    /// <summary>The crossfade's pictures have the spine in them, wherever it fell, so it adds none.</summary>
+    [TestMethod]
+    public void AZoomedTurnWithLessMotionCrossfades() => OneThread.Run(async () =>
+    {
+        var s = await Ready(reduceMotion: true, instant: true);
+        s.Turns.Turn(TurnDirection.Forward);
+        await Quiet(s);
+        Assert.AreEqual(6, s.Book.Index);
+        CollectionAssert.AreEqual(new[] { "hold 5", "crossfade 5->6 without spine", "play 0->1", "end" }, s.Curl.Log);
+    });
+
+    [TestMethod]
+    public void AZoomedTurnDoesNotWaitForPictures() => OneThread.Run(async () =>
+    {
+        var s = await Ready(fill: false, instant: true, patience: TimeSpan.FromSeconds(3));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        s.Turns.Turn(TurnDirection.Forward);
+        await Quiet(s);
+        Assert.AreEqual(6, s.Book.Index);
+        Assert.IsTrue(clock.Elapsed < TimeSpan.FromSeconds(1.5), $"took {clock.Elapsed}");
+    });
+
+    /// <summary>Every press counts: one overtaking a zoomed turn takes its curl off and just moves.</summary>
+    [TestMethod]
+    public void ZoomedPressesInQuickSuccessionEachTurn() => OneThread.Run(async () =>
+    {
+        var s = await Ready(instant: true);
+        s.Turns.Turn(TurnDirection.Forward);
+        s.Turns.Turn(TurnDirection.Forward);
+        await Task.Delay(30);
+        s.Turns.Turn(TurnDirection.Forward);
+        await Quiet(s);
+        Assert.AreEqual(8, s.Book.Index);
+        Assert.IsFalse(s.Curl.IsShowing);
+        Assert.IsFalse(s.Turns.IsTurning);
+    });
+
+    [TestMethod]
+    public void AZoomedTurnPastTheEndDoesNothing() => OneThread.Run(async () =>
+    {
+        var s = await Ready(count: 6, at: 5, instant: true);
+        s.Turns.Turn(TurnDirection.Forward);
+        Assert.IsFalse(s.Turns.IsTurning);
+        await Quiet(s);
+        Assert.AreEqual(5, s.Book.Index);
+        Assert.AreEqual(0, s.Curl.Log.Count);
+    });
+
+    /// <summary>A zoomed page pans under the fingers, so a swipe turns nothing.</summary>
+    [TestMethod]
+    public void AZoomedSwipeDoesNotTurn() => OneThread.Run(async () =>
+    {
+        var s = await Ready(instant: true);
+        s.Turns.Follow(new SwipeSignal.Start(TurnDirection.Forward));
+        s.Turns.Follow(new SwipeSignal.Move(600));
+        s.Turns.Follow(new SwipeSignal.Release(0));
+        await Quiet(s);
+        Assert.AreEqual(5, s.Book.Index);
+        Assert.AreEqual(0, s.Curl.Log.Count);
     });
 
     [TestMethod]

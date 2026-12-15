@@ -23,7 +23,7 @@ func shelve(_ name: String, in library: LibraryStore, read: Date? = nil) async t
     let url = try fixture(name)
     let id = try await BookID.of(url)
     let book = Book(
-        id: id, title: name, author: nil, fileName: id + ".epub", hasCover: false, addedAt: Date(),
+        id: id, title: name, author: nil, fileName: id + "." + url.pathExtension, hasCover: false, addedAt: Date(),
         lastReadAt: read, chapterTitle: nil, chapterMinutesLeft: nil)
     try FileManager.default.createDirectory(at: library.booksDirectory, withIntermediateDirectories: true)
     try FileManager.default.copyItem(at: url, to: library.fileURL(for: book))
@@ -215,6 +215,12 @@ func spreadImage() throws -> CGImage {
         #expect(spreads.image(bookID: "a", signature: "paper 1048x620@2")?.width == 8)
         #expect(spreads.image(bookID: "a", signature: "night 1048x620@2") == nil)
         #expect(spreads.image(bookID: "b", signature: "paper 1048x620@2") == nil)
+        #expect(spreads.pageAspect(bookID: "a") == nil)
+        // A book of fixed pages has their shape kept with it.
+        spreads.save(try spreadImage(), signature: "paper 1048x620@2", pageAspect: 0.7727272727272727, bookID: "c")
+        await spreads.written()
+        #expect(spreads.pageAspect(bookID: "c") == 0.7727272727272727)
+        #expect(spreads.image(bookID: "c", signature: "paper 1048x620@2")?.width == 8)
         await spreads.remove(bookID: "a")
         #expect(spreads.image(bookID: "a", signature: "paper 1048x620@2") == nil)
     }
@@ -413,6 +419,46 @@ func spreadImage() throws -> CGImage {
         let dark = window()
         defer { dark.window?.close() }
         #expect(!dark.showLastSpread(of: book))
+    }
+
+    /// A PDF's picture is kept with its pages' shape, which the look it was taken in depends on: so
+    /// it's shown at the next launch, and a book of another shape shows its own after a PDF.
+    @Test func aPDFsSpreadIsShownAtTheNextLaunchAndAnotherBooksAfterIt() async throws {
+        let folder = try libraryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let positions = PositionStore(directory: folder.appendingPathComponent("Positions", isDirectory: true))
+        let library = LibraryStore(directory: folder, positions: positions)
+        let pdf = try await shelve("pdf-book.pdf", in: library)
+        let epub = try await shelve("long.epub", in: library)
+        let defaults = scratchDefaults()
+        let size = NSSize(width: 1048, height: 620)
+
+        func window() -> ReaderWindowController {
+            let reader = ReaderWindowController(defaults: defaults, positions: positions, library: library)
+            reader.window?.setFrameAutosaveName("")
+            reader.window?.setContentSize(size)
+            return reader
+        }
+
+        let reading = window()
+        reading.window?.orderFrontRegardless()
+        for book in [epub, pdf] {
+            await reading.open(book)
+            await reading.settled()
+            reading.turn(.forward)
+            await reading.keepPlace()
+        }
+        #expect(library.spreads.pageAspect(bookID: pdf.id) != nil)
+        #expect(library.spreads.pageAspect(bookID: epub.id) == nil)
+        // With the PDF open, the EPUB's picture is still found.
+        #expect(reading.showLastSpread(of: epub))
+        reading.window?.close()
+
+        // The next launch.
+        let next = window()
+        defer { next.window?.close() }
+        #expect(next.showLastSpread(of: pdf))
+        #expect(next.showLastSpread(of: epub))
     }
 }
 

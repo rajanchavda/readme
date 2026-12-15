@@ -165,6 +165,35 @@ public sealed class HighlightStoreTests
     }
 
     [TestMethod]
+    public void AMovedHighlightKeepsItsNewPlace()
+    {
+        using var folder = new TempFolder();
+        var store = new HighlightStore(folder.Path);
+        var one = Mark("epubcfi(/6/2!/4/4/2,/1:0,/1:4)", 0.1);
+        var two = Mark("epubcfi(/6/4!/4/4/2,/1:0,/1:4)", 0.2);
+        store.Add(one, "book");
+        store.Add(two, "book");
+        store.Move(one.Cfi, "epubcfi(/6/2!/4/4/6,/1:0,/1:4)", "book");
+        var kept = new HighlightStore(folder.Path).Highlights("book");
+        CollectionAssert.AreEqual(new[] { "epubcfi(/6/2!/4/4/6,/1:0,/1:4)", two.Cfi }, kept.Select(h => h.Cfi).ToArray());
+        Assert.AreEqual(one.Id, kept[0].Id);
+        Assert.AreEqual(one.Text, kept[0].Text);
+    }
+
+    [TestMethod]
+    public void AHighlightMovedOntoAnotherIsKeptOnce()
+    {
+        using var folder = new TempFolder();
+        var store = new HighlightStore(folder.Path);
+        var one = Mark("epubcfi(/6/2!/4/4/2,/1:0,/1:4)", 0.1);
+        var two = Mark("epubcfi(/6/2!/4/4/6,/1:0,/1:4)", 0.1);
+        store.Add(one, "book");
+        store.Add(two, "book");
+        store.Move(one.Cfi, two.Cfi, "book");
+        CollectionAssert.AreEqual(new[] { two.Id }, store.Highlights("book").Select(h => h.Id).ToArray());
+    }
+
+    [TestMethod]
     public void RemoveTakesOutOne()
     {
         using var folder = new TempFolder();

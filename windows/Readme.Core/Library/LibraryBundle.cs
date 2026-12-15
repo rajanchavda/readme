@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Readme.Core.Formats;
 using Readme.Core.Model;
 using Readme.Core.Storage;
 using Readme.Core.Zip;
@@ -9,8 +10,17 @@ namespace Readme.Core.Library;
 /// <summary>What a bundle says about itself (BundleManifest in LibraryBundle.swift).</summary>
 public sealed record BundleManifest
 {
-    /// <summary>The newest layout this Readme can read.</summary>
-    public const int CurrentVersion = 1;
+    /// <summary>
+    /// The newest layout this Readme can read. 1 holds EPUBs only, which is all Readme 1.8 reads; 2 holds a
+    /// book of any format.
+    /// </summary>
+    public const int CurrentVersion = 2;
+    /// <summary>The formats a version 1 bundle may hold.</summary>
+    public static readonly IReadOnlySet<string> Version1Formats = new HashSet<string> { "epub" };
+
+    /// <summary>The oldest version that holds books of these formats, so an EPUB-only export still opens in 1.8.</summary>
+    public static int VersionFor(IEnumerable<IBookFormat> formats) =>
+        formats.All(f => Version1Formats.Contains(f.Id)) ? 1 : CurrentVersion;
 
     public required int FormatVersion { get; init; }
     public required DateTimeOffset ExportedAt { get; init; }
@@ -34,8 +44,8 @@ public sealed record BundledBook
     public DateTimeOffset? PinnedAt { get; init; }
 }
 
-/// <summary>One book to put in a bundle.</summary>
-public sealed record BundleItem(string Id, BundledBook Info, string Epub, IReadOnlyList<Highlight> Highlights,
+/// <summary>One book to put in a bundle. <paramref name="Book"/> is its file, in any registered format.</summary>
+public sealed record BundleItem(string Id, BundledBook Info, string Book, IReadOnlyList<Highlight> Highlights,
     Marker? Marker, ReaderLocation? Position);
 
 /// <summary>One book's notes, as read back from a bundle.</summary>
@@ -70,9 +80,10 @@ public static class BundleErrors
 /// of stored entries laid out as
 /// <code>
 /// manifest.json
-/// books/&lt;id&gt;/book.json, book.epub, highlights.json, marker.json?, position.json?
+/// books/&lt;id&gt;/book.json, &lt;BundleEntry&gt;, highlights.json, marker.json?, position.json?
 /// </code>
-/// Book IDs are the SHA-256 of the EPUB, so a bundle whose IDs are anything else is refused before
+/// where <c>&lt;BundleEntry&gt;</c> is the book's format's (<c>book.epub</c> for an EPUB). Book IDs are
+/// the SHA-256 of the book's file, so a bundle whose IDs are anything else is refused before
 /// one of them is ever used as a path.
 /// </summary>
 public static class LibraryBundle
@@ -84,24 +95,27 @@ public static class LibraryBundle
     /// <summary>Writes the bundle, or throws a <see cref="BundleException"/> having left no file behind.</summary>
     public static void Write(IReadOnlyList<BundleItem> items, string path, DateTimeOffset exportedAt)
     {
+        // Every book's format first, as the manifest's version depends on them all.
+        var formats = items.Select(i => BookFormats.Standard.Detect(i.Book)).ToList();
+        if (formats.Any(f => f == null)) throw new BundleException(BundleError.Unwritable);
         try
         {
             using var writer = new ZipWriter(path);
             var manifest = new BundleManifest
             {
-                FormatVersion = BundleManifest.CurrentVersion,
+                FormatVersion = BundleManifest.VersionFor(formats!),
                 ExportedAt = exportedAt,
                 BookIds = items.Select(i => i.Id).ToList(),
             };
             writer.Add("manifest.json", Encode(manifest));
-            foreach (var item in items)
+            foreach (var (item, format) in items.Zip(formats))
             {
                 var folder = $"books/{item.Id}/";
                 writer.Add(folder + "book.json", Encode(item.Info));
                 writer.Add(folder + "highlights.json", Encode(item.Highlights));
                 if (item.Marker != null) writer.Add(folder + "marker.json", Encode(item.Marker));
                 if (item.Position != null) writer.Add(folder + "position.json", Encode(item.Position));
-                writer.Add(folder + "book.epub", item.Epub);
+                writer.Add(folder + format!.BundleEntry, item.Book);
             }
             writer.Finish();
         }
@@ -115,6 +129,17 @@ public static class LibraryBundle
             Files.DeleteIfPresent(path);
             throw new BundleException(BundleError.Unwritable);
         }
+    }
+
+    /// <summary>The book's entry in its folder, and its format: the first registered format's entry there.</summary>
+    internal static (string Name, IBookFormat Format)? BookEntry(string id, ZipReader archive)
+    {
+        foreach (var format in BookFormats.Standard.All)
+        {
+            var name = $"books/{id}/{format.BundleEntry}";
+            if (archive.Contains(name)) return (name, format);
+        }
+        return null;
     }
 
     static byte[] Encode<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value, Json.Iso);
@@ -134,7 +159,7 @@ public static class LibraryBundle
         if (manifest.FormatVersion > BundleManifest.CurrentVersion) throw new BundleException(BundleError.NewerVersion);
         foreach (var id in manifest.BookIds)
         {
-            if (!BookId.IsValid(id) || !archive.Contains($"books/{id}/book.json") || !archive.Contains($"books/{id}/book.epub"))
+            if (!BookId.IsValid(id) || !archive.Contains($"books/{id}/book.json") || BookEntry(id, archive) == null)
                 throw new BundleException(BundleError.NotABundle);
         }
         return new OpenedBundle(path, manifest);
@@ -162,11 +187,18 @@ public sealed class OpenedBundle(string path, BundleManifest manifest)
             Read<ReaderLocation>("position.json"));
     }
 
-    /// <summary>Writes the book's EPUB to <paramref name="destination"/>, replacing anything there.</summary>
-    public void ExtractEpub(string id, string destination)
+    /// <summary>The format of the book <paramref name="id"/>, or null if the bundle has no book of a known format for it.</summary>
+    public IBookFormat? FormatOf(string id) =>
+        BookId.IsValid(id) && ZipReader.Open(Path) is { } archive ? LibraryBundle.BookEntry(id, archive)?.Format : null;
+
+    /// <summary>
+    /// Writes the book's file to <paramref name="destination"/>, replacing anything there.
+    /// </summary>
+    public void ExtractBook(string id, string destination)
     {
         if (!BookId.IsValid(id) || ZipReader.Open(Path) is not { } archive
-            || !archive.CopyTo($"books/{id}/book.epub", destination, LibraryBundle.MaxBookSize))
+            || LibraryBundle.BookEntry(id, archive) is not { } entry
+            || !archive.CopyTo(entry.Name, destination, LibraryBundle.MaxBookSize))
             throw new BundleException(BundleError.NotABundle);
     }
 }

@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Readme.App.Reader.Tools;
+using Readme.Core.Formats;
 using Readme.Core.Model;
 using Readme.Core.Reader;
 
@@ -48,6 +49,8 @@ public sealed partial class ReaderView
     string _searchQuery = "";
     SearchOutcome? _searchOutcome;
     int? _searchSelection;
+    /// <summary>What the open book's format offers. Commands and controls it doesn't are left out.</summary>
+    BookCapabilities _capabilities = BookCapabilities.Reflowable;
     int _searchGeneration;
     Task? _searching;
 
@@ -111,6 +114,7 @@ public sealed partial class ReaderView
         _bar.Pressed += PressedBar;
         _book.SelectionChanged += SelectionChanged;
         _book.HighlightClicked += HighlightClicked;
+        _book.HighlightMoved += HighlightMoved;
     }
 
     /// <summary>A new book, or none: the tools are put away, and nothing of the last book's is kept.</summary>
@@ -137,18 +141,19 @@ public sealed partial class ReaderView
         var marks = _library.Highlights.Highlights(bookId).ToList();
         if (!current()) return;
         _bookHighlights = marks;
-        await _book.SetHighlightsAsync(marks.Select(m => m.Cfi).ToList(), ToolColors.Highlight(Theme));
+        await _book.SetHighlightsAsync(marks.Select(m => m.Cfi).ToList(), ToolColors.Highlight(Theme), TextsOf(marks));
         if (!current()) return;
         var marker = _library.Markers.Marker(bookId);
         _bookMarker = marker;
         await _book.SetMarkerAsync(marker?.Cfi);
     }
 
-    /// <summary>Once open: a marker elsewhere in the book is pointed out.</summary>
-    void MentionMarker()
+    /// <summary>Once open: a marker elsewhere in the book is pointed out. Answers whether it was.</summary>
+    bool MentionMarker()
     {
-        if (_bookMarker is { } marker && _book.CurrentLocation?.IsMarked == false)
-            ShowNotice($"Marker on page {marker.Page} — {ReaderCommand.GoToMarker.Shortcut().Label} to go there");
+        if (_bookMarker is not { } marker || _book.CurrentLocation?.IsMarked != false) return false;
+        ShowNotice($"Marker on page {marker.Page} — {ReaderCommand.GoToMarker.Shortcut().Label} to go there");
+        return true;
     }
 
     // MARK: The toolbar
@@ -205,7 +210,7 @@ public sealed partial class ReaderView
     void RefreshToolbar()
     {
         var here = _book.IsOpen ? _book.CurrentLocation : null;
-        _toolbar.Show(_settings, Theme, here != null ? ChapterTimeLeft.Text(here.ChapterMinutesLeft) : null, _isFullscreen, here?.IsMarked == true);
+        _toolbar.Show(_settings, Theme, here != null ? ChapterTimeLeft.Text(here.ChapterMinutesLeft) : null, _isFullscreen, here?.IsMarked == true, _capabilities, _zoom);
     }
 
     internal ReaderToolbar Toolbar => _toolbar;
@@ -369,7 +374,7 @@ public sealed partial class ReaderView
     /// <summary>Goes to the page typed and closes the field; false, leaving it open, if what was typed isn't a page number.</summary>
     bool GoToPageTyped(string typed)
     {
-        if (_book.CurrentLocation is not { } here || GoToPage.Page(typed, here.PageCount) is not { } page) return false;
+        if (_book.CurrentLocation is not { } here || GoToPage.Page(typed, here.PageCount, _pageLabels) is not { } page) return false;
         Jump(book => book.GoToPageAsync(page));
         return true;
     }
@@ -485,7 +490,7 @@ public sealed partial class ReaderView
             HideBar();
             return;
         }
-        if (BookId == null || _contentsShown || _highlightsShown) return;
+        if (!_capabilities.Highlights || BookId == null || _contentsShown || _highlightsShown) return;
         _selection = info;
         if (_bookHighlights.Any(h => h.Cfi == info.Cfi))
         {
@@ -545,7 +550,7 @@ public sealed partial class ReaderView
         async Task Run()
         {
             _library.Highlights.Add(highlight, id);
-            await _book.AddHighlightAsync(info.Cfi);
+            await _book.AddHighlightAsync(info.Cfi, info.Text);
             await _book.ClearSelectionAsync();
             HighlightsChanged(id);
         }
@@ -565,6 +570,22 @@ public sealed partial class ReaderView
             if (wasSelected) await _book.ClearSelectionAsync();
             HighlightsChanged(id);
         }
+    }
+
+    /// <summary>Each highlight's words, by CFI, so the page can find one again by them.</summary>
+    static Dictionary<string, string> TextsOf(IEnumerable<Highlight> marks)
+    {
+        var texts = new Dictionary<string, string>();
+        foreach (var mark in marks) texts.TryAdd(mark.Cfi, mark.Text);
+        return texts;
+    }
+
+    /// <summary>The page found a highlight's words away from its CFI and drew it there: that's kept.</summary>
+    void HighlightMoved(string from, string to)
+    {
+        if (BookId is not { } id) return;
+        _library.Highlights.Move(from, to, id);
+        HighlightsChanged(id);
     }
 
     /// <summary>Reads the book's highlights again, for the sidebar and the picture of the spread.</summary>
@@ -593,7 +614,7 @@ public sealed partial class ReaderView
         _ = Recolor();
         async Task Recolor()
         {
-            await _book.SetHighlightsAsync(_book.HighlightCfis, color);
+            await _book.SetHighlightsAsync(_book.HighlightCfis, color, _book.HighlightTexts);
             RefreshSpreads();
         }
     }

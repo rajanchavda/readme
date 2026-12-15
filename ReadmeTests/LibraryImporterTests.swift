@@ -74,7 +74,7 @@ import Testing
         let id = try await BookID.of(epub)
         try LibraryBundle.write([
             BundleItem(id: id, info: BundledBook(title: "Shelf Title", author: "Shelf Author", addedAt: bundleDate(1), lastReadAt: nil),
-                       epub: epub, highlights: [], marker: nil, position: nil),
+                       book: epub, highlights: [], marker: nil, position: nil),
         ], to: url, exportedAt: bundleDate(1))
         _ = await importerB.run(try await importerB.prepare(url), choice: .keepMine)
         #expect(storeB.book(id: id)?.title == "Shelf Title")
@@ -224,8 +224,8 @@ import Testing
         let long = try exportFixture("long.epub")
         let info = BundledBook(title: "T", author: nil, addedAt: bundleDate(1), lastReadAt: nil)
         try LibraryBundle.write([
-            BundleItem(id: try await BookID.of(drm), info: info, epub: drm, highlights: [], marker: nil, position: nil),
-            BundleItem(id: try await BookID.of(long), info: info, epub: long, highlights: [], marker: nil, position: nil),
+            BundleItem(id: try await BookID.of(drm), info: info, book: drm, highlights: [], marker: nil, position: nil),
+            BundleItem(id: try await BookID.of(long), info: info, book: long, highlights: [], marker: nil, position: nil),
         ], to: url, exportedAt: bundleDate(1))
         let summary = await importerB.run(try await importerB.prepare(url), choice: .keepMine)
         #expect(summary == ImportSummary(added: 1, failed: 1))
@@ -236,7 +236,7 @@ import Testing
         defer { clean() }
         let info = BundledBook(title: "T", author: nil, addedAt: bundleDate(1), lastReadAt: nil)
         try LibraryBundle.write([
-            BundleItem(id: String(repeating: "a", count: 64), info: info, epub: try exportFixture("long.epub"),
+            BundleItem(id: String(repeating: "a", count: 64), info: info, book: try exportFixture("long.epub"),
                        highlights: [h], marker: nil, position: nil),
         ], to: url, exportedAt: bundleDate(1))
         let summary = await importerB.run(try await importerB.prepare(url), choice: .keepMine)

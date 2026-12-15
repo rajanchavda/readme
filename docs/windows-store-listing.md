@@ -44,8 +44,8 @@ Partner Center asks why. Suggested answer:
 
 **Description**
 
-> A quiet EPUB reader. Books open as a two-page spread that turns with a page curl, set in a proper
-> book typeface, with highlights, a page marker and search.
+> A quiet EPUB and PDF reader. Books open as a two-page spread that turns with a page curl, set in a
+> proper book typeface, with highlights, a page marker and search.
 >
 > - Two pages side by side, like an open book, or one page in a narrow window.
 > - Turn pages with the arrow keys, the space bar, a click at the page's edge, or by swiping two
@@ -53,11 +53,15 @@ Partner Center asks why. Suggested answer:
 > - Three book typefaces, three line widths, and Paper, Sepia and Night themes, or let it follow
 >   Windows' light or dark mode.
 > - Highlight passages, mark your place, search the whole book, and jump to any chapter or page.
+> - PDFs read the same way, with their own contents and page numbers, zoom and fit to width, and
+>   highlights and search in their text. Readme never takes PDFs over from your usual viewer.
 > - A bookshelf of everything you've added, with search and books pinned to the front.
 > - Move your library, with highlights and reading places, to another PC or a Mac in one file.
-> - No accounts, no tracking, nothing online. Books with copy protection (DRM) can't be opened.
+> - No accounts, no tracking, nothing online. Books with copy protection (DRM) and PDFs that need a
+>   password can't be opened.
 
-**What's new in this version:** First release for Windows.
+**What's new in this version:** First release for Windows. (Once PDF support ships: "Reads PDFs:
+spreads with a page curl, their own contents and page numbers, zoom, highlights and search.")
 
 **Product features** (up to 20, one line each):
 
@@ -65,12 +69,13 @@ Partner Center asks why. Suggested answer:
 - Swipe across a touchpad to turn the page
 - Paper, Sepia and Night themes, or follow Windows
 - Highlights, a page marker and full-book search
+- PDFs in spreads, with zoom, highlights and search
 - Contents, go to page, and keyboard shortcuts for everything
 - A bookshelf with search and pinning
 - Move your library to another PC or a Mac
 - Private: no accounts, no tracking
 
-**Search terms:** EPUB, ebook reader, book reader, e-reader, reading
+**Search terms:** EPUB, PDF, ebook reader, book reader, reading
 
 **Screenshots:** at least one, 1920 × 1080 or 1366 × 768. Suggested: a spread in Paper, the curl
 mid-turn, Night with highlights, the shelf, the contents sidebar. Take them from the app in a

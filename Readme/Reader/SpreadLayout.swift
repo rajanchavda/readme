@@ -46,4 +46,18 @@ enum SpreadLayout {
         let wanted = columnWidth(fontSize: fontSize, font: font, lineWidth: lineWidth)
         return availableColumnWidth(windowWidth: windowWidth, columns: 2) >= wanted ? 2 : 1
     }
+
+    /// How tall a page of fixed pages must still be, as a share of the book's height, for two to
+    /// be shown side by side: two pages each shrunk below this are harder to read than one.
+    static let pdfSpreadHeightShare = 0.6
+
+    /// One or two fixed pages (a PDF's) across a book area `width` by `height`, for pages `pageAspect`
+    /// (width over height) in shape. Two when two pages fitted side by side, each shown whole, are
+    /// each at least `pdfSpreadHeightShare` of the height: so a landscape window shows two portrait
+    /// pages and a portrait one shows one.
+    static func pdfColumns(width: Double, height: Double, pageAspect: Double) -> Int {
+        guard width > 0, height > 0, pageAspect > 0 else { return 1 }
+        let shownHeight = min(height, width / (2 * pageAspect))
+        return shownHeight >= pdfSpreadHeightShare * height ? 2 : 1
+    }
 }

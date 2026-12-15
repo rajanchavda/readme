@@ -70,6 +70,19 @@ actor HighlightStore {
         return all.count - before
     }
 
+    /// The highlight on `from` is on `to` now: the reader found its words there (see
+    /// `BookWebView.onHighlightMoved`). If `to` is marked already, the one on `from` goes.
+    func move(from: String, to: String, bookID: String) {
+        var all = highlights(bookID: bookID)
+        guard let place = all.firstIndex(where: { $0.cfi == from }) else { return }
+        if all.contains(where: { $0.cfi == to }) {
+            all.remove(at: place)
+        } else {
+            all[place].cfi = to
+        }
+        write(all, bookID: bookID)
+    }
+
     func remove(id: UUID, bookID: String) {
         let all = highlights(bookID: bookID)
         let kept = all.filter { $0.id != id }

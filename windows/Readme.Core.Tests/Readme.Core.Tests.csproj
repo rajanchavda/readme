@@ -24,6 +24,10 @@
   <ItemGroup>
     <!-- The Mac's fixtures and golden files, linked, not copied: one copy for both apps. -->
     <None Include="..\..\ReadmeTests\Fixtures\**\*" Link="Fixtures\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The format manifest and the file associations FormatManifestTests checks the registry against. -->
+    <None Include="..\..\Readme\Formats\formats.json" Link="Manifest\formats.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\Readme.App\Package.appxmanifest" Link="Manifest\Package.appxmanifest" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\installer\Readme.iss" Link="Manifest\Readme.iss" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

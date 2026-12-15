@@ -77,6 +77,23 @@ public sealed class HighlightStore(string directory)
         }
     }
 
+    /// <summary>
+    /// The highlight on <paramref name="from"/> is on <paramref name="to"/> now: the reader found its
+    /// words there. If <paramref name="to"/> is marked already, the one on <paramref name="from"/> goes.
+    /// </summary>
+    public void Move(string from, string to, string bookId)
+    {
+        lock (_lock)
+        {
+            var all = Read(bookId);
+            var place = all.FindIndex(h => h.Cfi == from);
+            if (place < 0) return;
+            if (all.Any(h => h.Cfi == to)) all.RemoveAt(place);
+            else all[place] = all[place] with { Cfi = to };
+            Write(all, bookId);
+        }
+    }
+
     public void Remove(Guid id, string bookId)
     {
         lock (_lock)

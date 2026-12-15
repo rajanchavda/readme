@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
+using Readme.Core.Reader;
 using Windows.Foundation;
 using Windows.Storage.Streams;
 
@@ -17,7 +19,7 @@ sealed class BookHost
     const string BookFolder = "/book/";
 
     /// Same policy as BookScheme.swift.
-    public const string ContentSecurityPolicy = "default-src 'self' blob: readme-book:; script-src 'self'; connect-src 'self' blob: readme-book:; img-src * blob: data: readme-book:; style-src * blob: 'unsafe-inline'; font-src * blob: data: readme-book:";
+    public const string ContentSecurityPolicy = "default-src 'self' blob: readme-book:; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob: readme-book:; img-src * blob: data: readme-book:; style-src * blob: 'unsafe-inline'; font-src * blob: data: readme-book:";
 
     static readonly string[] BlockedSchemes = ["http", "https", "ws", "wss"];
 
@@ -222,10 +224,12 @@ sealed class BookHost
         var path = Uri.UnescapeDataString(url.AbsolutePath);
         string? file;
         string type;
+        BookRead? read = null;
         if (path.StartsWith(BookFolder, StringComparison.Ordinal))
         {
             file = path == _bookPath ? _bookFile : null;
             type = "application/epub+zip";
+            read = BookRead.Parse(url.Query);
         }
         else
         {
@@ -233,8 +237,29 @@ sealed class BookHost
             type = MimeType(file);
         }
         if (file == null || !File.Exists(file)) return NotFound();
+        if (read?.Kind == BookReadKind.Invalid)
+            return _environment.CreateWebResourceResponse(null, 400, "Bad Request", "Content-Type: text/plain");
+        if (read?.Kind == BookReadKind.Length)
+        {
+            var body = System.Text.Encoding.UTF8.GetBytes(new FileInfo(file).Length.ToString(CultureInfo.InvariantCulture));
+            return _environment.CreateWebResourceResponse(new MemoryStream(body).AsRandomAccessStream(), 200, "OK", "Content-Type: text/plain");
+        }
 
-        var stream = File.OpenRead(file).AsRandomAccessStream();
+        IRandomAccessStream stream;
+        if (read is { Kind: BookReadKind.Range } range)
+        {
+            using var opened = File.OpenRead(file);
+            var (from, to) = range.Clamp(opened.Length);
+            var bytes = new byte[to - from];
+            opened.Seek(from, SeekOrigin.Begin);
+            opened.ReadExactly(bytes);
+            stream = new MemoryStream(bytes).AsRandomAccessStream();
+            type = "application/octet-stream";
+        }
+        else
+        {
+            stream = File.OpenRead(file).AsRandomAccessStream();
+        }
         var headers = $"Content-Type: {type}\r\nCache-Control: no-store";
         if (path == ReaderPath) headers += $"\r\nContent-Security-Policy: {ContentSecurityPolicy}";
         return _environment.CreateWebResourceResponse(stream, 200, "OK", headers);
@@ -256,7 +281,8 @@ sealed class BookHost
     static string MimeType(string? file) => Path.GetExtension(file ?? "").ToLowerInvariant() switch
     {
         ".html" => "text/html; charset=utf-8",
-        ".js" => "text/javascript; charset=utf-8",
+        ".js" or ".mjs" => "text/javascript; charset=utf-8",
+        ".wasm" => "application/wasm",
         ".css" => "text/css; charset=utf-8",
         ".woff2" => "font/woff2",
         ".woff" => "font/woff",

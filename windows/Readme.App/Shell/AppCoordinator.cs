@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Animation;
 using Readme.App.Library;
 using Readme.App.Reader;
+using Readme.Core.Formats;
 using Readme.Core.Layout;
 using Readme.Core.Library;
 using Readme.Core.Model;
@@ -127,6 +128,10 @@ sealed class AppCoordinator
         Program.Activated += paths => _window.DispatcherQueue.TryEnqueue(() => _ = OpenFromOutsideAsync(paths));
     }
 
+    /// <summary>Whether a launch argument is a book of a format Readme reads, or a library bundle, by its name.</summary>
+    static bool IsBookOrBundle(string path) =>
+        BookFormats.Standard.ByExtension(path) != null || path.EndsWith(LibraryBundle.Extension, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// A later launch, handed on to this one: a book or library double-clicked, or Readme opened
     /// again. The window comes to the front; books are added and the first opened, bundles imported,
@@ -136,7 +141,7 @@ sealed class AppCoordinator
     {
         BringToFront();
         var (books, bundles) = LibraryView.Split(paths.Where(p => File.Exists(p)
-            && (p.EndsWith(".epub", StringComparison.OrdinalIgnoreCase) || p.EndsWith(LibraryBundle.Extension, StringComparison.OrdinalIgnoreCase))));
+            && IsBookOrBundle(p)));
         if (bundles.Count > 0) await ImportBundlesAsync(bundles);
         if (books.Count > 0) await ImportAndOpenAsync(books);
         Redirected?.Invoke(paths);
@@ -182,7 +187,7 @@ sealed class AppCoordinator
         // Books whose copy has gone are taken off the shelf quietly, as on Mac.
         _library.RemoveMissing(File.Exists);
         var (files, bundles) = LibraryView.Split(_arguments.Where(a => File.Exists(a)
-            && (a.EndsWith(".epub", StringComparison.OrdinalIgnoreCase) || a.EndsWith(LibraryBundle.Extension, StringComparison.OrdinalIgnoreCase))));
+            && IsBookOrBundle(a)));
         if (bundles.Count > 0)
         {
             // Straight to the library, not the last book, which would only be replaced.
@@ -404,7 +409,7 @@ sealed class AppCoordinator
     async Task ChooseBookAsync()
     {
         var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
-        picker.FileTypeFilter.Add(".epub");
+        foreach (var extension in BookFormats.Standard.DottedExtensions) picker.FileTypeFilter.Add(extension);
         picker.FileTypeFilter.Add(LibraryBundle.Extension);
         WinRT.Interop.InitializeWithWindow.Initialize(picker, Hwnd);
         var files = await picker.PickMultipleFilesAsync();
@@ -591,12 +596,27 @@ sealed class AppCoordinator
         await _hiddenTurn.WaitAsync();
         try
         {
-            await _hidden.OpenAsync(path, null);
-            var (title, author) = await _hidden.BookInfoAsync();
-            var cover = await _hidden.CoverAsync();
+            string? title, author;
+            byte[]? cover;
+            // A fixed-layout book (a PDF) is read through its web adapter alone, as its renderer comes in
+            // Phase 3 of the PDF plan; every other book is opened as the reader would open it.
+            if (BookFormats.Standard.Detect(path)?.Layout == BookLayout.Fixed)
+            {
+                (title, author, cover) = await _hidden.DetailsAsync(path);
+            }
+            else
+            {
+                await _hidden.OpenAsync(path, null);
+                (title, author) = await _hidden.BookInfoAsync();
+                cover = await _hidden.CoverAsync();
+            }
             var png = cover == null ? null : await CoverImages.PngAsync(cover);
             _hidden.Unload();
             return new BookDetails(title, author, png);
+        }
+        catch (BookWebViewException error) when (error.IsPasswordRequired)
+        {
+            throw new ImportException(ImportError.PasswordProtected);
         }
         catch (Exception error)
         {

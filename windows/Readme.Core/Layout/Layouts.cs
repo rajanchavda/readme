@@ -99,4 +99,22 @@ public static class SpreadLayout
         var wanted = ColumnWidth(fontSize, font, lineWidth);
         return AvailableColumnWidth(windowWidth, 2) >= wanted ? 2 : 1;
     }
+
+    /// <summary>
+    /// How tall a fixed page must still be, as a share of the book's height, for two to be shown side
+    /// by side.
+    /// </summary>
+    public const double PdfSpreadHeightShare = 0.6;
+
+    /// <summary>
+    /// One or two fixed pages (a PDF's) across a book area this big, for pages <paramref name="pageAspect"/>
+    /// (width over height) in shape: two when two pages side by side, each shown whole, are each at
+    /// least <see cref="PdfSpreadHeightShare"/> of the height (SpreadLayout.pdfColumns).
+    /// </summary>
+    public static int PdfColumns(double width, double height, double pageAspect)
+    {
+        if (width <= 0 || height <= 0 || pageAspect <= 0) return 1;
+        var shownHeight = Math.Min(height, width / (2 * pageAspect));
+        return shownHeight >= PdfSpreadHeightShare * height ? 2 : 1;
+    }
 }

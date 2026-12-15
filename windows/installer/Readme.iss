@@ -73,6 +73,12 @@ Root: HKA; Subkey: "Software\Classes\Readme.epub\DefaultIcon"; ValueType: string
 Root: HKA; Subkey: "Software\Classes\Readme.epub\shell\open\command"; ValueType: string; ValueData: """{app}\Readme.exe"" ""%1"""
 Root: HKA; Subkey: "Software\Classes\.epub\OpenWithProgids"; ValueType: string; ValueName: "Readme.epub"; ValueData: ""; Flags: uninsdeletevalue
 
+; The same for PDFs, which stay with the reader's PDF viewer unless they choose Readme.
+Root: HKA; Subkey: "Software\Classes\Readme.pdf"; ValueType: string; ValueData: "PDF document"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Readme.pdf\DefaultIcon"; ValueType: string; ValueData: """{app}\Readme.exe"",0"
+Root: HKA; Subkey: "Software\Classes\Readme.pdf\shell\open\command"; ValueType: string; ValueData: """{app}\Readme.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueName: "Readme.pdf"; ValueData: ""; Flags: uninsdeletevalue
+
 ; A .readmelibrary file is Readme's own, so Readme opens it.
 Root: HKA; Subkey: "Software\Classes\Readme.readmelibrary"; ValueType: string; ValueData: "Readme library"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Readme.readmelibrary\DefaultIcon"; ValueType: string; ValueData: """{app}\Readme.exe"",0"
@@ -83,10 +89,12 @@ Root: HKA; Subkey: "Software\Classes\.readmelibrary\OpenWithProgids"; ValueType:
 ; So Readme is listed under Settings > Apps > Default apps, where EPUBs can be given to it.
 Root: HKA; Subkey: "Software\Classes\Applications\Readme.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "Readme"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Applications\Readme.exe\SupportedTypes"; ValueType: string; ValueName: ".epub"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\Readme.exe\SupportedTypes"; ValueType: string; ValueName: ".pdf"; ValueData: ""
 Root: HKA; Subkey: "Software\Classes\Applications\Readme.exe\SupportedTypes"; ValueType: string; ValueName: ".readmelibrary"; ValueData: ""
 Root: HKA; Subkey: "Software\Readme\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Readme"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Readme\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "A quiet EPUB reader that turns pages like a book."
 Root: HKA; Subkey: "Software\Readme\Capabilities\FileAssociations"; ValueType: string; ValueName: ".epub"; ValueData: "Readme.epub"
+Root: HKA; Subkey: "Software\Readme\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pdf"; ValueData: "Readme.pdf"
 Root: HKA; Subkey: "Software\Readme\Capabilities\FileAssociations"; ValueType: string; ValueName: ".readmelibrary"; ValueData: "Readme.readmelibrary"
 Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Readme"; ValueData: "Software\Readme\Capabilities"; Flags: uninsdeletevalue
 

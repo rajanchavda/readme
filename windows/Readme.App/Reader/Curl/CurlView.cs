@@ -125,7 +125,16 @@ public sealed class CurlView : ICurl<SpreadImage>
         SetProgress(direction == TurnDirection.Forward ? 0 : 1);
     }
 
-    public void Crossfade(SpreadImage from, SpreadImage to, Action completion)
+    public void Hold(SpreadImage picture)
+    {
+        Clear();
+        _root.Size = new Vector2((float)Width, (float)Height);
+        _beneath = Beneath(Whole(picture, Width, Height));
+        _host.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>The spine's shadow is the desk's, over the curl, so <paramref name="withSpine"/> changes nothing here.</summary>
+    public void Crossfade(SpreadImage from, SpreadImage to, Action completion, bool withSpine = true)
     {
         Clear();
         var width = Width;

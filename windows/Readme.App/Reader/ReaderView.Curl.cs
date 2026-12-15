@@ -38,7 +38,10 @@ public sealed partial class ReaderView
         _offscreen = new OffscreenSpreads(_offscreenBook);
         _visible = new VisibleSpreads(_book, SpreadLook);
         _cache = new SpreadCache<SpreadImage>(_visible, _offscreen);
-        _turns = new TurnCoordinator<SpreadImage>(_visible, _cache, _curl, () => !AnimationsOn);
+        // Past fit, a press turns the view as one sheet, from pictures of it as shown: the cache's are of
+        // whole pages, and the reader sees only part of one.
+        _turns = new TurnCoordinator<SpreadImage>(_visible, _cache, _curl, () => !AnimationsOn,
+            isZoomed: () => TurnsAsOneSheet, view: _visible);
         _turns.Moving += _ =>
         {
             if (_turnsInFlight++ == 0) TurnBegan();
@@ -53,7 +56,7 @@ public sealed partial class ReaderView
 
     /// <summary>Everything that changes how a spread looks, as the reader's book shows it now.</summary>
     SpreadLayout SpreadLook() => new(_book.File, _book.Control.Width, _book.Control.Height, Scale, _book.Css, _book.Columns,
-        _book.ColumnWidth, string.Join("\n", _book.HighlightCfis), _book.HighlightColor);
+        _book.ColumnWidth, string.Join("\n", _book.HighlightCfis), _book.HighlightColor, _book.Theme);
 
     /// <summary>The pictures for where the book is now, after it opens or its look changes.</summary>
     void RefreshSpreads()
@@ -86,7 +89,9 @@ public sealed partial class ReaderView
     /// </summary>
     void Wheeled(double deltaX, double deltaY)
     {
-        if (_isCovered || !_book.IsOpen) return;
+        // A page bigger than the window keeps its wheel to pan (bridge.js), so none should come; one
+        // that does, as the zoom lands, never turns it.
+        if (_isCovered || !_book.IsOpen || _zoom.Pans) return;
         foreach (var signal in _wheel.Wheel(deltaX, deltaY, _wheelClock.Elapsed.TotalSeconds)) Follow(signal);
         if (_wheelTimer == null)
         {

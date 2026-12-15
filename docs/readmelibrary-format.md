@@ -19,10 +19,10 @@ books/<id>/book.json
 books/<id>/highlights.json
 books/<id>/marker.json      (only if the book has a marker)
 books/<id>/position.json    (only if the book has a reading place)
-books/<id>/book.epub
+books/<id>/book.<ext>        (book.epub or book.pdf: the book's format's bundleEntry)
 ```
 
-`<id>` is the book's ID: the SHA-256 of the EPUB file, as 64 lower-case hex digits. It's the same
+`<id>` is the book's ID: the SHA-256 of the book's file, as 64 lower-case hex digits. It's the same
 on both platforms, which is how a book is known to be "already here".
 
 ## The JSON
@@ -35,7 +35,7 @@ decoder refuses fractional seconds, so none are written. A UUID is written in up
 
 | Key | Type | |
 | --- | --- | --- |
-| `formatVersion` | integer | `1` |
+| `formatVersion` | integer | `1` when every book is an EPUB, which Readme 1.8 and later read; `2` when any book is another format (a PDF). Readme 1.8 refuses `2` as newer, rather than half importing a bundle it can't read |
 | `exportedAt` | date | |
 | `bookIDs` | array of strings | In the order the books were exported. Note the capital `ID`. |
 
@@ -70,10 +70,10 @@ A bundle is refused whole, never half read, when:
 - it isn't a zip, or has no `manifest.json` that decodes (*"This file isn't a Readme library."*);
 - `formatVersion` is newer than the app knows (*"This library was made by a newer Readme. Update
   Readme to import it."*);
-- any listed ID isn't 64 lower-case hex digits, or its `book.json` or `book.epub` is missing. IDs are
+- any listed ID isn't 64 lower-case hex digits, or its `book.json` or a book entry of a format the app reads (`docs/formats.md`) is missing. IDs are
   checked before one is ever used as a path, so `../` can't escape.
 
-Limits on what's read: 64 MB for each JSON entry, 2 GB for each `book.epub`. A notes file that
+Limits on what's read: 64 MB for each JSON entry, 2 GB for each book. A notes file that
 can't be read counts as none: no highlights, no marker, no place. A `book.json` that can't be read
 fails that book alone.
 
