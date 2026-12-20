@@ -17,18 +17,23 @@ namespace Readme.App.Library;
 /// A book on the shelf (BookCoverView.swift and ShelfBook in ShelfRow.swift): its cover at a width,
 /// always 2:3. The book's own cover fills it, cropped; a book without one, or whose cover can't be
 /// read, gets a typographic cover from its title and author. It lifts under the pointer, carries a
-/// ribbon when pinned and a ring when picked out, and is a button for the keyboard and Narrator.
+/// ribbon when pinned and a ring when picked out, and is a button for the keyboard and Narrator. Under
+/// it, a bar shows how far through the book the reader is; a finished book has ticks in its corner
+/// instead (ReadingMarks.swift).
 /// </summary>
 sealed class BookCoverView : Button
 {
     const float HoverLift = 8;
+    /// <summary>The progress bar's height, and its gap below the cover (ProgressBar in ReadingMarks.swift).</summary>
+    public const double BarHeight = 3, BarGap = 7;
     readonly Grid _face = new();
     readonly Border _ring = new() { BorderThickness = new Thickness(3), CornerRadius = new CornerRadius(3), IsHitTestVisible = false, Visibility = Visibility.Collapsed };
 
     public Book Book { get; }
     public double CoverWidth { get; }
 
-    public BookCoverView(Book book, double width, LibraryStore library, bool extraShadow, bool animations)
+    /// <summary><paramref name="showsTooltip"/> is false on the ledge, where the title is written beside it.</summary>
+    public BookCoverView(Book book, double width, LibraryStore library, bool extraShadow, bool animations, bool showsTooltip = true)
     {
         Book = book;
         CoverWidth = width;
@@ -37,10 +42,11 @@ sealed class BookCoverView : Button
         BorderThickness = new Thickness(0);
         Background = new SolidColorBrush(Colors.Transparent);
         Width = width;
-        Height = height;
+        Height = height + BarGap + BarHeight;
         VerticalAlignment = VerticalAlignment.Bottom;
         UseSystemFocusVisuals = true;
-        AutomationProperties.SetName(this, ShelfText.Label(book));
+        AutomationProperties.SetName(this, ReadingMarks.AccessibilityLabel(book));
+        if (showsTooltip) ToolTipService.SetToolTip(this, ReadingMarks.Tooltip(book, DateTimeOffset.Now, System.Globalization.CultureInfo.CurrentCulture));
         AutomationProperties.SetHelpText(this, "Opens the book");
         // Keep the plain button's hover and pressed looks out of it; the cover lifts instead.
         Resources["ButtonBackgroundPointerOver"] = new SolidColorBrush(Colors.Transparent);
@@ -57,8 +63,12 @@ sealed class BookCoverView : Button
         container.Children.Add(_face);
         container.Children.Add(SpineHighlight(width));
         if (book.PinnedAt != null) container.Children.Add(PinRibbon(width));
+        if (book.IsFinished) container.Children.Add(FinishedTicks(width, height));
         container.Children.Add(_ring);
-        Content = container;
+        var stack = new StackPanel { Spacing = BarGap, Width = width };
+        stack.Children.Add(container);
+        stack.Children.Add(book.IsStarted && !book.IsFinished && book.Progress is { } progress ? Bar(width, progress) : new Border { Height = BarHeight });
+        Content = stack;
 
         // The cover's shadow; the current book's casts further.
         container.Shadow = new ThemeShadow();
@@ -138,6 +148,88 @@ sealed class BookCoverView : Button
             });
         }
         return panel;
+    }
+
+    /// <summary>A thin bar under the cover showing how far through the book the reader is, in the marker's colour.</summary>
+    static Grid Bar(double width, double progress)
+    {
+        var bar = new Grid { Height = BarHeight, Width = width, IsHitTestVisible = false };
+        bar.Children.Add(new Border { CornerRadius = new CornerRadius(BarHeight / 2), Background = ShelfStyle.Brush(ShelfStyle.Text, 0.10) });
+        bar.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(BarHeight / 2),
+            Background = ShelfStyle.Brush(ShelfStyle.Ribbon, 0.85),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Width = width * Math.Clamp(progress, 0, 1),
+        });
+        return bar;
+    }
+
+    /// <summary>
+    /// The mark of a finished book: white ticks in the cover's bottom-right corner, on a small shade that
+    /// fades out from the corner so they read on pale covers and dark ones alike.
+    /// </summary>
+    static Grid FinishedTicks(double width, double height)
+    {
+        var scale = width / 112;
+        // Clipped to the cover, so the shade never spills past its corner.
+        var corner = new Grid
+        {
+            IsHitTestVisible = false,
+            Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, width, height) },
+        };
+        var shade = new Rectangle
+        {
+            Width = 34 * scale,
+            Height = 30 * scale,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Fill = new RadialGradientBrush
+            {
+                Center = new Windows.Foundation.Point(1, 1),
+                GradientOrigin = new Windows.Foundation.Point(1, 1),
+                RadiusX = 1.41,
+                RadiusY = 1.41,
+                GradientStops =
+                {
+                    new GradientStop { Color = Color.FromArgb(128, 0, 0, 0), Offset = 0 },
+                    new GradientStop { Color = Color.FromArgb(71, 0, 0, 0), Offset = 0.4 },
+                    new GradientStop { Color = Colors.Transparent, Offset = 0.72 },
+                },
+            },
+        };
+        corner.Children.Add(shade);
+        // The tick's own soft shadow, a dark copy a point below it.
+        corner.Children.Add(DoubleTick(scale, Color.FromArgb(110, 0, 0, 0), offsetY: 1));
+        corner.Children.Add(DoubleTick(scale, Colors.White, offsetY: 0));
+        return corner;
+    }
+
+    /// <summary>Two ticks, as a message shows once it's read, in an 18 × 14 box, 5 points in from the corner.</summary>
+    static Microsoft.UI.Xaml.Shapes.Path DoubleTick(double scale, Color color, double offsetY)
+    {
+        Windows.Foundation.Point P(double x, double y) => new(x * scale, y * scale);
+        PathFigure Stroke(params (double X, double Y)[] points)
+        {
+            var figure = new PathFigure { StartPoint = P(points[0].X, points[0].Y), IsClosed = false, IsFilled = false };
+            foreach (var (x, y) in points.Skip(1)) figure.Segments.Add(new LineSegment { Point = P(x, y) });
+            return figure;
+        }
+        return new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Data = new PathGeometry { Figures = { Stroke((1.5, 7.4), (4.5, 10.4), (10.5, 3.8)), Stroke((8.6, 10.1), (8.9, 10.4), (14.9, 3.8)) } },
+            Width = 18 * scale,
+            Height = 14 * scale,
+            Stroke = new SolidColorBrush(color),
+            StrokeThickness = 1.7 * scale,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 5 * scale, 5 * scale - offsetY),
+            IsHitTestVisible = false,
+        };
     }
 
     /// <summary>The edge of the book's spine, from the mockup.</summary>

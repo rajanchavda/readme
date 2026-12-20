@@ -92,6 +92,15 @@ Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueNa
 
 [Run]
 Filename: "{app}\Readme.exe"; Description: "{cm:LaunchProgram,Readme}"; Flags: nowait postinstall skipifsilent
+; An update Readme downloaded itself runs silently, then opens Readme again where it was.
+Filename: "{app}\Readme.exe"; Flags: nowait; Check: Relaunching
+
+[Code]
+// Readme passes /RELAUNCH=1 when it runs the update it downloaded and the reader chose Restart Now.
+function Relaunching: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;
 
 [UninstallDelete]
 ; Settings, window placement and WebView2's cache, as the Store version's uninstall removes them.
