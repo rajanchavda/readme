@@ -79,6 +79,96 @@ public sealed class ShelfSelection
         (false, true) => $"Pin {count} Books to Front",
         (false, false) => "Pin to Front",
     };
+
+    /// <summary>The finish item for <paramref name="count"/> books: it unfinishes when every one is finished, and finishes otherwise.</summary>
+    public static string FinishMenuTitle(int count, bool allFinished) => (allFinished, count > 1) switch
+    {
+        (true, true) => $"Mark {count} Books as Not Finished",
+        (true, false) => "Mark as Not Finished",
+        (false, true) => $"Mark {count} Books as Finished",
+        (false, false) => "Mark as Finished",
+    };
+
+    /// <summary>Whether every one of <paramref name="books"/> is in the collection, so the menu offers to take them out.</summary>
+    public static bool IsEveryBook(IEnumerable<Book> books, Guid collection)
+    {
+        var all = books.ToList();
+        return all.Count > 0 && all.All(b => b.CollectionIds.Contains(collection));
+    }
+
+    public static string RemoveFromTitle(string name) => $"Remove from {name}";
+
+    /// <summary>What the New Collection dialog says it'll do with the books it was opened on (CollectionNameSheet.swift).</summary>
+    public static string? AddsLine(int count) => count switch
+    {
+        0 => null,
+        1 => "Adds this book.",
+        _ => $"Adds the {count} selected books.",
+    };
+
+    /// <summary>Why a collection can't be renamed <paramref name="name"/>: another one has it, whatever its case and accents.</summary>
+    public static string? RenameConflict(string name, Guid renaming, IEnumerable<BookCollection> collections)
+    {
+        var key = BookCollection.Key(name);
+        var other = collections.FirstOrDefault(c => c.Id != renaming && BookCollection.Key(c.Name) == key);
+        return other == null ? null : $"There’s already a collection called {other.Name}.";
+    }
+}
+
+/// <summary>
+/// What the shelf says about how far through a book the reader is (ReadingMarks.swift): the words for
+/// its tooltip, its Narrator label and the ledge.
+/// </summary>
+public static class ReadingMarks
+{
+    /// <summary>How far through, in whole percent, rounded down so a book is never 100% until it's at the end.</summary>
+    public static int Percent(double progress) => Math.Min(100, Math.Max(0, (int)Math.Floor(progress * 100)));
+
+    /// <summary>
+    /// The cover's tooltip: "Title — Author", then where the reader is, or when it was finished. A book
+    /// never opened has the first line only.
+    /// </summary>
+    public static string Tooltip(Book book, DateTimeOffset now, CultureInfo culture)
+    {
+        var name = string.Join(" — ", new[] { book.Title, book.Author }.OfType<string>());
+        string? place = null;
+        if (book.FinishedAt is { } finishedAt) place = "Finished " + FinishedDate(finishedAt, now, culture);
+        else if (book.Progress is { } progress)
+            place = string.Join(" · ", new[] { $"{Percent(progress)}%", string.IsNullOrEmpty(book.ChapterTitle) ? null : book.ChapterTitle }.OfType<string>());
+        return place == null ? name : name + "\n" + place;
+    }
+
+    /// <summary>
+    /// "18 Nov", with the year when it isn't this one, in the order the culture puts a day and month
+    /// ("Nov 18" in the US), as Swift's day-and-abbreviated-month format gives.
+    /// </summary>
+    public static string FinishedDate(DateTimeOffset date, DateTimeOffset now, CultureInfo culture)
+    {
+        var local = date.ToLocalTime();
+        var dayFirst = culture.DateTimeFormat.MonthDayPattern.IndexOf('d') < culture.DateTimeFormat.MonthDayPattern.IndexOf('M');
+        var withYear = local.Year != now.ToLocalTime().Year;
+        var pattern = dayFirst ? withYear ? "d MMM yyyy" : "d MMM" : withYear ? "MMM d, yyyy" : "MMM d";
+        return local.ToString(pattern, culture);
+    }
+
+    /// <summary>"Title, Author, pinned, 42% read", or ", finished", with whichever parts apply.</summary>
+    public static string AccessibilityLabel(Book book)
+    {
+        var parts = new List<string> { book.Title };
+        if (book.Author != null) parts.Add(book.Author);
+        if (book.PinnedAt != null) parts.Add("pinned");
+        if (book.IsFinished) parts.Add("finished");
+        else if (book.Progress is { } progress) parts.Add($"{Percent(progress)}% read");
+        return string.Join(", ", parts);
+    }
+
+    /// <summary>The ledge's line: "42% · Chapter 7 · 12 min left". A finished book leaves out the percentage, as its ticks say so.</summary>
+    public static string? LedgeLine(Book book)
+    {
+        var percentage = book.IsFinished || book.Progress is not { } progress ? null : $"{Percent(progress)}%";
+        var parts = new[] { percentage, ShelfText.ProgressLine(book) }.OfType<string>().ToList();
+        return parts.Count == 0 ? null : string.Join(" · ", parts);
+    }
 }
 
 /// <summary>What the shelf says, in the Mac app's words (CurrentBookShelf.swift, ShelfDrops.swift).</summary>

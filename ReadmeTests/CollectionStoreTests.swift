@@ -136,6 +136,43 @@ private func reloaded(_ folder: URL, books: [Book], collections: Data?) throws -
         #expect(store.book(id: "a")?.collectionIDs == [id])
     }
 
+    @Test func corruptCollectionsFileIsSetAsideBeforeSaving() async throws {
+        let folder = try libraryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let damaged = Data("not json".utf8)
+        let aside = folder.appendingPathComponent("collections.json.bad")
+        let id = UUID()
+        var a = book("a")
+        a.collectionIDs = [id]
+        let store = try reloaded(folder, books: [a], collections: damaged)
+        // Opening the library moves nothing: the file may only have been busy.
+        #expect(!FileManager.default.fileExists(atPath: aside.path))
+        store.createCollection(name: "New")
+        store.createCollection(name: "Newer")
+        await store.saved()
+        #expect(try Data(contentsOf: aside) == damaged)
+
+        // The new file is fine, but the book keeps its old collection while the damaged one is there
+        // to be put right, even once the library is saved again.
+        let again = LibraryStore(directory: folder)
+        #expect(again.collections.map(\.name) == ["New", "Newer"])
+        again.add(book("b"))
+        await again.saved()
+        #expect(LibraryStore(directory: folder).book(id: "a")?.collectionIDs == [id])
+    }
+
+    @Test func secondCorruptCollectionsFileKeepsTheFirst() async throws {
+        let folder = try libraryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for text in ["first", "second"] {
+            let store = try reloaded(folder, books: [], collections: Data(text.utf8))
+            store.createCollection(name: "New")
+            await store.saved()
+        }
+        #expect(try Data(contentsOf: folder.appendingPathComponent("collections.json.bad")) == Data("first".utf8))
+        #expect(try Data(contentsOf: folder.appendingPathComponent("collections.json.bad2")) == Data("second".utf8))
+    }
+
     @Test func joinCollectionsByName() throws {
         let folder = try libraryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

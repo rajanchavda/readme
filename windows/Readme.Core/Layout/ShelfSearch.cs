@@ -60,7 +60,7 @@ public sealed class ShelfSearch
     /// .diacriticInsensitive])</c>: decomposed, combining marks dropped, lower-cased. Letters with no
     /// decomposition, such as ø or ß, are left as they are; the Mac may fold some of those further.
     /// </summary>
-    static string Fold(string text)
+    public static string Fold(string text)
     {
         var decomposed = text.Normalize(NormalizationForm.FormD);
         var folded = new StringBuilder(decomposed.Length);

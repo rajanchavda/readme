@@ -7,9 +7,11 @@ namespace Readme.App;
 
 /// <summary>
 /// Where the window was and how big, in physical pixels, kept in <c>window.json</c> so it comes back
-/// there. A place no longer on any display (a monitor unplugged) is ignored.
+/// there. A place no longer on any display (a monitor unplugged) is ignored. Whether it was in full
+/// screen is kept too: full screen makes the text a third bigger, so coming back without it, as after
+/// an update's restart, would look like the text size had been lost.
 /// </summary>
-sealed record WindowPlacement(int X, int Y, int Width, int Height, bool IsMaximized)
+sealed record WindowPlacement(int X, int Y, int Width, int Height, bool IsMaximized, bool IsFullscreen = false)
 {
     static readonly JsonSerializerOptions Options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
@@ -21,10 +23,10 @@ sealed record WindowPlacement(int X, int Y, int Width, int Height, bool IsMaximi
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
-    public static WindowPlacement Of(AppWindow window, bool isMaximized, RectInt32? restored) =>
+    public static WindowPlacement Of(AppWindow window, bool isMaximized, RectInt32? restored, bool isFullscreen) =>
         restored is { } r
-            ? new(r.X, r.Y, r.Width, r.Height, isMaximized)
-            : new(window.Position.X, window.Position.Y, window.Size.Width, window.Size.Height, isMaximized);
+            ? new(r.X, r.Y, r.Width, r.Height, isMaximized, isFullscreen)
+            : new(window.Position.X, window.Position.Y, window.Size.Width, window.Size.Height, isMaximized, isFullscreen);
 
     /// <summary>Puts the window back, if its old place is still on a display. Answers whether it did.</summary>
     public bool Restore(AppWindow window)

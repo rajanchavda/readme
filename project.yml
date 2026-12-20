@@ -13,8 +13,8 @@ settings:
     DEVELOPMENT_TEAM: ""
     # What people see as the version, and the build number that must rise with every release.
     # Readme and its updater share them.
-    MARKETING_VERSION: "1.8"
-    CURRENT_PROJECT_VERSION: "10"
+    MARKETING_VERSION: "1.9"
+    CURRENT_PROJECT_VERSION: "11"
 targets:
   Readme:
     type: application

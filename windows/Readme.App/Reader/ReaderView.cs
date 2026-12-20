@@ -65,6 +65,12 @@ public sealed partial class ReaderView
     bool _isResizeOwnChange;
     bool _isCovered;
     int _turnsInFlight;
+    /// <summary>Jumps moving the book now, counted from when they start moving it, not when asked for.</summary>
+    int _jumpsLanding;
+    /// <summary>A link in the book followed and not yet landed.</summary>
+    bool _followingLink;
+    /// <summary>The place before the latest, for the finish rule: a turn across 95% finishes the book.</summary>
+    ReaderLocation? _lastPlace;
     CancellationTokenSource? _noticeFading;
 
     /// <summary>The library book open, once it's opened.</summary>
@@ -76,8 +82,11 @@ public sealed partial class ReaderView
     public ReaderLocation? Location => _book.IsOpen ? _book.CurrentLocation : null;
     internal BookWebView Book => _book;
 
-    /// <summary>Where the reader is in a library book: when it has opened, and at each place kept.</summary>
-    public event Action<string, ReaderLocation>? Read;
+    /// <summary>
+    /// Where the reader is in a library book: when it has opened, and at each place kept. The last
+    /// argument says the book has just been finished, by turning pages across 95% or onto the last spread.
+    /// </summary>
+    public event Action<string, ReaderLocation, bool>? Read;
     public event Action<Book, string>? OpenFailed;
     public event Action<ReaderCommand>? CommandRequested;
     /// <summary>A key the reader doesn't use, for the window: Ctrl+O, say.</summary>
@@ -141,14 +150,19 @@ public sealed partial class ReaderView
         _book.Relocated += location =>
         {
             Show(location);
-            if (!IsLayingOut) Keep(location);
+            // While laying out too, so the place a book opens on is the one its first turn starts from.
+            // Outside laying out, a place no jump or link brought is a page turned, by key, click or swipe.
+            var finishing = FinishRule.Finishes(_lastPlace, location, byTurning: _jumpsLanding == 0 && !_followingLink);
+            _lastPlace = location;
+            if (!IsLayingOut) Keep(location, finishing);
         };
         // A link is a jump the window didn't make, so it counts as one: when followed and when landed.
-        _book.LinkFollowed += _ =>
+        _book.LinkFollowed += landed =>
         {
             // An edge click's turn still waiting would turn the page the link went to.
             CancelEdgeTurn();
             _places.Turned();
+            _followingLink = !landed;
         };
         _book.KeyPressed += key => HandleKey(key);
         // A mouse wheel does nothing, as on Mac; touchpad swipes come with the curl (phase 7).
@@ -320,6 +334,9 @@ public sealed partial class ReaderView
         Record = record;
         BookId = null;
         _places.MovedTo(null);
+        _jumpsLanding = 0;
+        _followingLink = false;
+        _lastPlace = null;
         _book.Control.Opacity = 0;
         HideNotice();
         ResetTools();
@@ -390,7 +407,9 @@ public sealed partial class ReaderView
             PlaceViews();
             // A page turned as the book settled is where the reader now is.
             if ((isLost || _places.HasTurnedSince(opened)) && _book.CurrentLocation is { } here) Keep(here);
-            else if (_book.CurrentLocation is { } now) Read?.Invoke(bookId, now);
+            else if (_book.CurrentLocation is { } now) Read?.Invoke(bookId, now, false);
+            // The place it opened on is where the first turn starts from.
+            _lastPlace ??= _book.CurrentLocation;
             // Over the last spread, if that's showing, so the page never dims on its way in.
             Fade(_book.Control, 1, () =>
             {
@@ -433,12 +452,12 @@ public sealed partial class ReaderView
     /// The reader is at <paramref name="location"/> now: layout changes go back to it, and it's saved
     /// under the book's id.
     /// </summary>
-    void Keep(ReaderLocation location)
+    void Keep(ReaderLocation location, bool finishing = false)
     {
         _places.MovedTo(location.Cfi);
         if (BookId is not { } id) return;
         _writer.Save(location, id);
-        Read?.Invoke(id, location);
+        Read?.Invoke(id, location, finishing);
         RememberSpread();
     }
 
@@ -598,7 +617,9 @@ public sealed partial class ReaderView
     {
         if (_isCovered || !_book.IsOpen) return;
         _places.Turned();
-        HideBar();
+        // Words selected aren't carried to another page: the page puts them away too, not only the
+        // bar, or it would report them again and bring the bar back.
+        DropSelection();
         _turns.Turn(direction, isRepeat);
     }
 
@@ -612,7 +633,7 @@ public sealed partial class ReaderView
         if (_isCovered || !_book.IsOpen) return;
         CancelEdgeTurn();
         ClosePanelsForJump();
-        HideBar();
+        DropSelection();
         _places.Turned();
         if (_turnsInFlight++ == 0) TurnBegan();
         _ = Land();
@@ -620,7 +641,14 @@ public sealed partial class ReaderView
         {
             try
             {
-                await _turns.JumpAsync(() => go(_book));
+                // Counted from when the jump moves the book, not when it's asked for: a turn asked for
+                // before it lands first, and one asked for after it waits for it to land.
+                await _turns.JumpAsync(async () =>
+                {
+                    _jumpsLanding++;
+                    try { return await go(_book); }
+                    finally { _jumpsLanding--; }
+                });
                 _places.Turned();
             }
             finally

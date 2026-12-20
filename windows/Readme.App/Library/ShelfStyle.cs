@@ -62,6 +62,8 @@ static class ShelfStyle
     /// <summary>The pin ribbon, in the paper theme's marker colour.</summary>
     public static readonly Color Ribbon = Color.FromArgb(255, 176, 59, 51);
     public static readonly Color NoticeBackground = Color.FromArgb(255, 0x24, 0x1F, 0x1A);
+    /// <summary>The solid ground of the search field and the chips, so covers scrolling under them don't show through.</summary>
+    public static readonly Color Field = Color.FromArgb(255, 0x24, 0x1F, 0x1A);
 
     public static SolidColorBrush Brush(Color color, double opacity = 1) =>
         new(Color.FromArgb((byte)Math.Round(color.A * opacity), color.R, color.G, color.B));

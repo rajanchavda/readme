@@ -42,6 +42,24 @@ public sealed record BundledBook
     public DateTimeOffset? LastReadAt { get; init; }
     /// <summary>When it was pinned to the front of the shelf. Bundles from before pins have none.</summary>
     public DateTimeOffset? PinnedAt { get; init; }
+    /// <summary>
+    /// The names of the collections it's in, not their IDs, which mean something only in one library.
+    /// Left out when it's in none, and missing from bundles from before collections.
+    /// </summary>
+    public IReadOnlyList<string>? Collections { get; init; }
+    /// <summary>
+    /// When it was finished. Left out when it isn't, and missing from bundles from before reading
+    /// progress. How far through it is isn't kept here: <c>position.json</c> already has the place.
+    /// </summary>
+    public DateTimeOffset? FinishedAt { get; init; }
+
+    /// <summary>Equal field by field, the collections by their contents, as Swift's Equatable compares them.</summary>
+    public bool Equals(BundledBook? other) =>
+        other is not null && Title == other.Title && Author == other.Author && AddedAt == other.AddedAt
+        && LastReadAt == other.LastReadAt && PinnedAt == other.PinnedAt && FinishedAt == other.FinishedAt
+        && (Collections ?? []).SequenceEqual(other.Collections ?? []) && (Collections == null) == (other.Collections == null);
+
+    public override int GetHashCode() => HashCode.Combine(Title, Author, AddedAt, LastReadAt, PinnedAt, FinishedAt, Collections?.Count);
 }
 
 /// <summary>One book to put in a bundle. <paramref name="Book"/> is its file, in any registered format.</summary>

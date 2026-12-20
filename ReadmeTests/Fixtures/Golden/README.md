@@ -6,7 +6,8 @@ Windows. If either app changes one of these formats, the other app's tests fail.
 
 | File | Written by the Mac app as | Dates |
 | --- | --- | --- |
-| `library.json` | `LibraryStore`, `[Book]` | Seconds since 2001-01-01 UTC, a number (`JSONEncoder` default) |
+| `library.json` | `LibraryStore`, `[Book]`, with `collectionIDs` (always written, even empty), `progress` and `finishedAt` | Seconds since 2001-01-01 UTC, a number (`JSONEncoder` default) |
+| `collections.json` | `LibraryStore`, `[BookCollection]`: `id` (upper-case UUID), `name`, `createdAt` | Seconds since 2001-01-01 UTC, a number |
 | `highlights.json` | `HighlightStore`, `[Highlight]` | ISO 8601, whole seconds, `Z` |
 | `marker.json` | `MarkerStore`, `Marker` | ISO 8601, whole seconds, `Z` |
 | `position.json` | `PositionStore`, `ReaderLocation` | none |

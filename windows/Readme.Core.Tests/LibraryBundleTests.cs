@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text;
 using Readme.Core.Library;
 using Readme.Core.Model;
@@ -208,6 +209,28 @@ public sealed class LibraryBundleTests
     }
 
     [TestMethod]
+    public void FinishedAtKeyLeftOutWhenNone()
+    {
+        var none = new BundledBook { Title = "Long", AddedAt = Samples.At(1000) };
+        StringAssert.DoesNotMatch(JsonSerializer.Serialize(none, Json.Iso), new System.Text.RegularExpressions.Regex("finishedAt"));
+        var finished = none with { FinishedAt = Samples.At(2000) };
+        Assert.AreEqual(Samples.At(2000), JsonSerializer.Deserialize<BundledBook>(JsonSerializer.Serialize(finished, Json.Iso), Json.Iso)!.FinishedAt);
+        Assert.IsNull(JsonSerializer.Deserialize<BundledBook>("""{"title":"Long","addedAt":"1970-01-01T00:16:40Z"}""", Json.Iso)!.FinishedAt);
+    }
+
+    [TestMethod]
+    public void CollectionsKeyLeftOutWhenNone()
+    {
+        var none = new BundledBook { Title = "Long", AddedAt = Samples.At(1000) };
+        StringAssert.DoesNotMatch(JsonSerializer.Serialize(none, Json.Iso), new System.Text.RegularExpressions.Regex("collections"));
+        var some = none with { Collections = ["Self-Help"] };
+        StringAssert.Contains(JsonSerializer.Serialize(some, Json.Iso), "\"collections\":[\"Self-Help\"]");
+        Assert.IsNull(JsonSerializer.Deserialize<BundledBook>("""{"title":"Long","addedAt":"1970-01-01T00:16:40Z"}""", Json.Iso)!.Collections);
+        // Equal by contents, as Swift compares them.
+        Assert.AreEqual(some, none with { Collections = new List<string> { "Self-Help" } });
+    }
+
+    [TestMethod]
     public void Messages()
     {
         Assert.AreEqual("This file isn't a Readme library.", BundleErrors.Message(BundleError.NotABundle));
@@ -281,6 +304,26 @@ public sealed class LibraryBundleTests
 [TestClass]
 public sealed class LibraryExporterTests
 {
+    [TestMethod]
+    public async Task ExportsCollectionNamesInOrderAndTheFinishedDate()
+    {
+        using var folder = new TempFolder();
+        var store = new LibraryStore(folder["Library"]);
+        var importer = Bundles.Importer(store);
+        var longBook = await importer.ImportAsync(Fixtures.Of("long.epub"));
+        var search = await importer.ImportAsync(Fixtures.Of("search.epub"));
+        store.JoinCollections(["Investing", "business", "Fiction"], longBook.Id);
+        store.RestoreFinished(longBook.Id, Samples.At(5000));
+        var path = folder["out.readmelibrary"];
+        await new LibraryExporter(store).ExportAsync(store.Books, path);
+        var opened = LibraryBundle.Open(path);
+        var info = opened.Contents(longBook.Id).Info;
+        CollectionAssert.AreEqual(new[] { "business", "Fiction", "Investing" }, info.Collections!.ToArray());
+        Assert.AreEqual(Samples.At(5000), info.FinishedAt);
+        Assert.IsNull(opened.Contents(search.Id).Info.Collections);
+        Assert.IsNull(opened.Contents(search.Id).Info.FinishedAt);
+    }
+
     [TestMethod]
     public async Task ExportsBooksWithTheirNotes()
     {
@@ -363,11 +406,13 @@ public sealed class LibraryImporterTests
         }
 
         /// <summary>long.epub on A with H, M and a place halfway, added at 1000 and read at 2000, exported.</summary>
-        public async Task<string> ExportFromA(DateTimeOffset? pinnedAt = null)
+        public async Task<string> ExportFromA(DateTimeOffset? pinnedAt = null, string[]? collections = null, DateTimeOffset? finishedAt = null)
         {
             var book = await Bundles.Importer(A).ImportAsync(Fixtures.Of("long.epub"));
             A.ApplyImported(book.Id, Samples.At(1000), Samples.At(2000), null);
             if (pinnedAt is { } pin) A.RestorePin(book.Id, pin);
+            A.JoinCollections(collections ?? [], book.Id);
+            if (finishedAt is { } finished) A.RestoreFinished(book.Id, finished);
             A.Highlights.Add(H, book.Id);
             A.Markers.Set(M, book.Id);
             A.Positions.Save(Bundles.Place(0.5), book.Id);
@@ -573,6 +618,91 @@ public sealed class LibraryImporterTests
         Assert.AreEqual("Combined 1, left 1 as they were", new ImportSummary(Combined: 1, Kept: 1).Line);
         Assert.AreEqual("3 couldn't be read", new ImportSummary(Failed: 3).Line);
         Assert.AreEqual("Nothing to import", new ImportSummary().Line);
+    }
+
+    /// <summary>The names of the collections the book is in on B.</summary>
+    static HashSet<string> CollectionsOnB(Machines m, string id) =>
+        (m.B.Book(id)?.CollectionIds ?? []).Select(c => m.B.Collection(c)?.Name).OfType<string>().ToHashSet();
+
+    [TestMethod]
+    public async Task NewBooksJoinTheirCollections()
+    {
+        using var m = new Machines();
+        var id = await m.ExportFromA(collections: ["Self-Help", "Investing"]);
+        await m.Import(ImportChoice.KeepMine);
+        CollectionAssert.AreEquivalent(new[] { "Self-Help", "Investing" }, m.B.Collections.Select(c => c.Name).ToArray());
+        CollectionAssert.AreEquivalent(new[] { "Self-Help", "Investing" }, CollectionsOnB(m, id).ToArray());
+    }
+
+    [TestMethod]
+    public async Task NamesMatchAcrossCase()
+    {
+        using var m = new Machines();
+        m.B.CreateCollection("investing");
+        var id = await m.ExportFromA(collections: ["INVESTING"]);
+        await m.Import(ImportChoice.KeepMine);
+        CollectionAssert.AreEqual(new[] { "investing" }, m.B.Collections.Select(c => c.Name).ToArray());
+        CollectionAssert.AreEquivalent(new[] { "investing" }, CollectionsOnB(m, id).ToArray());
+    }
+
+    [TestMethod]
+    [DataRow(ImportChoice.KeepMine)]
+    [DataRow(ImportChoice.Combine)]
+    public async Task ExistingBooksAndCollections(ImportChoice choice)
+    {
+        using var m = new Machines();
+        var id = await m.ExportFromA(collections: ["History"]);
+        await m.HaveOnB(0.2);
+        m.B.JoinCollections(["Fiction"], id);
+        await m.Import(choice);
+        // Combine gains the bundle's; keep mine leaves the book exactly as it was.
+        CollectionAssert.AreEquivalent(choice == ImportChoice.Combine ? new[] { "Fiction", "History" } : new[] { "Fiction" },
+            CollectionsOnB(m, id).ToArray());
+    }
+
+    [TestMethod]
+    public async Task NewBooksKeepTheirFinishedDateAndProgress()
+    {
+        using var m = new Machines();
+        var id = await m.ExportFromA(finishedAt: Samples.At(5000));
+        await m.Import(ImportChoice.KeepMine);
+        Assert.AreEqual(Samples.At(5000), m.B.Book(id)?.FinishedAt);
+        // From position.json, as the chapter is.
+        Assert.AreEqual(0.5, m.B.Book(id)?.Progress);
+    }
+
+    [TestMethod]
+    [DataRow(ImportChoice.KeepMine)]
+    [DataRow(ImportChoice.Combine)]
+    public async Task AnUnfinishedBookHere(ImportChoice choice)
+    {
+        using var m = new Machines();
+        var id = await m.ExportFromA(finishedAt: Samples.At(5000));
+        await m.HaveOnB(0.2);
+        await m.Import(choice);
+        // Combine takes the bundle's date; keep mine leaves the book as it was.
+        Assert.AreEqual(choice == ImportChoice.Combine ? Samples.At(5000) : null, m.B.Book(id)?.FinishedAt);
+    }
+
+    [TestMethod]
+    public async Task ABookFinishedHereKeepsItsDate()
+    {
+        using var m = new Machines();
+        var id = await m.ExportFromA(finishedAt: Samples.At(5000));
+        await m.HaveOnB(0.2);
+        m.B.RestoreFinished(id, Samples.At(4000));
+        await m.Import(ImportChoice.Combine);
+        Assert.AreEqual(Samples.At(4000), m.B.Book(id)?.FinishedAt);
+    }
+
+    [TestMethod]
+    public async Task BundleWithoutCollections()
+    {
+        using var m = new Machines();
+        var id = await m.ExportFromA();
+        await m.Import(ImportChoice.KeepMine);
+        Assert.AreEqual(0, m.B.Book(id)!.CollectionIds.Count);
+        Assert.AreEqual(0, m.B.Collections.Count);
     }
 
     [TestMethod]
