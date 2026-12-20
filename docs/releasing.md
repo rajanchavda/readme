@@ -45,6 +45,17 @@ again. **Later** keeps it ready and installs it when Readme next quits, without 
 Any failure leaves the old app in place. So every release needs the DMG and its `.sha256` attached, as `release.yml` does,
 and the tag and `MARKETING_VERSION` must agree.
 
+### What the updaters trust
+
+Accepted on Dec 20, 2026, for the Mac and Windows apps: the checksum comes from the same GitHub
+release as the download, so it catches a broken download, not a bad release. Anyone who could publish
+a release here could have it installed by readers who accept the update. Neither app checks who signed
+it. Nothing is downloaded until the reader clicks Download Update.
+
+To close this later, sign each release's version, file name and hash with a key kept outside the
+release (ECDSA P-256, which both CryptoKit and .NET have built in), and check it in both apps before
+anything runs. Copies from before that stay unprotected until they've updated once.
+
 ## Windows
 
 The Windows app ships through the Microsoft Store, which signs it and updates it; there's no
