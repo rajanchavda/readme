@@ -146,6 +146,37 @@ public sealed class CollectionStoreTests
     }
 
     [TestMethod]
+    public void CorruptCollectionsFileIsSetAsideBeforeSaving()
+    {
+        using var folder = new TempFolder();
+        var id = Guid.NewGuid();
+        var a = Book("a") with { CollectionIds = [id] };
+        var store = Reloaded(folder, [a], Encoding.UTF8.GetBytes("not json"));
+        // Opening the library moves nothing: the file may only have been busy.
+        Assert.IsFalse(File.Exists(folder["collections.json.bad"]));
+        store.CreateCollection("New");
+        store.CreateCollection("Newer");
+        Assert.AreEqual("not json", File.ReadAllText(folder["collections.json.bad"]));
+
+        // The new file is fine, but the book keeps its old collection while the damaged one is there
+        // to be put right, even once the library is saved again.
+        var again = new LibraryStore(folder.Path);
+        CollectionAssert.AreEqual(new[] { "New", "Newer" }, again.Collections.Select(c => c.Name).ToArray());
+        again.Add(Book("b"));
+        CollectionAssert.AreEqual(new[] { id }, new LibraryStore(folder.Path).Book("a")!.CollectionIds.ToArray());
+    }
+
+    [TestMethod]
+    public void SecondCorruptCollectionsFileKeepsTheFirst()
+    {
+        using var folder = new TempFolder();
+        foreach (var text in new[] { "first", "second" })
+            Reloaded(folder, [], Encoding.UTF8.GetBytes(text)).CreateCollection("New");
+        Assert.AreEqual("first", File.ReadAllText(folder["collections.json.bad"]));
+        Assert.AreEqual("second", File.ReadAllText(folder["collections.json.bad2"]));
+    }
+
+    [TestMethod]
     public void JoinCollectionsByName()
     {
         using var folder = new TempFolder();

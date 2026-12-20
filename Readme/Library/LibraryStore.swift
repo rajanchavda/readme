@@ -43,14 +43,17 @@ final class LibraryStore: ObservableObject {
         self.now = now
         spreads = LastSpreadCache(directory: directory.appendingPathComponent("LastSpreads", isDirectory: true))
         library = Writer(JSONFile(directory: directory, name: "library.json"))
-        collectionsFile = Writer(JSONFile(directory: directory, name: "collections.json"))
         books = Self.load(from: directory.appendingPathComponent("library.json", isDirectory: false))
         let (collections, readable) = Self.loadCollections(
             from: directory.appendingPathComponent("collections.json", isDirectory: false))
+        collectionsFile = Writer(JSONFile(directory: directory, name: "collections.json", setsAsideOld: !readable))
         self.collections = collections.sorted(by: Self.byName)
         // A book pointing at a collection that's gone lets go of it, and the next save drops it. Not
-        // when the collections couldn't be read, though, or one bad file would empty every collection.
-        if readable {
+        // when the collections couldn't be read, though, or one bad file would empty every collection;
+        // nor while one that couldn't be is kept beside the new one, or mending it would bring the
+        // collections back empty.
+        let setAside = JSONFile.asideURL(directory: directory, name: "collections.json", number: 1)
+        if readable, !FileManager.default.fileExists(atPath: setAside.path) {
             let known = Set(collections.map(\.id))
             for index in books.indices { books[index].collectionIDs.removeAll { !known.contains($0) } }
         }
@@ -381,18 +384,40 @@ private final class Writer<Value: Encodable & Sendable> {
 private actor JSONFile {
     private let directory: URL
     private let name: String
+    /// Whether the file there now couldn't be read, and is kept beside the new one, not written over.
+    private var setsAsideOld: Bool
     private static let log = Logger(subsystem: "com.rajanchavda.Readme", category: "LibraryStore")
 
-    init(directory: URL, name: String) {
+    init(directory: URL, name: String, setsAsideOld: Bool = false) {
         self.directory = directory
         self.name = name
+        self.setsAsideOld = setsAsideOld
+    }
+
+    /// Where a file that couldn't be read is kept: `collections.json.bad`, then `.bad2` and so on.
+    static func asideURL(directory: URL, name: String, number: Int) -> URL {
+        directory.appendingPathComponent(name + ".bad" + (number > 1 ? "\(number)" : ""), isDirectory: false)
+    }
+
+    /// Done at the first save, not on opening, as the file may only have been busy. If it can't be
+    /// moved nothing is written, and the next save tries again.
+    private func setAsideOld() throws {
+        guard setsAsideOld else { return }
+        let file = directory.appendingPathComponent(name, isDirectory: false)
+        if FileManager.default.fileExists(atPath: file.path) {
+            var number = 1
+            while FileManager.default.fileExists(atPath: Self.asideURL(directory: directory, name: name, number: number).path) { number += 1 }
+            try FileManager.default.moveItem(at: file, to: Self.asideURL(directory: directory, name: name, number: number))
+        }
+        setsAsideOld = false
     }
 
     func write(_ value: some Encodable & Sendable) {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try JSONEncoder().encode(value)
-                .write(to: directory.appendingPathComponent(name, isDirectory: false), options: .atomic)
+            let data = try JSONEncoder().encode(value)
+            try setAsideOld()
+            try data.write(to: directory.appendingPathComponent(name, isDirectory: false), options: .atomic)
         } catch {
             Self.log.error("Saving \(self.name, privacy: .public) failed: \(String(describing: error), privacy: .public)")
         }

@@ -17,6 +17,8 @@ public sealed class LibraryStore
     readonly Func<DateTimeOffset> _now;
     List<Book> _books;
     List<BookCollection> _collections;
+    /// <summary>Whether <c>collections.json</c> couldn't be read, and is to be kept beside the new one, not written over.</summary>
+    bool _setsAsideCollections;
 
     /// <summary>The app's own library: <c>Documents\Readme</c>, so it survives an uninstall.</summary>
     public static string DefaultDirectory =>
@@ -51,8 +53,11 @@ public sealed class LibraryStore
         var (collections, readable) = LoadCollections(CollectionsFile);
         _collections = collections.OrderBy(c => c.Name, ByName).ToList();
         // A book pointing at a collection that's gone lets go of it, and the next save drops it. Not
-        // when the collections couldn't be read, though, or one bad file would empty every collection.
-        if (readable)
+        // when the collections couldn't be read, though, or one bad file would empty every collection;
+        // nor while one that couldn't be is kept beside the new one, or mending it would bring the
+        // collections back empty.
+        _setsAsideCollections = !readable;
+        if (readable && !File.Exists(AsideFile(1)))
         {
             var known = _collections.Select(c => c.Id).ToHashSet();
             _books = _books.Select(b => b.CollectionIds.All(known.Contains) ? b
@@ -400,6 +405,25 @@ public sealed class LibraryStore
         }
     }
 
+    /// <summary>Where a collections file that couldn't be read is kept: <c>collections.json.bad</c>, then <c>.bad2</c> and so on.</summary>
+    string AsideFile(int number) => CollectionsFile + ".bad" + (number > 1 ? number.ToString(CultureInfo.InvariantCulture) : "");
+
+    /// <summary>
+    /// Done at the first save, not on opening, as the file may only have been busy. If it can't be
+    /// moved nothing is written, and the next save tries again.
+    /// </summary>
+    void SetAsideCollections()
+    {
+        if (!_setsAsideCollections) return;
+        if (File.Exists(CollectionsFile))
+        {
+            var number = 1;
+            while (File.Exists(AsideFile(number))) number++;
+            File.Move(CollectionsFile, AsideFile(number));
+        }
+        _setsAsideCollections = false;
+    }
+
     /// <summary>Applies <paramref name="change"/> to the collections and, if it changed anything, keeps them in order and saves them.</summary>
     void ChangeCollections(Func<List<BookCollection>, bool> change)
     {
@@ -409,6 +433,7 @@ public sealed class LibraryStore
             _collections = _collections.OrderBy(c => c.Name, ByName).ToList();
             try
             {
+                SetAsideCollections();
                 Files.WriteJson(CollectionsFile, _collections, Json.Library);
                 LastSaveError = null;
             }
