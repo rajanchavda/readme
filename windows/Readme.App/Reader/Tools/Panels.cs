@@ -88,10 +88,10 @@ sealed class GoToPageField
     }
 
     /// <summary>Empties the field, shows where the reader is, and takes the keyboard.</summary>
-    public void Begin(int page, int pageCount)
+    public void Begin(int page, int pageCount, string? label)
     {
         _field.Text = "";
-        _field.PlaceholderText = GoToPage.Placeholder(page, pageCount);
+        _field.PlaceholderText = GoToPage.Placeholder(page, pageCount, label: label);
         _field.Focus(FocusState.Programmatic);
     }
 

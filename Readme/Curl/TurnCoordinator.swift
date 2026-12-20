@@ -107,7 +107,8 @@ final class TurnCoordinator {
     private let isZoomed: () -> Bool
     /// A zoomed press's turn, from the press until its curl starts playing.
     private var sheetTurn: Task<Void, Never>?
-    /// The direction of that turn while it hasn't moved the book yet, as it waits for its first picture.
+    /// The direction of that turn while it hasn't moved the book yet, as it waits for its first
+    /// picture and for where the fold is.
     private var sheetUnmoved: TurnDirection?
     private let patience: Duration
     private let takeSnapshot: (WKSnapshotConfiguration, @escaping () -> Void) -> Void
@@ -447,11 +448,13 @@ final class TurnCoordinator {
                 }
                 return
             }
-            self.sheetUnmoved = nil
             self.curl.hold(before)
             // Covers the web view before it can change, as `start` does.
             CATransaction.flush()
             let spreadBefore = try? await self.book.spreadOnShow()
+            // A press or a jump meanwhile has made this move, ahead of its own (`finishEarlierTurns`).
+            guard !Task.isCancelled else { return }
+            self.sheetUnmoved = nil
             await self.move(direction).value
             await self.book.settle()
             guard !Task.isCancelled, number == self.curlNumber else { return }

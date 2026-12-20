@@ -519,4 +519,53 @@ private func fixture(_ name: String) throws -> URL {
         #expect(drawn.groups == 1)
         #expect(drawn.onWords)
     }
+
+    /// Review finding: a drawing a newer one cancels, as two quick zooms do, leaves a page part drawn.
+    /// A highlight isn't looked for in it, as the same words earlier on the page are drawn first.
+    @Test func aHighlightStaysPutWhenADrawingIsCancelledPartWay() async throws {
+        _ = try await open("pdf-dense.pdf")
+        let text = "The tide came in"
+        let cfi = try #require(try await view.call("""
+            \(Self.page)
+            const node = textOf(spans.find(span => span.textContent.startsWith('Row 140.')))
+            const range = doc.createRange()
+            range.setStart(node, node.data.indexOf(text))
+            range.setEnd(node, node.data.indexOf(text) + text.length)
+            return document.querySelector('foliate-view').getCFI(index, range)
+            """, arguments: ["text": text], as: String.self))
+        await view.setHighlights([cfi], texts: [cfi: text], color: "#f2c744")
+        let heard = moves()
+        let seen = try await view.call("""
+            \(Self.page)
+            const full = spans.length
+            return await new Promise(resolve => {
+                const observer = new MutationObserver(() => {
+                    const drawn = layer.querySelectorAll('span').length
+                    if (drawn === 0 || drawn >= full) return
+                    observer.disconnect()
+                    fxl.setAttribute('zoom', '2.5')
+                    resolve(drawn)
+                })
+                observer.observe(layer, { childList: true, subtree: true })
+                fxl.setAttribute('zoom', '2')
+                setTimeout(() => resolve(-1), 5000)
+            })
+            """, as: Int.self)
+        #expect((seen ?? -1) > 0)
+        _ = try await view.call("await document.querySelector('foliate-view').renderer.rendered; return true", as: Bool.self)
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(heard().isEmpty)
+        #expect(view.highlightCFIs == [cfi])
+        #expect(try await marks(cfi).onWords)
+    }
+
+    /// Review finding: a match on a page with a printed number says that number, as the page and Go to
+    /// Page do.
+    @Test func aMatchSaysItsPrintedPageNumber() async throws {
+        _ = try await open("pdf-book.pdf")
+        let outcome = try #require(await view.search("Sheet 11, page", limit: 500))
+        let match = try #require(outcome.matches.first)
+        #expect(match.page == 11)
+        #expect(SearchResults.detail(match).hasPrefix("7"))
+    }
 }

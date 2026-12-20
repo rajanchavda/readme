@@ -50,6 +50,9 @@ import Testing
         #expect(CurrentBookShelf.progressLine(for: book(chapter: nil, minutes: 4.2)) == "5 min left")
         #expect(CurrentBookShelf.progressLine(for: book(chapter: nil, minutes: nil)) == nil)
         #expect(CurrentBookShelf.progressLine(for: book(chapter: "", minutes: nil)) == nil)
+        // A PDF has no reading speed to go by, and says so with no time left.
+        #expect(CurrentBookShelf.progressLine(for: book(chapter: "Tides", minutes: 0)) == "Tides")
+        #expect(CurrentBookShelf.progressLine(for: book(chapter: nil, minutes: 0)) == nil)
     }
 
     @Test func longTimesAreInHours() {

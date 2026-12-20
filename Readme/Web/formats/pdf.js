@@ -200,7 +200,7 @@ export const open = async file => {
                     matches.push({
                         cfi: matchPlace(index, start, length),
                         pre: excerpt.pre, match: excerpt.match, post: excerpt.post,
-                        page: index + 1, chapter,
+                        page: index + 1, pageLabel: labelOf(index), chapter,
                     })
                 }
             }

@@ -285,4 +285,111 @@ private func fixture(_ name: String) throws -> URL {
         await reader.settled()
         #expect(reader.noticeText == "Something else")
     }
+
+    // MARK: Review fixes
+
+    /// Review finding: at fit width, a taller window can show the whole page, and a shorter one can't,
+    /// so whether the page pans is asked again once the window has been resized.
+    @Test func resizingAtFitWidthChangesWhetherThePagePans() async throws {
+        let reader = reader(width: 800, height: 1000)
+        defer { reader.window?.close() }
+        await reader.open(try fixture("pdf-book.pdf"), at: nil)
+        await reader.settled()
+        reader.perform(.fitWidth)
+        await reader.placesKept()
+        #expect(reader.zoom.pans)
+
+        reader.window?.setContentSize(NSSize(width: 500, height: 1000))
+        await reader.settled()
+        #expect(!reader.zoom.pans)
+        #expect(reader.scrollRoute(isOurWindow: true, hasSheet: false, contents: .closed) == .desk)
+
+        reader.window?.setContentSize(NSSize(width: 800, height: 1000))
+        await reader.settled()
+        #expect(reader.zoom.pans)
+        #expect(reader.scrollRoute(isOurWindow: true, hasSheet: false, contents: .closed) == .passOn)
+    }
+
+    /// Review finding: a pinch whose end never comes, as the library or another window took over, takes
+    /// its picture off the book, and leaves the zoom as it was.
+    @Test(arguments: [true, false]) func anInterruptedPinchTakesItsPictureAway(byLibrary: Bool) async throws {
+        let reader = reader(width: 1000, height: 900)
+        defer { reader.window?.close() }
+        await reader.open(try fixture("pdf-book.pdf"), at: nil)
+        await reader.settled()
+        let middle = CGPoint(x: reader.bookFrameRect.midX, y: reader.bookFrameRect.midY)
+        #expect(reader.pinch(.began, magnification: 0, at: middle))
+        _ = reader.pinch(.changed, magnification: 0.5, at: middle)
+        for _ in 0..<100 where !reader.isPinchCoverShown { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(reader.isPinchCoverShown)
+        if byLibrary {
+            reader.showLibrary(animated: false)
+        } else {
+            reader.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        }
+        #expect(!reader.isPinchCoverShown)
+        // The rest of the gesture, if it does come, does nothing.
+        _ = reader.pinch(.changed, magnification: 0.5, at: middle)
+        _ = reader.pinch(.ended, magnification: 0, at: middle)
+        await reader.placesKept()
+        #expect(reader.zoom == .fit)
+        #expect(!reader.isPinchCoverShown)
+    }
+
+    private func reader(in folder: URL, width: CGFloat, height: CGFloat) -> ReaderWindowController {
+        let reader = ReaderWindowController(
+            positions: PositionStore(directory: folder.appendingPathComponent("Positions")),
+            library: LibraryStore(directory: folder))
+        reader.window?.setContentSize(NSSize(width: width, height: height))
+        return reader
+    }
+
+    /// Review finding: the picture a book opens over is of its pages at fit, as it opens at fit, so none
+    /// is kept while it's zoomed.
+    @Test func noPictureOfAZoomedSpreadIsKept() async throws {
+        let folder = try positionsFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let reader = reader(in: folder, width: 1000, height: 900)
+        defer { reader.window?.close() }
+        let url = try fixture("pdf-book.pdf")
+        let file = LibraryStore(directory: folder).spreads.imageURL(bookID: try await BookID.of(url))
+        await reader.open(url, at: nil)
+        await reader.settled()
+        await reader.keepPlace()
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        reader.perform(.biggerText)
+        await reader.keepPlace()
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        reader.perform(.fitPage)
+        await reader.keepPlace()
+        #expect(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    /// Review finding: the marker's notices say the page's printed number, as the page itself does.
+    @Test func markerNoticesSayThePrintedPageNumber() async throws {
+        let folder = try positionsFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = try fixture("pdf-book.pdf")
+        do {
+            let reader = reader(in: folder, width: 800, height: 1000)
+            defer { reader.window?.close() }
+            await reader.open(url, at: nil)
+            await reader.settled()
+            #expect(reader.goToPage(typed: "7"))
+            await reader.settled()
+            reader.perform(.toggleMarker)
+            await reader.settled()
+            #expect(reader.noticeText == "Marked page 7")
+            // Still kept as the sheet it's on.
+            #expect(reader.marker?.page == 11)
+            #expect(reader.goToPage(typed: "iii"))
+            await reader.settled()
+            await reader.keepPlace()
+        }
+        let again = reader(in: folder, width: 800, height: 1000)
+        defer { again.window?.close() }
+        await again.open(url, at: nil)
+        await again.settled()
+        #expect(again.noticeText.hasPrefix("Marker on page 7 "))
+    }
 }

@@ -37,6 +37,8 @@ const showError = doc => {
     doc.body.replaceChildren(note)
 }
 
+// Answers false when a newer drawing has taken over, which leaves the page's text as it was or part
+// drawn, so nothing may be looked for in it (fixed-layout.js `#render`).
 const render = async (page, doc, zoom) => {
     const state = drawing.get(doc) ?? {}
     drawing.set(doc, state)
@@ -48,7 +50,7 @@ const render = async (page, doc, zoom) => {
     try {
         await renderLayers(page, doc, zoom, state, isCurrent)
     } catch (error) {
-        if (error?.name === 'RenderingCancelledException' || error?.name === 'AbortException' || !isCurrent()) return
+        if (error?.name === 'RenderingCancelledException' || error?.name === 'AbortException' || !isCurrent()) return false
         console.warn('Could not draw a page', error)
         showError(doc)
     } finally {
@@ -57,6 +59,7 @@ const render = async (page, doc, zoom) => {
             state.textLayer = null
         }
     }
+    return isCurrent()
 }
 
 // Readme: the most pixels one page's canvas is drawn with. Past it, a canvas costs memory and drawing

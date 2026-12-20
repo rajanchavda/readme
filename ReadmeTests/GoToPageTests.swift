@@ -61,6 +61,7 @@ private func fixture(_ name: String) throws -> URL {
         let english = Locale(identifier: "en_US")
         #expect(GoToPage.placeholder(page: 214, pageCount: 1240, locale: english) == "214 of 1,240")
         #expect(GoToPage.placeholder(page: 1, pageCount: 9, locale: english) == "1 of 9")
+        #expect(GoToPage.placeholder(page: 11, label: "7", pageCount: 14, locale: english) == "7 (11 of 14)")
     }
 }
 

@@ -101,6 +101,9 @@ public sealed class ShelfTextTests
         Assert.AreEqual("5 min left", ShelfText.ProgressLine(Reading(null, 4.2)));
         Assert.IsNull(ShelfText.ProgressLine(Reading(null, null)));
         Assert.IsNull(ShelfText.ProgressLine(Reading("", null)));
+        // A PDF has no reading speed to go by, and says so with no time left.
+        Assert.AreEqual("Tides", ShelfText.ProgressLine(Reading("Tides", 0)));
+        Assert.IsNull(ShelfText.ProgressLine(Reading(null, 0)));
     }
 
     [TestMethod]

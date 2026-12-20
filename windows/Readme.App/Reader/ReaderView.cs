@@ -304,10 +304,17 @@ public sealed partial class ReaderView
         _lastSpreadAttempt = DateTime.UtcNow;
         // Only a settled page, in the look it's kept under.
         if (BookId is not { } id || !_book.IsOpen || _isCovered || IsLayingOut || _book.Control.Opacity < 1) return;
+        // It opens at fit, so a picture of it zoomed would be wrong, and the last one at fit may be of
+        // another page. Back at fit, one is kept again.
+        if (_zoom.IsPastFit)
+        {
+            await Task.Run(() => _spreads.Remove(id));
+            return;
+        }
         var signature = LastSpreadCache.Signature(_layout.Frame.Width, _layout.Frame.Height, Scale, _book.Columns, _book.ColumnWidth, _book.Css);
         var pageAspect = _pageAspect;
         using var png = await _book.SnapshotAsync();
-        if (png == null || BookId != id) return;
+        if (png == null || BookId != id || _zoom.IsPastFit) return;
         Log.Write($"last spread kept: {signature[..Math.Min(40, signature.Length)]}");
         var bytes = new byte[png.Size];
         using (var reader = new Windows.Storage.Streams.DataReader(png))
@@ -720,6 +727,8 @@ public sealed partial class ReaderView
     PageZoom _zoom = PageZoom.Fit;
     /// <summary>Fit width was asked for, and nothing since: the pages fill the desk's width.</summary>
     bool _isFitWidth;
+    /// <summary>Done once the page has the size <see cref="PlaceViews"/> last gave its view.</summary>
+    Task _resizing = Task.CompletedTask;
     /// <summary>The zoom under way, so the next waits its turn.</summary>
     Task _zooming = Task.CompletedTask;
 
@@ -754,16 +763,46 @@ public sealed partial class ReaderView
         if (_isFitWidth) await LayOutBookAsync();
         if (await _book.SetZoomAsync(request) is not { } zoom || _book.File != file || !_book.IsOpen) return;
         SetZoom(zoom);
-        if (FrameFor(_root.ActualWidth, _root.ActualHeight) == _layout) return;
-        await LayOutBookAsync();
-        // The same zoom in the book's new size, which may pan where it didn't, or not.
-        var again = await _book.SetZoomAsync(_isFitWidth ? PageZoom.Request.FitWidth : PageZoom.Request.Factor(zoom.Factor));
-        if (again != null && _book.File == file && _book.IsOpen) SetZoom(again);
+        if (FrameFor(_root.ActualWidth, _root.ActualHeight) != _layout)
+        {
+            await LayOutBookAsync();
+            // The same zoom in the book's new size, which may pan where it didn't, or not.
+            var again = await _book.SetZoomAsync(_isFitWidth ? PageZoom.Request.FitWidth : PageZoom.Request.Factor(zoom.Factor));
+            if (_book.File != file || !_book.IsOpen) return;
+            if (again != null) SetZoom(again);
+        }
+        // The curl's pictures, and the one the book next opens over, are of its pages at fit, so they're
+        // let go as it zooms and made again once it's back.
+        RefreshSpreads();
+        RememberSpread();
+    }
+
+    /// <summary>
+    /// The same zoom again in the book's new size, once the zooms asked for are done: a page that panned
+    /// may now fit, or the other way about (ReaderWindowController.zoomAgain).
+    /// </summary>
+    Task ZoomAgainAsync()
+    {
+        if (!_isFitWidth && !_zoom.IsPastFit) return Task.CompletedTask;
+        return _zooming = Again(_zooming);
+
+        async Task Again(Task earlier)
+        {
+            try { await earlier; } catch (Exception error) { Debug.WriteLine($"An earlier zoom failed: {error.Message}"); }
+            var file = _book.File;
+            if (!_book.IsOpen || (!_isFitWidth && !_zoom.IsPastFit)) return;
+            // The page has its new size a moment after the view does.
+            await _resizing;
+            await _book.SettleAsync();
+            var again = await _book.SetZoomAsync(_isFitWidth ? PageZoom.Request.FitWidth : PageZoom.Request.Factor(_zoom.Factor));
+            if (again != null && _book.File == file && _book.IsOpen) SetZoom(again);
+        }
     }
 
     void SetZoom(PageZoom zoom)
     {
         _zoom = zoom;
+        ShowOrHideSpine();
         if (_toolbar.IsAwake) RefreshToolbar();
     }
 
@@ -798,6 +837,7 @@ public sealed partial class ReaderView
         Log.Write("styled");
         // Read after the restyle, so a page turned meanwhile is kept.
         if (_places.Target(capture) is { } cfi && _book.CurrentLocation?.Cfi != cfi) await _book.GoToCfiAsync(cfi);
+        await ZoomAgainAsync();
         if (restyles && _isCovered) await _book.SettleAsync();
         Log.Write("settled");
         ApplyColors();
@@ -845,20 +885,29 @@ public sealed partial class ReaderView
         Put(_cover, frame);
         Put(_placeholder, frame);
         PlaceCurl(frame);
-        if (Math.Abs(_book.Control.Width - frame.Width) > 0.5) _ = ResizedLaterAsync(frame.Width);
+        if (Math.Abs(_book.Control.Width - frame.Width) > 0.5) _resizing = ResizedLaterAsync(frame.Width);
+        else if (Math.Abs(_book.Control.Height - frame.Height) > 0.5) _resizing = Task.Delay(50);
         _book.Control.Width = frame.Width;
         _book.Control.Height = frame.Height;
         var middle = frame.X + frame.Width / 2;
         Put(_spineLeft, new Box(middle - SpineShadow.Reach, frame.Y, SpineShadow.Reach, frame.Height));
         Put(_spineRight, new Box(middle, frame.Y, SpineShadow.Reach, frame.Height));
-        // A zoomed book's pages pan, and the spine would stay put as they did.
-        var spineShown = _layout.Columns == 2 && !FillsDesk && (_book.IsOpen || IsShowingLastSpread)
-            ? Visibility.Visible : Visibility.Collapsed;
-        _spineLeft.Visibility = _spineRight.Visibility = spineShown;
+        ShowOrHideSpine();
         PlaceTools();
         if (_book.CurrentLocation is { } location && _book.IsOpen) PlaceProgress(location);
         else _progress.Width = 0;
     }
+
+    /// <summary>
+    /// A zoomed book's pages pan, and the spine would stay put as they did. Zooming can leave the book's
+    /// frame as it was (a spread that already fills the desk's width), so this follows the zoom as well
+    /// as the layout.
+    /// </summary>
+    void ShowOrHideSpine() =>
+        _spineLeft.Visibility = _spineRight.Visibility =
+            _layout.Columns == 2 && !FillsDesk && (_book.IsOpen || IsShowingLastSpread) ? Visibility.Visible : Visibility.Collapsed;
+
+    internal bool IsSpineShownForChecks => _spineLeft.Visibility == Visibility.Visible;
 
     /// <summary>
     /// foliate caps columns by the width it's given; the bridge is told the new width once the view

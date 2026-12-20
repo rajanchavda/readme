@@ -126,6 +126,29 @@ enum ImageDiff {
         #expect(found, "The fixture should have a half-empty spread")
     }
 
+    /// Review finding: the pictures are of whole pages at fit, so while a PDF is zoomed there are none,
+    /// and none taken then is on offer back at fit.
+    @Test func zoomedPagesArePicturedOnlyAtFit() async throws {
+        let location = try await view.open(fixture("pdf-book.pdf"), at: nil)
+        await cache.refresh(around: location)
+        let fit = try #require(cache.image(for: .current))
+        #expect(cache.imagesBelong(to: location))
+
+        _ = await view.setZoom(.factor(2))
+        #expect(!cache.imagesBelong(to: location))
+        await cache.refresh(around: location)
+        #expect(cache.image(for: .current) == nil)
+        await cache.commit(.forward)
+        await cache.commit(.backward)
+        #expect(cache.image(for: .current) == nil)
+
+        _ = await view.setZoom(.fitPage)
+        let here = try #require(view.currentLocation)
+        await cache.refresh(around: here)
+        #expect(cache.imagesBelong(to: here))
+        #expect(ImageDiff.fractionDifferent(fit, try #require(cache.image(for: .current))) < 0.001)
+    }
+
     /// The curl's pictures of a PDF are the real spreads, drawn, never blank, the way and back, and in
     /// a theme, which the offscreen view takes too (Phase 4).
     @Test func aPDFsLandingsMatchTheirPreviews() async throws {

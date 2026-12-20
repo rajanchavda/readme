@@ -148,11 +148,16 @@ public sealed partial class ReaderView
         await _book.SetMarkerAsync(marker?.Cfi);
     }
 
+    /// <summary>What a page is called: the number printed on it, such as "iii", or else its place in the book.</summary>
+    string PrintedNumber(int page) =>
+        _pageLabels != null && page >= 1 && page <= _pageLabels.Count && _pageLabels[page - 1].Length > 0
+            ? _pageLabels[page - 1] : page.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
     /// <summary>Once open: a marker elsewhere in the book is pointed out. Answers whether it was.</summary>
     bool MentionMarker()
     {
         if (_bookMarker is not { } marker || _book.CurrentLocation?.IsMarked != false) return false;
-        ShowNotice($"Marker on page {marker.Page} — {ReaderCommand.GoToMarker.Shortcut().Label} to go there");
+        ShowNotice($"Marker on page {PrintedNumber(marker.Page)} — {ReaderCommand.GoToMarker.Shortcut().Label} to go there");
         return true;
     }
 
@@ -358,7 +363,7 @@ public sealed partial class ReaderView
         _pageField.SetTheme(Theme);
         _pageFieldShown = true;
         ToolStyle.Show(_pageField.Root, true, AnimationsOn);
-        _pageField.Begin(here.Page, here.PageCount);
+        _pageField.Begin(here.Page, here.PageCount, here.PageLabel);
     }
 
     /// <summary>Closes the field without moving. Called again as the field gives up the keyboard, which does nothing then.</summary>
@@ -686,7 +691,7 @@ public sealed partial class ReaderView
                 var marker = Marker.Create(cfi, at.Fraction, at.Page, at.ChapterTitle);
                 _library.Markers.Set(marker, id);
                 _bookMarker = marker;
-                ShowNotice($"Marked page {at.Page}");
+                ShowNotice($"Marked page {PrintedNumber(at.Page)}");
             }
             RefreshToolbar();
             UpdateRibbon(animated: true);

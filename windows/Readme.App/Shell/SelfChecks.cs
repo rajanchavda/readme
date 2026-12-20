@@ -1168,12 +1168,14 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
         Record("goToLabel", new { placeholder, went, at = At() });
 
         // Zoom: Ctrl+= twice, Ctrl+0 back to fit page, Ctrl+2 fit width, Ctrl+0 again.
+        // Expected: no spine and no pictures past fit, and both again at fit page.
         var zooms = new List<object>();
         async Task Zoom(string key)
         {
             await Key(key, ctrl: true, delay: 1000);
             await reader.ZoomingForChecks;
-            zooms.Add(new { key, reader.ZoomForChecks.Factor, reader.ZoomForChecks.Pans, reader.TurnsAsOneSheet });
+            zooms.Add(new { key, reader.ZoomForChecks.Factor, reader.ZoomForChecks.Pans, reader.TurnsAsOneSheet,
+                spine = reader.IsSpineShownForChecks, pictures = reader.SpreadsForChecks.Count });
         }
         await Zoom("=");
         await Zoom("=");

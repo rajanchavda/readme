@@ -188,9 +188,11 @@ export class FixedLayout extends HTMLElement {
             if (!iframe) return
             // Readme: a drawing makes the page's text anew (a PDF's text layer), so what's drawn
             // over it is found again in the new text, by the view, once it's there. `rendered`
-            // waits for that too (the listeners' `waits`).
+            // waits for that too (the listeners' `waits`). A drawing a newer one took over, which
+            // answers false, leaves its text part drawn, so that's left to the newer one.
             if (onZoom) drawings.push(Promise.resolve(onZoom({ doc: frame.iframe.contentDocument, scale }))
-                .then(() => {
+                .then(isDrawn => {
+                    if (isDrawn === false) return
                     const waits = []
                     this.dispatchEvent(new CustomEvent('redraw-overlayer', {
                         detail: { index: frame.index, overlayer: frame.overlayer, waits },

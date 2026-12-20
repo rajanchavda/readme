@@ -10,9 +10,16 @@ public enum SpreadSlot
     AfterNext, BeforePrevious,
 }
 
-/// <summary>Everything about the visible view that changes how a spread looks.</summary>
+/// <summary>
+/// Everything about the visible view that changes how a spread looks. <see cref="Zoom"/> is how many
+/// times the size that fits the pages are drawn at, for a book of fixed pages.
+/// </summary>
 public sealed record SpreadLayout(string? Book, double Width, double Height, double Scale, string Css, int Columns,
-    double? ColumnWidth, string Highlights, string HighlightColor, string Theme = "paper");
+    double? ColumnWidth, string Highlights, string HighlightColor, string Theme = "paper", double Zoom = 1)
+{
+    /// <summary>Bigger than fit page, as <see cref="PageZoom.IsPastFit"/> has it.</summary>
+    public bool IsZoomed => Zoom > 1.001;
+}
 
 /// <summary>A book view the cache reads: the visible one, or the one nobody sees that renders spreads.</summary>
 public interface ISpreadView<TImage> where TImage : class
@@ -51,6 +58,10 @@ public interface IOffscreenSpreadView<TImage> : ISpreadView<TImage> where TImage
 /// A slot is null until its image is ready, and always null past the ends of the book. Every image
 /// belongs to the place last refreshed or committed to, and to that layout. The cache hears the visible
 /// view move anywhere else, such as through a link, and renders again around where it went.
+///
+/// The images are of whole pages at fit. While the visible view is zoomed past that there are none, as
+/// it shows a part of its pages, which pans, and the offscreen view stays at fit.
+///
 /// Single-threaded: call it on one thread, as the app's UI thread.
 /// </summary>
 public sealed class SpreadCache<TImage> where TImage : class
@@ -112,7 +123,7 @@ public sealed class SpreadCache<TImage> where TImage : class
     /// <summary>
     /// Makes the slots right for <paramref name="location"/>, where the visible view must be. Only what's
     /// missing is rendered. Returns when the nearest spreads are done, or a newer refresh replaces this.
-    /// Call it after opening or restyling the visible view.
+    /// Call it after opening, restyling or zooming the visible view.
     /// </summary>
     public async Task RefreshAsync(ReaderLocation location)
     {
@@ -179,7 +190,7 @@ public sealed class SpreadCache<TImage> where TImage : class
         // The view only takes a reply's location if no relocation overtook it, so this is the latest.
         if (turn != _turnsStarted || _visible.CurrentLocation is not { } settled) return;
         var changed = Adopt(settled);
-        if (_current == null)
+        if (_current == null && !_visible.Layout.IsZoomed)
         {
             var image = await _visible.SnapshotAsync();
             // A jump while it was taken has adopted its own place, and the image could show either.
@@ -302,6 +313,7 @@ public sealed class SpreadCache<TImage> where TImage : class
     /// </summary>
     async Task FillAsync(int depth, CancellationToken token)
     {
+        if (_visible.Layout.IsZoomed) return;
         var triedCurrent = false;
         var prepared = false;
         var blocked = new List<TurnDirection>();

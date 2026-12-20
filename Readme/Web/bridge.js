@@ -389,7 +389,8 @@ const anchorHighlight = cfi => {
         return cfi
     }
     const doc = renderer?.contents().find(({ index }) => index === resolved?.index)?.doc
-    if (!doc) return cfi
+    // A page that couldn't be drawn has only a note saying so, whose words aren't the book's.
+    if (!doc || doc.querySelector('.readme-page-error')) return cfi
     try {
         if (wordsOf(resolved.anchor(doc)?.toString() ?? '') === wordsOf(text)) return cfi
     } catch {

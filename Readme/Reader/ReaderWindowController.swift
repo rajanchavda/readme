@@ -690,7 +690,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
                 // The book opens where it was left. If the reader marked a page elsewhere, it says so.
                 let mentionsMarker = self.bookMarker != nil && book.currentLocation?.isMarked == false
                 if let marker = self.bookMarker, mentionsMarker {
-                    self.showNotice("Marker on page \(marker.page) — ⌘⇧D to go there")
+                    self.showNotice("Marker on page \(self.printedNumber(ofPage: marker.page)) — ⌘⇧D to go there")
                 }
                 // Over the last spread, if that's showing, so the page never dims on its way in.
                 NSAnimationContext.runAnimationGroup({ context in
@@ -771,6 +771,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         closeSearch()
         closeShortcuts()
         desk.abandonSwipe()
+        abandonPinch()
         desk.cancelEdgeTurn()
         sleep()
         if let window, window.firstResponder !== window { window.makeFirstResponder(nil) }
@@ -892,6 +893,12 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         }
         // A book taken off the shelf while it lay open under the library keeps nothing.
         if session.record != nil, library?.book(id: bookID) == nil { return }
+        // It opens at fit, so a picture of it zoomed would be wrong, and the last one at fit may be of
+        // another page. Back at fit, one is kept again.
+        if zoom.isPastFit {
+            await spreads.remove(bookID: bookID)
+            return
+        }
         var image = session.cache.imagesBelong(to: here) ? session.cache.image(for: .current) : nil
         if image == nil {
             // A picture taken mid-curl would be of the wrong page, so it waits for the next chance.
@@ -902,7 +909,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
             image = await snapshot(of: session.book)
         }
         guard let image, self.session?.book === session.book, session.book.currentLocation?.cfi == here.cfi,
-              !isLayingOut, !isResizeSettling
+              !isLayingOut, !isResizeSettling, !zoom.isPastFit
         else { return }
         spreads.save(image, signature: signature(of: image, in: session.book), pageAspect: pageAspect, bookID: bookID)
     }
@@ -1071,7 +1078,35 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
                 guard self.session?.book === book else { return }
                 self.zoom = zoom
             }
+            self.refreshSpreads(of: book)
         }
+    }
+
+    /// The same zoom again in the book's new size, once the zooms asked for are done: a page that
+    /// panned may now fit, or the other way about.
+    private func zoomAgain(_ book: BookWebView) async {
+        guard isFitWidth || zoom.isPastFit else { return }
+        let earlier = zooming
+        let again = Task { [weak self] in
+            await earlier?.value
+            guard let self, !Task.isCancelled, self.session?.book === book, self.isFitWidth || self.zoom.isPastFit
+            else { return }
+            await book.settle()
+            guard let zoom = await book.setZoom(self.isFitWidth ? .fitWidth : .factor(self.zoom.factor)),
+                  !Task.isCancelled, self.session?.book === book
+            else { return }
+            self.zoom = zoom
+        }
+        zooming = again
+        await again.value
+    }
+
+    /// The curl's pictures, and the one the book next opens over, are of its pages at fit, so they're
+    /// let go as it zooms and made again once it's back.
+    private func refreshSpreads(of book: BookWebView) {
+        guard let session, session.book === book, let here = book.currentLocation else { return }
+        Task { await session.cache.refresh(around: here) }
+        rememberSpread()
     }
 
     // MARK: Pinch
@@ -1220,6 +1255,15 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         pinchPictureTaking = nil
         pinchCommit?.cancel()
         pinchCommit = nil
+        hidePinchPicture()
+    }
+
+    /// The end of a pinch may never come once the library, a sheet or another window has taken over, so
+    /// its picture comes off, and the zoom stays as it was. A pinch already let go finishes by itself.
+    private func abandonPinch() {
+        guard activePinch != nil else { return }
+        activePinch = nil
+        pinchPictureTaking?.cancel()
         hidePinchPicture()
     }
 
@@ -1496,6 +1540,13 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         return true
     }
 
+    /// What `page` is called: the number printed on it, such as "iii", or else its place in the book.
+    private func printedNumber(ofPage page: Int) -> String {
+        guard let pageLabels, pageLabels.indices.contains(page - 1), !pageLabels[page - 1].isEmpty
+        else { return String(page) }
+        return pageLabels[page - 1]
+    }
+
     /// Closes the contents and goes to the chapter. A link the book can't follow just now is found by
     /// how far through the book it is, and one with no place in the book goes nowhere.
     func choose(_ entry: TOCEntry) {
@@ -1517,7 +1568,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         if !isPageFieldShown { pageField.alphaValue = 0 }
         isPageFieldShown = true
         pageField.isHidden = false
-        pageField.begin(page: here.page, pageCount: here.pageCount)
+        pageField.begin(page: here.page, label: here.pageLabel, pageCount: here.pageCount)
         NSAnimationContext.runAnimationGroup { context in
             context.duration = Self.motion
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -1866,7 +1917,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
                 await store.set(marker, bookID: bookID)
                 guard self.session?.book === book else { return }
                 self.setBookMarker(marker)
-                self.showNotice("Marked page \(at.page)")
+                self.showNotice("Marked page \(self.printedNumber(ofPage: at.page))")
             }
             if let here = book.currentLocation { self.show(here) }
             self.updateRibbon(animated: true)
@@ -2018,6 +2069,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         if let cfi = places.target(capture), book.currentLocation?.cfi != cfi {
             _ = await book.go(toCFI: cfi)
         }
+        await zoomAgain(book)
         if restyles && animated {
             await book.settle()
             await painted(book)
@@ -2308,7 +2360,13 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         // No page turns behind the reader's back once they've gone to another window.
         desk.cancelEdgeTurn()
         desk.abandonSwipe()
+        abandonPinch()
         sleep()
+    }
+
+    /// The monitor leaves a pinch alone while a sheet's up, so one under way wouldn't hear its end.
+    func windowWillBeginSheet(_ notification: Notification) {
+        abandonPinch()
     }
 
     // MARK: Waking and sleeping

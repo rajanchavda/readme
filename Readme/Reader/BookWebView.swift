@@ -46,6 +46,8 @@ final class BookWebView: NSView {
     private(set) var columns = 2
     /// The width, in points, columns should have, or nil to let foliate pick. See `SpreadLayout`.
     private(set) var columnWidth: Double?
+    /// How its pages are zoomed, as `setZoom` last answered. Each book opens at fit.
+    private(set) var zoom = PageZoom.fit
     /// The theme, which a book of fixed pages (a PDF) is tinted or inverted for, as its own colours
     /// can't be restyled. Flowing text takes the theme from `css`.
     private(set) var theme = Theme.paper
@@ -140,6 +142,7 @@ final class BookWebView: NSView {
 
     func open(_ url: URL, at cfi: String?) async throws -> ReaderLocation {
         openGeneration += 1
+        zoom = .fit
         let generation = openGeneration
         openReply?.finish(.failure(BookWebViewError.superseded))
         openReply = nil
@@ -710,9 +713,13 @@ final class BookWebView: NSView {
     /// drawn; a book of flowing text stays at fit. Nil if no book is open or the page didn't answer.
     func setZoom(_ value: PageZoom.Request) async -> PageZoom? {
         guard isOpen else { return nil }
+        let generation = openGeneration
         do {
-            return try await call(
+            let answer = try await call(
                 "return await readmeBridge.setZoom(value)", arguments: ["value": value.argument], as: PageZoom.self)
+            // Another book opened meanwhile is at fit.
+            if let answer, generation == openGeneration { zoom = answer }
+            return answer
         } catch {
             Self.log.error("Zooming failed: \(String(describing: error), privacy: .public)")
             return nil

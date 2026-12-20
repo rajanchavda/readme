@@ -23,7 +23,10 @@ enum TurnDirection {
 /// A slot is nil until its image is ready, and always nil past the ends of the book. Every image
 /// belongs to the place last refreshed or committed to, and to that layout. The cache hears the
 /// visible view move anywhere else, such as through a link in the book or a `go` call, and renders
-/// the slots again around where it went. Call `refresh` after restyling it.
+/// the slots again around where it went. Call `refresh` after restyling or zooming it.
+///
+/// The images are of whole pages at fit. While the visible view is zoomed past that there are none, as
+/// it shows a part of its pages, which pans, and the offscreen view stays at fit.
 @MainActor
 final class SpreadCache {
     /// Called once the cache has heard the visible view go somewhere it didn't take it, and emptied
@@ -47,6 +50,7 @@ final class SpreadCache {
         var columnWidth: Double?
         var highlights: [String]
         var highlightColor: String
+        var zoom: PageZoom
     }
 
     /// How many spreads are kept in each direction.
@@ -164,7 +168,7 @@ final class SpreadCache {
         // The view only takes a reply's location if no relocation overtook it, so this is the latest.
         guard turn == turnsStarted, let settled = visible.currentLocation else { return }
         let changed = adopt(settled)
-        if current == nil {
+        if current == nil, !visible.zoom.isPastFit {
             let image = await snapshot(of: visible)
             // A jump while it was taken has adopted its own place, and the image could show either.
             guard turn == turnsStarted, anchor?.cfi == settled.cfi,
@@ -271,7 +275,8 @@ final class SpreadCache {
             columns: visible.columns,
             columnWidth: visible.columnWidth,
             highlights: visible.highlightCFIs,
-            highlightColor: visible.highlightColor)
+            highlightColor: visible.highlightColor,
+            zoom: visible.zoom)
     }
 
     // MARK: Rendering
@@ -280,6 +285,7 @@ final class SpreadCache {
     /// first. Reads the slots afresh at each step, and a stopped or outdated render stores nothing, so
     /// a slot can't pick up an image from a place the reader has left.
     private func fill(upTo depth: Int) async {
+        guard !visible.zoom.isPastFit else { return }
         var triedCurrent = false
         var prepared = false
         var blocked: [TurnDirection] = []

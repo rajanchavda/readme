@@ -117,6 +117,8 @@ public sealed class SearchResultsTests
         Assert.AreEqual("142 · The Letter", SearchResults.Detail(Match(142, "The Letter")));
         Assert.AreEqual("142", SearchResults.Detail(Match(142, null)));
         Assert.AreEqual("142", SearchResults.Detail(Match(142, "  ")));
+        Assert.AreEqual("xii · The Letter", SearchResults.Detail(Match(142, "The Letter") with { PageLabel = "xii" }));
+        Assert.AreEqual("xii", SearchResults.Detail(Match(142, null) with { PageLabel = "xii" }));
     }
 
     [TestMethod]
@@ -196,6 +198,7 @@ public sealed class GoToPageTests
         var english = CultureInfo.GetCultureInfo("en-US");
         Assert.AreEqual("214 of 1,240", GoToPage.Placeholder(214, 1240, english));
         Assert.AreEqual("1 of 9", GoToPage.Placeholder(1, 9, english));
+        Assert.AreEqual("7 (11 of 14)", GoToPage.Placeholder(11, 14, english, "7"));
     }
 }
 

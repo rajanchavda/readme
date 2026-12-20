@@ -2,7 +2,8 @@ import Foundation
 
 /// One place the searched words were found: where it is, the words around it, and the page and
 /// chapter it's in. `page` is the page the match itself is on, so the spread it's on can start a
-/// page or two before it.
+/// page or two before it. `pageLabel` is that page's printed number, such as "iii", when the book gives
+/// one that isn't just `page`.
 struct SearchMatch: Codable, Equatable, Sendable {
     var cfi: String
     var pre: String
@@ -10,6 +11,7 @@ struct SearchMatch: Codable, Equatable, Sendable {
     var post: String
     var page: Int
     var chapter: String?
+    var pageLabel: String? = nil
 }
 
 /// What a search found, in book order. `isCapped` says it stopped at the limit with more to find.
@@ -39,10 +41,11 @@ enum SearchResults {
         }
     }
 
-    /// The page and chapter, as a row shows them beside the match.
+    /// The page, by its printed number if it has one, and chapter, as a row shows them beside the match.
     static func detail(_ match: SearchMatch) -> String {
+        let page = match.pageLabel ?? String(match.page)
         guard let chapter = match.chapter?.trimmingCharacters(in: .whitespacesAndNewlines), !chapter.isEmpty
-        else { return String(match.page) }
-        return "\(match.page) · \(chapter)"
+        else { return page }
+        return "\(page) · \(chapter)"
     }
 }

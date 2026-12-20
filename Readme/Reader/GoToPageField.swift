@@ -28,9 +28,11 @@ enum GoToPage {
     }
 
     /// What the empty field shows: where the reader is and how many pages there are, such as
-    /// "214 of 1,240".
-    static func placeholder(page: Int, pageCount: Int, locale: Locale = .current) -> String {
-        "\(page.formatted(.number.locale(locale))) of \(pageCount.formatted(.number.locale(locale)))"
+    /// "214 of 1,240". A page with a printed number of its own, `label`, has that first, as it's what
+    /// the field takes: "7 (11 of 14)".
+    static func placeholder(page: Int, label: String? = nil, pageCount: Int, locale: Locale = .current) -> String {
+        let count = "\(page.formatted(.number.locale(locale))) of \(pageCount.formatted(.number.locale(locale)))"
+        return label.map { "\($0) (\(count))" } ?? count
     }
 }
 
@@ -103,9 +105,9 @@ final class GoToPageField: NSView, NSTextFieldDelegate {
     }
 
     /// Empties the field, shows where the reader is, and takes the keyboard.
-    func begin(page: Int, pageCount: Int) {
+    func begin(page: Int, label: String?, pageCount: Int) {
         field.stringValue = ""
-        setPlaceholder(GoToPage.placeholder(page: page, pageCount: pageCount))
+        setPlaceholder(GoToPage.placeholder(page: page, label: label, pageCount: pageCount))
         window?.makeFirstResponder(field)
     }
 

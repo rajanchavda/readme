@@ -579,4 +579,24 @@ private struct Started {
             }
         }
     }
+
+    /// Review finding: a jump asked for just as a zoomed turn's picture has covered the page, before
+    /// the book has moved, comes after that turn, so it lands on the page asked for.
+    @Test func aJumpDuringAZoomedTurnLandsWhereItSays() async throws {
+        defer { window.orderOut(nil) }
+        window.orderFrontRegardless()
+        await view.applyStyles(css: "", columns: 1, theme: .paper)
+        _ = try await view.open(fixture("pdf-book.pdf"), at: nil)
+        _ = await view.setZoom(.factor(2))
+        let turns = TurnCoordinator(book: view, cache: cache, curl: curl, reduceMotion: { false }, isZoomed: { true })
+        turns.turn(.forward)
+        let start = ContinuousClock.now
+        while !curl.isShowing, start.duration(to: .now) < .seconds(5) { await Task.yield() }
+        #expect(curl.isShowing)
+        #expect(view.currentLocation?.page == 1)
+        _ = await turns.jump { await self.view.go(toPage: 8) }
+        await turns.landed()
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(view.currentLocation?.page == 8)
+    }
 }

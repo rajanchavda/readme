@@ -59,6 +59,8 @@ public sealed record SearchMatch
     public required string Post { get; init; }
     public required int Page { get; init; }
     public string? Chapter { get; init; }
+    /// <summary>The page's printed number, such as "iii", when the book gives one that isn't just <see cref="Page"/>.</summary>
+    public string? PageLabel { get; init; }
 }
 
 /// <summary>What a search found, in book order. <see cref="IsCapped"/>: it stopped at the limit with more to find.</summary>
@@ -87,11 +89,12 @@ public static class SearchResults
         };
     }
 
-    /// <summary>The page and chapter, as a row shows them beside the match.</summary>
+    /// <summary>The page, by its printed number if it has one, and chapter, as a row shows them beside the match.</summary>
     public static string Detail(SearchMatch match)
     {
         var chapter = match.Chapter?.Trim();
-        return string.IsNullOrEmpty(chapter) ? match.Page.ToString(CultureInfo.InvariantCulture) : $"{match.Page} · {chapter}";
+        var page = match.PageLabel ?? match.Page.ToString(CultureInfo.InvariantCulture);
+        return string.IsNullOrEmpty(chapter) ? page : $"{page} · {chapter}";
     }
 
     /// <summary>The most of what comes before a match that a row shows, so the match stays in view.</summary>
@@ -137,11 +140,15 @@ public static partial class GoToPage
     public static double? Fraction(string typed, int pageCount) =>
         Page(typed, pageCount) is { } page ? (double)(page - 1) / pageCount : null;
 
-    /// <summary>What the empty field shows, such as "214 of 1,240".</summary>
-    public static string Placeholder(int page, int pageCount, CultureInfo? culture = null)
+    /// <summary>
+    /// What the empty field shows, such as "214 of 1,240". A page with a printed number of its own,
+    /// <paramref name="label"/>, has that first, as it's what the field takes: "7 (11 of 14)".
+    /// </summary>
+    public static string Placeholder(int page, int pageCount, CultureInfo? culture = null, string? label = null)
     {
         culture ??= CultureInfo.CurrentCulture;
-        return $"{page.ToString("N0", culture)} of {pageCount.ToString("N0", culture)}";
+        var count = $"{page.ToString("N0", culture)} of {pageCount.ToString("N0", culture)}";
+        return label != null ? $"{label} ({count})" : count;
     }
 }
 

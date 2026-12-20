@@ -56,9 +56,9 @@ public sealed partial class ReaderView
 
     /// <summary>Everything that changes how a spread looks, as the reader's book shows it now.</summary>
     SpreadLayout SpreadLook() => new(_book.File, _book.Control.Width, _book.Control.Height, Scale, _book.Css, _book.Columns,
-        _book.ColumnWidth, string.Join("\n", _book.HighlightCfis), _book.HighlightColor, _book.Theme);
+        _book.ColumnWidth, string.Join("\n", _book.HighlightCfis), _book.HighlightColor, _book.Theme, _zoom.Factor);
 
-    /// <summary>The pictures for where the book is now, after it opens or its look changes.</summary>
+    /// <summary>The pictures for where the book is now, after it opens, zooms or its look changes.</summary>
     void RefreshSpreads()
     {
         if (!_book.IsOpen || _book.CurrentLocation is not { } here || _isOpening) return;

@@ -465,6 +465,35 @@ public sealed class SpreadCacheTests
         Assert.AreEqual(new Pic(8), cache.Image(SpreadSlot.AfterNext));
     });
 
+    /// <summary>
+    /// The pictures are of whole pages at fit, so while a PDF is zoomed there are none, and none taken
+    /// then is on offer back at fit.
+    /// </summary>
+    [TestMethod]
+    public void ZoomedPagesArePicturedOnlyAtFit() => OneThread.Run(async () =>
+    {
+        var visible = new FakeView(10, 5);
+        var cache = new SpreadCache<Pic>(visible, new FakeView(10, 0));
+        await cache.RefreshAsync(visible.CurrentLocation!);
+        await cache.NeighboursReadyAsync();
+        Assert.IsTrue(cache.ImagesBelong(visible.CurrentLocation!));
+
+        visible.Look = visible.Look with { Zoom = 2 };
+        Assert.IsFalse(cache.ImagesBelong(visible.CurrentLocation!));
+        await cache.RefreshAsync(visible.CurrentLocation!);
+        await cache.NeighboursReadyAsync();
+        Assert.AreEqual(0, cache.Count);
+        await cache.CommitAsync(TurnDirection.Forward);
+        await cache.NeighboursReadyAsync();
+        Assert.AreEqual(0, cache.Count);
+
+        visible.Look = visible.Look with { Zoom = 1 };
+        await cache.RefreshAsync(visible.CurrentLocation!);
+        await cache.NeighboursReadyAsync();
+        Assert.AreEqual(new Pic(6), cache.Image(SpreadSlot.Current));
+        Assert.AreEqual(5, cache.Count);
+    });
+
     [TestMethod]
     public void NothingPastTheEnds() => OneThread.Run(async () =>
     {
