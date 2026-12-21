@@ -833,6 +833,9 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         guard let spreads else { return false }
         // The book's pages' shape, kept with its picture: the book before it may have had others.
         pageAspect = spreads.pageAspect(bookID: book.id)
+        // Each book opens at fit, where its picture was taken, whatever the book before it was zoomed to.
+        zoom = .fit
+        isFitWidth = false
         layout = bookFrame()
         guard let image = spreads.image(bookID: book.id, signature: spreadSignature()) else { return false }
         placeholderBookID = book.id

@@ -254,6 +254,9 @@ public sealed partial class ReaderView
         await LoadedAsync();
         // The book's pages' shape, kept with its picture: the book before it may have had others.
         _pageAspect = _spreads.PageAspect(record.Id);
+        // Each book opens at fit, where its picture was taken, whatever the book before it was zoomed to.
+        _zoom = PageZoom.Fit;
+        _isFitWidth = false;
         _layout = FrameFor(_root.ActualWidth > 0 ? _root.ActualWidth : 1048, _root.ActualHeight > 0 ? _root.ActualHeight : 620);
         var wanted = SpreadSignature();
         Log.Write($"last spread wanted: {wanted[..Math.Min(40, wanted.Length)]}");

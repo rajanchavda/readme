@@ -409,6 +409,15 @@ const anchorHighlight = cfi => {
     return to
 }
 
+// The section (a PDF's page) a CFI leads to, or null.
+const indexOfPlace = cfi => {
+    try {
+        return view.resolveNavigation(cfi)?.index ?? null
+    } catch {
+        return null
+    }
+}
+
 const drawHighlight = cfi => view.addAnnotation({ value: anchorHighlight(cfi) })
 
 // Before highlights the app gives are found again by their words, the pages on show are let finish
@@ -680,8 +689,11 @@ const open = async (url, cfi, css, columns, width, theme) => {
         }, { color: flashColor })
     })
     // Also when a PDF page's text is made anew, with `waits` for the renderer's `rendered` to wait on.
-    view.addEventListener('create-overlay', ({ detail: { waits } }) => {
+    // Only the highlights on that page: another page on show may still be drawing its text, and one
+    // found again by its words there could be moved for good to the same words earlier on.
+    view.addEventListener('create-overlay', ({ detail: { index, waits } }) => {
         for (const cfi of [...highlights]) {
+            if (index !== undefined && indexOfPlace(cfi) !== index) continue
             const drawn = drawHighlight(cfi).catch(error => console.warn(error))
             waits?.push(drawn)
         }

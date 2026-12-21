@@ -460,6 +460,31 @@ func spreadImage() throws -> CGImage {
         #expect(next.showLastSpread(of: pdf))
         #expect(next.showLastSpread(of: epub))
     }
+
+    /// Second review: a zoomed PDF's zoom is its own, so the next book's picture, kept at fit, is still
+    /// found while it's open.
+    @Test func theNextBooksSpreadIsShownWhileAPDFIsZoomed() async throws {
+        let folder = try libraryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let positions = PositionStore(directory: folder.appendingPathComponent("Positions", isDirectory: true))
+        let library = LibraryStore(directory: folder, positions: positions)
+        let short = try await shelve("pdf-short.pdf", in: library)
+        let book = try await shelve("pdf-book.pdf", in: library)
+        let reading = ReaderWindowController(defaults: scratchDefaults(), positions: positions, library: library)
+        reading.window?.setFrameAutosaveName("")
+        reading.window?.setContentSize(NSSize(width: 1048, height: 620))
+        defer { reading.window?.close() }
+        reading.window?.orderFrontRegardless()
+        await reading.open(short)
+        await reading.settled()
+        await reading.keepPlace()
+        await reading.open(book)
+        await reading.settled()
+        reading.perform(.biggerText)
+        await reading.placesKept()
+        #expect(reading.zoom.isPastFit)
+        #expect(reading.showLastSpread(of: short))
+    }
 }
 
 /// A book taken off the shelf while it's waiting to open.

@@ -99,6 +99,9 @@ const renderLayers = async (page, doc, zoom, state, isCurrent) => {
     doc.documentElement.style.transform = `scale(${1 / devicePixelRatio})`
     doc.documentElement.style.transformOrigin = 'top left'
     doc.documentElement.style.setProperty('--scale-factor', scale)
+    // Readme: a page measured in bigger units (/UserUnit) is drawn that much bigger (the viewport's
+    // transform), and its text and links are laid out by the same factor, as PDF.js's viewer does.
+    doc.documentElement.style.setProperty('--user-unit', page.userUnit ?? 1)
     doc.querySelector('#canvas').replaceChildren(doc.adoptNode(canvas))
 
     const container = doc.querySelector('.textLayer')
@@ -243,9 +246,12 @@ const renderPage = async (page, getImageBlob, scale = 1) => {
         await draw(page, { canvasContext, viewport }).promise
         return new Promise(resolve => canvas.toBlob(resolve))
     }
+    // Readme: `dir="ltr"`, as foliate makes a page's document right to left for a book in such a
+    // language (view.js `#onLoad`), and the canvas, wider than the frame until it's scaled down,
+    // would then overflow to the left, out of sight.
     const src = URL.createObjectURL(new Blob([`
         <!DOCTYPE html>
-        <html lang="en">
+        <html lang="en" dir="ltr">
         <meta charset="utf-8">
         <meta name="viewport" content="width=${viewport.width}, height=${viewport.height}">
         <style>

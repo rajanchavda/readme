@@ -189,6 +189,8 @@ final class TurnCoordinator {
     /// images makes its move, then every move under way lands and settles. A page still held by the
     /// fingers isn't a turn yet.
     func landed() async {
+        // A zoomed turn hasn't moved the book until it has its first picture.
+        await sheetTurn?.value
         await waitingTask?.value
         for move in Array(underWay.values) { await move.value }
     }

@@ -599,4 +599,18 @@ private struct Started {
         try await Task.sleep(for: .milliseconds(500))
         #expect(view.currentLocation?.page == 8)
     }
+
+    /// Second review: a zoomed turn still taking its first picture has yet to move the book, and
+    /// `landed` waits for it, so the place kept as the reader quits is where the turn goes.
+    @Test func landedWaitsForAZoomedTurnsMove() async throws {
+        defer { window.orderOut(nil) }
+        window.orderFrontRegardless()
+        await view.applyStyles(css: "", columns: 1, theme: .paper)
+        _ = try await view.open(fixture("pdf-book.pdf"), at: nil)
+        _ = await view.setZoom(.factor(2))
+        let turns = TurnCoordinator(book: view, cache: cache, curl: curl, reduceMotion: { false }, isZoomed: { true })
+        turns.turn(.forward)
+        await turns.landed()
+        #expect(view.currentLocation?.page == 2)
+    }
 }

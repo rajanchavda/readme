@@ -568,4 +568,79 @@ private func fixture(_ name: String) throws -> URL {
         #expect(match.page == 11)
         #expect(SearchResults.detail(match).hasPrefix("7"))
     }
+
+    /// Second review: one page of a spread finishing its drawing leaves the other page's highlights
+    /// alone, as that page's text may still be part drawn and hold the same words earlier on.
+    @Test func aPageFinishingLeavesTheOtherPagesHighlightsAlone() async throws {
+        _ = try await open("pdf-book.pdf", at: "epubcfi(/6/6)", columns: 2)
+        let text = "came in slowly"
+        let right = try #require(try await view.call("""
+            const fxl = document.querySelector('foliate-view').renderer
+            await fxl.rendered
+            const [left, right] = fxl.getContents()
+            const span = [...right.doc.querySelectorAll('.textLayer span')].find(s => s.textContent.startsWith('Line 3 of sheet'))
+            const node = right.doc.createTreeWalker(span, NodeFilter.SHOW_TEXT).nextNode()
+            const range = right.doc.createRange()
+            range.setStart(node, node.data.indexOf(text))
+            range.setEnd(node, node.data.indexOf(text) + text.length)
+            return { cfi: document.querySelector('foliate-view').getCFI(right.index, range), left: String(left.index) }
+            """, arguments: ["text": text], as: [String: String].self))
+        let cfi = try #require(right["cfi"]), left = try #require(Int(right["left"] ?? ""))
+        await view.setHighlights([cfi], texts: [cfi: text], color: "#f2c744")
+        let heard = moves()
+        // The right-hand page, part drawn: only its first lines are there yet. Then the left-hand page
+        // says it has finished.
+        _ = try await view.call("""
+            const view = document.querySelector('foliate-view')
+            const [, right] = view.renderer.getContents()
+            for (const span of right.doc.querySelectorAll('.textLayer span'))
+                if (/^Line [2-9] of sheet/.test(span.textContent)) span.remove()
+            const waits = []
+            view.dispatchEvent(new CustomEvent('create-overlay', { detail: { index: left, waits } }))
+            await Promise.allSettled(waits)
+            return true
+            """, arguments: ["left": left], as: Bool.self)
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(heard().isEmpty)
+        #expect(view.highlightCFIs == [cfi])
+    }
+
+    /// Second review: a PDF in a right-to-left language has each page's document made right to left by
+    /// foliate. The page is still drawn from its left edge, whole, not overflowing out of sight.
+    @Test func aRightToLeftPDFsPagesAreDrawnWhole() async throws {
+        _ = try await open("pdf-rtl.pdf")
+        let laidOut = try #require(try await view.call("""
+            const view = document.querySelector('foliate-view')
+            const fxl = view.renderer
+            await fxl.rendered
+            const [{ doc }] = fxl.getContents()
+            const canvas = doc.querySelector('#canvas canvas').getBoundingClientRect()
+            return { language: String(view.language.direction), dir: doc.documentElement.dir,
+                left: String(canvas.left), width: String(canvas.width), frame: String(doc.defaultView.innerWidth) }
+            """, as: [String: String].self))
+        // The fixture really is right to left.
+        #expect(laidOut["language"] == "rtl")
+        #expect(laidOut["dir"] == "ltr")
+        let left = try #require(Double(laidOut["left"] ?? "")), width = try #require(Double(laidOut["width"] ?? ""))
+        let frame = try #require(Double(laidOut["frame"] ?? ""))
+        #expect(abs(left) < 1)
+        #expect(abs(width - frame) < 2)
+    }
+
+    /// Second review: a page measured in bigger units (/UserUnit) has its words laid over the drawing
+    /// at the drawing's size, so they're selected, highlighted and linked where they're seen.
+    @Test func aPageInBiggerUnitsHasItsWordsOverItsDrawing() async throws {
+        _ = try await open("pdf-user-unit.pdf")
+        let sizes = try #require(try await view.call("""
+            const fxl = document.querySelector('foliate-view').renderer
+            await fxl.rendered
+            const [{ doc }] = fxl.getContents()
+            const canvas = doc.querySelector('#canvas canvas').getBoundingClientRect()
+            const layer = doc.querySelector('.textLayer').getBoundingClientRect()
+            return [canvas.width, layer.width, canvas.height, layer.height]
+            """, as: [Double].self))
+        #expect(sizes.count == 4)
+        #expect(abs(sizes[0] - sizes[1]) < 2)
+        #expect(abs(sizes[2] - sizes[3]) < 2)
+    }
 }

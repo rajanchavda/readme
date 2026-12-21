@@ -1028,6 +1028,28 @@ def rotated_pdf():
     write_pdf(OUT / "pdf-rotated.pdf", objects, b"<< /Title (Turned Pages) >>")
 
 
+def rtl_pdf():
+    """A PDF whose XMP metadata says it's in Arabic, which foliate makes each page's document
+    right to left from. The pages are still drawn whole, from their left edge."""
+    objects = sized_pdf([(612, 792)] * 2)
+    xmp = (b'<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/">'
+           b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" '
+           b'xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:language><rdf:Bag><rdf:li>ar</rdf:li></rdf:Bag>'
+           b'</dc:language></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>')
+    objects.append(pdf_stream(xmp, b"/Type /Metadata /Subtype /XML "))
+    objects[0] = b"<< /Type /Catalog /Pages 2 0 R /Metadata %d 0 R >>" % len(objects)
+    write_pdf(OUT / "pdf-rtl.pdf", objects, b"<< /Title (Right to Left) >>")
+
+
+def user_unit_pdf():
+    """A page that measures itself in units of two points (/UserUnit 2), as large drawings do: half
+    a letter page's numbers, shown at a letter page's size."""
+    objects = sized_pdf([(306, 396)], page_extra=lambda n: b" /UserUnit 2", content=lambda n, width, height: (
+        b"BT /F1 14 Tf 36 340 Td (Sheet 1, in units of two) Tj ET\n"
+        b"BT /F1 7 Tf 36 300 Td (The tide came in slowly over the flats.) Tj ET"))
+    write_pdf(OUT / "pdf-user-unit.pdf", objects, b"<< /Title (Big Units) >>")
+
+
 def forms_pdf():
     """A page with a filled-in text field and a ticked box (AcroForm), which Readme shows as drawn
     and never lets be typed into: it doesn't write into PDFs."""
@@ -1251,6 +1273,8 @@ def main():
     mixed_sizes_pdf()
     rotated_pdf()
     forms_pdf()
+    rtl_pdf()
+    user_unit_pdf()
     actions_pdf()
     aes_password_pdf()
     broken_pdfs()
