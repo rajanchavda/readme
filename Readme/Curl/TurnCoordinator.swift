@@ -459,11 +459,18 @@ final class TurnCoordinator {
             self.sheetUnmoved = nil
             await self.move(direction).value
             await self.book.settle()
-            guard !Task.isCancelled, number == self.curlNumber else { return }
+            // The book moving some other way (`bookMovedElsewhere`) took the picture off: the turn
+            // ends here. Cancelled, `finishEarlierTurns` has ended it.
+            guard !Task.isCancelled else { return }
+            guard number == self.curlNumber else {
+                self.sheetTurn = nil
+                return
+            }
             let after = await self.viewPicture()
             let spreadAfter = after == nil ? nil : try? await self.book.spreadOnShow()
-            guard !Task.isCancelled, number == self.curlNumber else { return }
+            guard !Task.isCancelled else { return }
             self.sheetTurn = nil
+            guard number == self.curlNumber else { return }
             guard let after else {
                 self.curl.end()
                 return

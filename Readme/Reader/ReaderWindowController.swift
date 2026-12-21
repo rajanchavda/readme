@@ -1156,7 +1156,10 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
             guard let pinch = activePinch else { return true }
             activePinch = nil
             let factor = pinch.factor * pinch.scale
-            guard abs(factor - pinch.factor) > 0.005 else {
+            // From past 400%, a pinch that stops still past it leaves the page as it is (and at fit
+            // width): only one that comes down to 400% or less zooms.
+            let isPast400 = pinch.factor > Self.maxPinchFactor && factor > Self.maxPinchFactor + 0.005
+            guard abs(factor - pinch.factor) > 0.005, !isPast400 else {
                 pinchPictureTaking?.cancel()
                 hidePinchPicture()
                 return true

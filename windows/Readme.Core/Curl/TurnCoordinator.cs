@@ -474,10 +474,18 @@ public sealed class TurnCoordinator<TImage> where TImage : class
             _curl.Hold(before);
             await Move(direction);
             await view.SettleAsync();
-            if (stop.IsCancellationRequested || number != _curlNumber) return;
+            // The book moving some other way (`BookMovedElsewhere`) took the picture off: the turn ends
+            // here. Cancelled, `FinishEarlierTurns` has ended it.
+            if (stop.IsCancellationRequested) return;
+            if (number != _curlNumber)
+            {
+                _sheetStop = null;
+                return;
+            }
             var after = await view.SnapshotAsync();
-            if (stop.IsCancellationRequested || number != _curlNumber) return;
+            if (stop.IsCancellationRequested) return;
             _sheetStop = null;
+            if (number != _curlNumber) return;
             if (after == null)
             {
                 _curl.End();

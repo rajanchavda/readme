@@ -199,6 +199,9 @@ public sealed partial class ReaderView
         if (_book.IsOpen) await KeepPlaceAsync();
         // Taken off the shelf while the book before it was being put away.
         if (_library.Book(record.Id) == null) return false;
+        // The book before it is put away, its place kept: nothing more is kept for it, as its picture
+        // put off till now would be taken zoomed, with the zoom set back to fit for the new book.
+        BookId = null;
         await ShowLastSpreadAsync(record);
         return await OpenFileAsync(_library.FilePath(record), record, cfi);
     }

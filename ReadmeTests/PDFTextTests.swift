@@ -605,6 +605,56 @@ private func fixture(_ name: String) throws -> URL {
         #expect(view.highlightCFIs == [cfi])
     }
 
+    /// Fourth review: a page taken off show while it was still drawing finishes in its old document
+    /// later. The page on show now, the same page drawn anew, may hold only part of its text, so the
+    /// old drawing finishing doesn't look for highlights there.
+    @Test func anOldCopyOfAPageFinishingLeavesItsHighlightsAlone() async throws {
+        _ = try await open("pdf-book.pdf", at: "epubcfi(/6/6)")
+        let text = "came in slowly"
+        let cfi = try await cfi(line: 3, words: text)
+        await view.setHighlights([cfi], texts: [cfi: text], color: "#f2c744")
+        _ = try await view.call("await document.querySelector('foliate-view').renderer.rendered; return true", as: Bool.self)
+        let heard = moves()
+        let ok = try await view.call("""
+            const view = document.querySelector('foliate-view')
+            const fxl = view.renderer
+            const here = fxl.getContents()[0].index
+            const section = view.book.sections[here]
+            const load = section.load
+            let release, held
+            const gate = new Promise(resolve => release = resolve)
+            // The next drawing of this page waits until the page has been drawn again elsewhere.
+            section.load = async () => {
+                const value = await load()
+                return { ...value, onZoom: async options => {
+                    if (held) return value.onZoom(options)
+                    // It finishes once let go, as a drawing in the page's old document can.
+                    held = gate.then(() => true)
+                    return held
+                } }
+            }
+            // Away and back: this copy of the page is the one whose drawing is held. Away and back
+            // again: the copy on show now is another.
+            await view.goTo(here + 2)
+            await view.goTo(here)
+            await view.goTo(here + 2)
+            await view.goTo(here)
+            await fxl.rendered
+            section.load = load
+            // The page on show now, part drawn: only its first lines are there yet.
+            const [now] = fxl.getContents()
+            for (const span of now.doc.querySelectorAll('.textLayer span'))
+                if (/^Line [2-9] of sheet/.test(span.textContent)) span.remove()
+            release()
+            await held
+            await new Promise(resolve => setTimeout(resolve, 200))
+            return true
+            """, as: Bool.self)
+        #expect(ok == true)
+        #expect(heard().isEmpty)
+        #expect(view.highlightCFIs == [cfi])
+    }
+
     /// Second review: a PDF in a right-to-left language has each page's document made right to left by
     /// foliate. The page is still drawn from its left edge, whole, not overflowing out of sight.
     @Test func aRightToLeftPDFsPagesAreDrawnWhole() async throws {

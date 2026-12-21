@@ -416,4 +416,25 @@ private func fixture(_ name: String) throws -> URL {
         await reader.placesKept()
         #expect(reader.zoom.factor > wide)
     }
+
+    /// Fourth review: at fit width past 400%, a slight pinch inward, as a trackpad often sends, leaves
+    /// the page as it is and at fit width, rather than taking it down to 400%.
+    @Test func aSlightPinchInPast400PercentAtFitWidthStaysPut() async throws {
+        let reader = reader(width: 1400, height: 900)
+        defer { reader.window?.close() }
+        await reader.open(try fixture("pdf-tall.pdf"), at: nil)
+        await reader.settled()
+        reader.perform(.fitWidth)
+        await reader.placesKept()
+        let wide = reader.zoom.factor
+        #expect(wide > 4)
+        let middle = CGPoint(x: reader.bookFrameRect.midX, y: reader.bookFrameRect.midY)
+        _ = await pinch(reader, at: middle, [-0.01])
+        await reader.placesKept()
+        #expect(abs(reader.zoom.factor - wide) < 0.01)
+        reader.window?.setContentSize(NSSize(width: 1500, height: 900))
+        await reader.settled()
+        await reader.placesKept()
+        #expect(reader.zoom.factor > wide)
+    }
 }

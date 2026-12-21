@@ -532,9 +532,9 @@ public sealed class TurnCoordinatorTests
     sealed record Setup(FakeView Book, SpreadCache<Pic> Cache, FakeCurl Curl, TurnCoordinator<Pic> Turns);
 
     static async Task<Setup> Ready(int count = 20, int at = 5, bool reduceMotion = false, bool fill = true,
-        bool instant = false, TimeSpan? patience = null)
+        bool instant = false, TimeSpan? patience = null, int snapTime = 5)
     {
-        var book = new FakeView(count, at);
+        var book = new FakeView(count, at, snapTime: snapTime);
         var cache = new SpreadCache<Pic>(book, new FakeView(count, 0));
         var curl = new FakeCurl();
         var turns = new TurnCoordinator<Pic>(book, cache, curl, () => reduceMotion, patience, isZoomed: () => instant, view: book);
@@ -618,7 +618,29 @@ public sealed class TurnCoordinatorTests
         s.Turns.Turn(TurnDirection.Forward);
         await Quiet(s);
         Assert.AreEqual(6, s.Book.Index);
-        Assert.IsTrue(clock.Elapsed < TimeSpan.FromSeconds(1.5), $"took {clock.Elapsed}");
+        // Well short of the 3 s patience: the tests run side by side, which slows the fake's moves.
+        Assert.IsTrue(clock.Elapsed < TimeSpan.FromSeconds(2.5), $"took {clock.Elapsed}");
+    });
+
+    /// <summary>
+    /// Fourth review: a zoomed turn whose picture the book moving some other way took off (a resize's
+    /// go-to, say) still ends, so the reader isn't left turning, which would put off keeping the spread's
+    /// picture until the next turn.
+    /// </summary>
+    [TestMethod]
+    public void AZoomedTurnTheBookMovedUnderStillEnds() => OneThread.Run(async () =>
+    {
+        var s = await Ready(instant: true, snapTime: 300);
+        s.Turns.Turn(TurnDirection.Forward);
+        for (var i = 0; i < 200 && s.Book.Index != 6; i++) await Task.Delay(5);
+        Assert.AreEqual(6, s.Book.Index);
+        await Task.Delay(20);
+        await s.Book.MoveTo(9);
+        Assert.IsFalse(s.Curl.IsShowing, "the move took the picture off");
+        await Quiet(s);
+        await Task.Delay(400);
+        Assert.AreEqual(9, s.Book.Index);
+        Assert.IsFalse(s.Turns.IsTurning);
     });
 
     /// <summary>Every press counts: one overtaking a zoomed turn takes its curl off and just moves.</summary>

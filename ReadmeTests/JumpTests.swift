@@ -613,4 +613,28 @@ private struct Started {
         await turns.landed()
         #expect(view.currentLocation?.page == 2)
     }
+
+    /// Fourth review: a zoomed turn whose picture the book moving some other way took off (a resize's
+    /// go-to, say) still finishes, so the reader isn't left turning, which would put off keeping the
+    /// spread's picture until the next turn.
+    @Test func aZoomedTurnTheBookMovedUnderStillFinishes() async throws {
+        defer { window.orderOut(nil) }
+        window.orderFrontRegardless()
+        await view.applyStyles(css: "", columns: 1, theme: .paper)
+        _ = try await view.open(fixture("pdf-book.pdf"), at: nil)
+        _ = await view.setZoom(.factor(2))
+        let turns = TurnCoordinator(book: view, cache: cache, curl: curl, reduceMotion: { false }, isZoomed: { true })
+        turns.turn(.forward)
+        let start = ContinuousClock.now
+        while !curl.isShowing, start.duration(to: .now) < .seconds(5) { await Task.yield() }
+        #expect(curl.isShowing)
+        cache.onUnforeseenMove?()
+        await turns.landed()
+        let settled = ContinuousClock.now
+        while turns.isTurning, settled.duration(to: .now) < .seconds(5) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(!turns.isTurning)
+        #expect(view.currentLocation?.page == 2)
+    }
 }
