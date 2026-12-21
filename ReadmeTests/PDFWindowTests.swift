@@ -392,4 +392,28 @@ private func fixture(_ name: String) throws -> URL {
         await again.settled()
         #expect(again.noticeText.hasPrefix("Marker on page 7 "))
     }
+
+    /// Third review: at fit width, pages much taller than wide are drawn past 400%. Zooming in, by
+    /// pinch or key, leaves them there, rather than taking them down to 400%, and a resize keeps fit
+    /// width.
+    @Test func zoomingInPast400PercentAtFitWidthStaysPut() async throws {
+        let reader = reader(width: 1400, height: 900)
+        defer { reader.window?.close() }
+        await reader.open(try fixture("pdf-tall.pdf"), at: nil)
+        await reader.settled()
+        reader.perform(.fitWidth)
+        await reader.placesKept()
+        let wide = reader.zoom.factor
+        #expect(wide > 4)
+        let middle = CGPoint(x: reader.bookFrameRect.midX, y: reader.bookFrameRect.midY)
+        #expect(await pinch(reader, at: middle, [0.3]))
+        #expect(abs(reader.zoom.factor - wide) < 0.01)
+        reader.perform(.biggerText)
+        await reader.placesKept()
+        #expect(abs(reader.zoom.factor - wide) < 0.01)
+        reader.window?.setContentSize(NSSize(width: 1500, height: 900))
+        await reader.settled()
+        await reader.placesKept()
+        #expect(reader.zoom.factor > wide)
+    }
 }

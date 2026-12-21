@@ -332,6 +332,14 @@ export class FixedLayout extends HTMLElement {
         // stays put and the fold a page turned over is where the new spread's is.
         this.scrollTop = down
         this.scrollLeft = across
+        // Readme: a page whose highlights were announced (`create-overlayer`) before it was on show
+        // couldn't have them drawn, as only the pages on show are drawn on. A PDF page draws them as
+        // its drawing finishes (`redraw-overlayer` in #render); an EPUB's page, never drawn again,
+        // has them now.
+        for (const frame of [this.#center, this.#left, this.#right])
+            if (frame?.overlayer && !frame.onZoom) this.dispatchEvent(new CustomEvent('redraw-overlayer', {
+                detail: { index: frame.index, overlayer: frame.overlayer, waits: [] },
+            }))
     }
     #goLeft() {
         if (this.#center || this.#left?.blank) return

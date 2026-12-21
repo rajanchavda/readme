@@ -643,4 +643,91 @@ private func fixture(_ name: String) throws -> URL {
         #expect(abs(sizes[0] - sizes[1]) < 2)
         #expect(abs(sizes[2] - sizes[3]) < 2)
     }
+
+    // MARK: Third review
+
+    /// Whether the middle of `cfi`'s words is inside the view, as the reader sees it.
+    private func isOnShow(_ cfi: String) async throws -> Bool {
+        try #require(try await view.call("""
+            const view = document.querySelector('foliate-view'), fxl = view.renderer
+            await fxl.rendered
+            const { index, anchor } = view.resolveNavigation(cfi)
+            const page = fxl.getContents().find(c => c.index === index)
+            if (!page) return false
+            const inner = anchor(page.doc).getBoundingClientRect()
+            const frame = page.doc.defaultView.frameElement
+            const outer = frame.getBoundingClientRect()
+            const k = outer.width / frame.offsetWidth
+            const x = outer.left + (inner.left + inner.width / 2) * k, y = outer.top + (inner.top + inner.height / 2) * k
+            const box = fxl.getBoundingClientRect()
+            return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom
+            """, arguments: ["cfi": cfi], as: Bool.self))
+    }
+
+    /// Pans a zoomed page to its bottom right, away from its first lines.
+    private func panToTheEnd() async throws {
+        _ = try await view.call("""
+            const fxl = document.querySelector('foliate-view').renderer
+            fxl.scrollTop = fxl.scrollHeight
+            fxl.scrollLeft = fxl.scrollWidth
+            return true
+            """, as: Bool.self)
+    }
+
+    /// Third review: going to a place on zoomed pages pans to it, rather than leaving the view where
+    /// it was on the last page.
+    @Test func aJumpOnZoomedPagesShowsWhereItGoes() async throws {
+        _ = try await open("pdf-book.pdf")
+        let cfi = try await cfi(line: 1, words: "Line 1")
+        _ = await view.go(toFraction: 0.5)
+        _ = await view.setZoom(.factor(4))
+        try await panToTheEnd()
+        #expect(!(try await isOnShow(cfi)))
+        _ = await view.go(toCFI: cfi)
+        #expect(try await isOnShow(cfi))
+    }
+
+    /// Third review: a search match picked on zoomed pages glows where the reader can see it.
+    @Test func aMatchOnZoomedPagesIsOnShow() async throws {
+        _ = try await open("pdf-book.pdf")
+        _ = await view.setZoom(.factor(4))
+        try await panToTheEnd()
+        let outcome = try #require(await view.search("Sheet 9, page", limit: 500))
+        let match = try #require(outcome.matches.first)
+        _ = await view.go(toCFI: match.cfi)
+        await view.flash(match.cfi, color: "#4aa3df")
+        let flashing = try #require(try await view.call("return readmeBridge.flashing()", as: String.self))
+        #expect(try await isOnShow(flashing))
+    }
+
+    /// The highlights drawn over `cfi`'s page, or -1 if it isn't on show.
+    private func drawnOnPage(of cfi: String) async throws -> Int {
+        try #require(try await view.call("""
+            const view = document.querySelector('foliate-view'), fxl = view.renderer
+            await new Promise(resolve => setTimeout(resolve, 100))
+            const { index } = view.resolveNavigation(cfi)
+            const page = fxl.getContents().find(c => c.index === index)
+            return page?.overlayer ? page.overlayer.element.querySelectorAll('rect').length : -1
+            """, arguments: ["cfi": cfi], as: Int.self))
+    }
+
+    /// Third review: a fixed-layout EPUB's highlight is drawn again when its page is shown again.
+    @Test func aFixedLayoutEPUBsHighlightIsDrawnWhenItsPageComesBack() async throws {
+        _ = try await open("fixed-layout.epub")
+        let text = "tide came in"
+        let cfi = try #require(try await view.call("""
+            const view = document.querySelector('foliate-view')
+            const [{ doc, index }] = view.renderer.getContents()
+            const node = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, { acceptNode: n => n.data.includes(text) ? 1 : 3 }).nextNode()
+            const range = doc.createRange()
+            range.setStart(node, node.data.indexOf(text))
+            range.setEnd(node, node.data.indexOf(text) + text.length)
+            return view.getCFI(index, range)
+            """, arguments: ["text": text], as: String.self))
+        await view.setHighlights([cfi], texts: [cfi: text], color: "#f2c744")
+        #expect(try await drawnOnPage(of: cfi) > 0)
+        _ = await view.go(toFraction: 0.9)
+        _ = await view.go(toCFI: cfi)
+        #expect(try await drawnOnPage(of: cfi) > 0)
+    }
 }

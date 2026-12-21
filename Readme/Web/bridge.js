@@ -254,16 +254,46 @@ const enqueue = run => {
 }
 
 // Resolves to the new location, or null if nothing moved. The reader's place is then `target`, or
-// the start of where they landed.
-const navigate = (move, target) => enqueue(async () => {
+// the start of where they landed. A `jump` (anything but a turn) on pages bigger than the view pans
+// to where it went: `target`'s words, or the top left of the pages.
+const navigate = (move, target, { jump = false } = {}) => enqueue(async () => {
     const before = relocations
     await move()
     await settle()
+    if (jump) await showJumpTarget(target)
     if (relocations === before) return null
     place = target ?? latest?.cfi ?? place
     post()
     return location()
 })
+
+// The words `cfi` leads to on a page on show, as a range in that page, with its index, or null.
+const rangeOnShow = cfi => {
+    let resolved
+    try {
+        resolved = view.resolveNavigation(cfi)
+    } catch {
+        return null
+    }
+    const doc = renderer?.contents().find(({ index }) => index === resolved?.index)?.doc
+    if (!doc) return null
+    try {
+        const range = reading?.matchRange?.(cfi, doc) ?? resolved.anchor(doc)
+        return typeof range?.getBoundingClientRect === 'function' ? { index: resolved.index, range } : null
+    } catch {
+        return null
+    }
+}
+
+// On zoomed pages, which keep the place on the page a turn left them at, a jump pans to its words,
+// or else to the top left of the pages, once they're drawn.
+const showJumpTarget = async cfi => {
+    if (!renderer?.pans || !renderer.showRange) return
+    await renderer.rendered
+    const found = cfi ? rangeOnShow(cfi) : null
+    if (found) renderer.showRange(found.index, found.range)
+    else renderer.showStart()
+}
 
 const sizeOf = element => {
     const { width, height } = element.getBoundingClientRect()
@@ -486,6 +516,9 @@ const flashTarget = async cfi => {
 
 const flash = async (cfi, color) => {
     cfi = await flashTarget(cfi)
+    // On zoomed pages, where it glows is where the reader looks.
+    const found = renderer?.pans && renderer.showRange ? rangeOnShow(cfi) : null
+    if (found) renderer.showRange(found.index, found.range)
     clearTimeout(flashTimer)
     if (flashing) view.deleteAnnotation({ value: flashing }).catch(error => console.warn(error))
     flashing = null
@@ -637,7 +670,7 @@ const open = async (url, cfi, css, columns, width, theme) => {
         const { href } = event.detail
         const tell = landed => postToApp({ type: 'link', landed })
         tell(false)
-        navigate(() => view.goTo(href)).catch(error => console.warn(error)).finally(() => tell(true))
+        navigate(() => view.goTo(href), undefined, { jump: true }).catch(error => console.warn(error)).finally(() => tell(true))
     })
     // Highlights: the page tells the app about a selection worth marking and about a click on a mark.
     const tellApp = postToApp
@@ -841,21 +874,21 @@ globalThis.readmeBridge = {
     settled,
     next: () => navigate(() => view.next()),
     previous: () => navigate(() => view.prev()),
-    goToCFI: cfi => navigate(() => view.goTo(cfi), cfi),
-    goToFraction: fraction => navigate(() => view.goToFraction(fraction)),
+    goToCFI: cfi => navigate(() => view.goTo(cfi), cfi, { jump: true }),
+    goToFraction: fraction => navigate(() => view.goToFraction(fraction), undefined, { jump: true }),
     // Whether the link led anywhere in the book, and where the book went, or null if it was already
     // there. foliate's goTo answers nothing for a link it can't follow.
     goToHref: async href => {
         let resolved = false
-        const location = await navigate(async () => { resolved = !!(await view.goTo(href)) })
+        const location = await navigate(async () => { resolved = !!(await view.goTo(href)) }, undefined, { jump: true })
         return { resolved, location }
     },
     spotAt: (x, y) => spotAt(x, y),
-    goToPage: page => navigate(() => goToPage(page)),
+    goToPage: page => navigate(() => goToPage(page), undefined, { jump: true }),
     // Every page's printed label, in order, for Go to Page, or null for a book whose pages have none.
     pageLabels: () => reading?.pageLabels?.() ?? null,
-    goToStart: () => navigate(() => goToEdge(false)),
-    goToEnd: () => navigate(() => goToEdge(true)),
+    goToStart: () => navigate(() => goToEdge(false), undefined, { jump: true }),
+    goToEnd: () => navigate(() => goToEdge(true), undefined, { jump: true }),
     toc: tocEntries,
     // Replaces what's drawn with `cfis`, in `color`.
     setHighlights: async (cfis, color, texts) => {

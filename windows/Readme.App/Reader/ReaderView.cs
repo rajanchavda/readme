@@ -750,28 +750,37 @@ public sealed partial class ReaderView
     void Zoom(PageZoom.Request request)
     {
         var earlier = _zooming;
-        _zooming = ZoomAsync(earlier, request);
+        _zooming = ZoomAsync(earlier, request, _openGeneration);
     }
+
+    /// <summary>The largest zoom a step or a pinch goes to, as a multiple of fit page: 400%.</summary>
+    const double MaxZoom = 4;
 
     /// <summary>
     /// Past fit the book takes the whole desk, and back at fit its pages' shape again; fit width takes the
     /// desk first, as it's the desk's width the pages fill.
     /// </summary>
-    async Task ZoomAsync(Task earlier, PageZoom.Request request)
+    async Task ZoomAsync(Task earlier, PageZoom.Request request, int generation)
     {
         try { await earlier; } catch (Exception error) { Debug.WriteLine($"An earlier zoom failed: {error.Message}"); }
+        // Asked of the book open then: another opened since opens at fit.
+        if (generation != _openGeneration) return;
         var file = _book.File;
         if (!_book.IsOpen) return;
-        _isFitWidth = request == PageZoom.Request.FitWidth;
+        // Zooming in from 400% or more, as fit width can be on pages much taller than wide, leaves the
+        // pages as they are (renderers/fixed.js zoomAttribute), fit width included.
+        _isFitWidth = request == PageZoom.Request.FitWidth
+            || (request == PageZoom.Request.ZoomIn && _isFitWidth && _zoom.Factor >= MaxZoom - 0.01);
         if (_isFitWidth) await LayOutBookAsync();
-        if (await _book.SetZoomAsync(request) is not { } zoom || _book.File != file || !_book.IsOpen) return;
+        if (await _book.SetZoomAsync(request) is not { } zoom || _book.File != file || !_book.IsOpen
+            || generation != _openGeneration) return;
         SetZoom(zoom);
         if (FrameFor(_root.ActualWidth, _root.ActualHeight) != _layout)
         {
             await LayOutBookAsync();
             // The same zoom in the book's new size, which may pan where it didn't, or not.
             var again = await _book.SetZoomAsync(_isFitWidth ? PageZoom.Request.FitWidth : PageZoom.Request.Factor(zoom.Factor));
-            if (_book.File != file || !_book.IsOpen) return;
+            if (_book.File != file || !_book.IsOpen || generation != _openGeneration) return;
             if (again != null) SetZoom(again);
         }
         // The curl's pictures, and the one the book next opens over, are of its pages at fit, so they're
@@ -787,18 +796,19 @@ public sealed partial class ReaderView
     Task ZoomAgainAsync()
     {
         if (!_isFitWidth && !_zoom.IsPastFit) return Task.CompletedTask;
+        var generation = _openGeneration;
         return _zooming = Again(_zooming);
 
         async Task Again(Task earlier)
         {
             try { await earlier; } catch (Exception error) { Debug.WriteLine($"An earlier zoom failed: {error.Message}"); }
             var file = _book.File;
-            if (!_book.IsOpen || (!_isFitWidth && !_zoom.IsPastFit)) return;
+            if (generation != _openGeneration || !_book.IsOpen || (!_isFitWidth && !_zoom.IsPastFit)) return;
             // The page has its new size a moment after the view does.
             await _resizing;
             await _book.SettleAsync();
             var again = await _book.SetZoomAsync(_isFitWidth ? PageZoom.Request.FitWidth : PageZoom.Request.Factor(_zoom.Factor));
-            if (again != null && _book.File == file && _book.IsOpen) SetZoom(again);
+            if (again != null && _book.File == file && _book.IsOpen && generation == _openGeneration) SetZoom(again);
         }
     }
 

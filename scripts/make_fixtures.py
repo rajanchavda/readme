@@ -122,7 +122,7 @@ def nav_document(chapters):
 """
 
 
-def package(title, chapters, has_toc, has_cover, extra_manifest):
+def package(title, chapters, has_toc, has_cover, extra_manifest, layout=None):
     manifest = [
         f'<item id="{c.ident}" href="{c.href}" media-type="application/xhtml+xml"/>'
         for c in chapters
@@ -140,6 +140,7 @@ def package(title, chapters, has_toc, has_cover, extra_manifest):
         f'<itemref idref="{c.ident}"' + ("" if c.linear else ' linear="no"') + "/>" for c in chapters
     )
     manifest_xml = "\n".join(manifest)
+    layout_meta = f'\n<meta property="rendition:layout">{layout}</meta>' if layout else ""
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
@@ -147,7 +148,7 @@ def package(title, chapters, has_toc, has_cover, extra_manifest):
 <dc:title>{title}</dc:title>
 <dc:creator>Fixture Author</dc:creator>
 <dc:language>en</dc:language>
-<meta property="dcterms:modified">2000-01-01T00:00:00Z</meta>
+<meta property="dcterms:modified">2000-01-01T00:00:00Z</meta>{layout_meta}
 </metadata>
 <manifest>
 {manifest_xml}
@@ -168,7 +169,7 @@ def write_entry(archive, name, data, compress=zipfile.ZIP_DEFLATED):
 
 def write_epub(
     name, title, chapters, has_toc=True, has_cover=False, extra_files=None, extra_manifest=(),
-    encryption=None, corrupt=(), meta_inf=None, comment=b"",
+    encryption=None, corrupt=(), meta_inf=None, comment=b"", layout=None,
 ):
     path = OUT / name
     with zipfile.ZipFile(path, "w") as archive:
@@ -182,7 +183,7 @@ def write_epub(
         write_entry(
             archive,
             "OEBPS/content.opf",
-            package(title, chapters, has_toc, has_cover, extra_manifest),
+            package(title, chapters, has_toc, has_cover, extra_manifest, layout),
         )
         if has_toc:
             write_entry(archive, "OEBPS/nav.xhtml", nav_document(chapters))
@@ -1028,6 +1029,24 @@ def rotated_pdf():
     write_pdf(OUT / "pdf-rotated.pdf", objects, b"<< /Title (Turned Pages) >>")
 
 
+def fixed_layout_book():
+    """Six pages laid out by the book (rendition:layout pre-paginated), as a picture book or comic
+    is, each 600 by 800 with a line of words near its top."""
+    chapters = []
+    for n in range(1, 7):
+        body = (f'<p style="position:absolute;left:40px;top:60px;margin:0;font:24px serif">'
+                f"Page {n}. The tide came in slowly over the flats.</p>")
+        content = xhtml(f"Page {n}", body, '<meta name="viewport" content="width=600, height=800"/>')
+        chapters.append(Chapter(f"p{n}", f"Page {n}", content))
+    write_epub("fixed-layout.epub", "Fixed Layout Book", chapters, layout="pre-paginated")
+
+
+def tall_pdf():
+    """Pages far taller than they're wide, as a receipt or a long strip is: at fit width in a wide
+    window they're drawn more than four times the size that fits."""
+    write_pdf(OUT / "pdf-tall.pdf", sized_pdf([(150, 1200)] * 4), b"<< /Title (Tall Strips) >>")
+
+
 def rtl_pdf():
     """A PDF whose XMP metadata says it's in Arabic, which foliate makes each page's document
     right to left from. The pages are still drawn whole, from their left edge."""
@@ -1274,6 +1293,8 @@ def main():
     rotated_pdf()
     forms_pdf()
     rtl_pdf()
+    fixed_layout_book()
+    tall_pdf()
     user_unit_pdf()
     actions_pdf()
     aes_password_pdf()

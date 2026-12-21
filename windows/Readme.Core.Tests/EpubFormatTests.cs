@@ -45,7 +45,7 @@ public sealed class EpubFormatTests
             "drm-lcp.epub", "drm-sinf.epub", "drm.epub", "not-an-epub.epub", "plain-zip.epub",
         };
         var all = Directory.GetFiles(Fixtures.Root, "*.epub").Select(Path.GetFileName).ToList();
-        Assert.AreEqual(24, all.Count);
+        Assert.AreEqual(25, all.Count);
         foreach (var name in all)
             Assert.AreEqual(protectedOrJunk.Contains(name), Verdict(name!) != null, name);
     }

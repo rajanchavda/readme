@@ -118,6 +118,30 @@ export const makeRenderer = view => {
             fxl.scrollLeft += box.left + spotX * box.width - x
             fxl.scrollTop += box.top + spotY * box.height - y
         },
+        // Pans so `range`, on the page `index` on show, is in the view, about its middle, unless it's
+        // already wholly there. For a jump on zoomed pages, which otherwise keep the last page's place.
+        showRange: (index, range) => {
+            const fxl = view.renderer
+            const frame = fxl?.getContents?.().find(page => page.index === index)?.doc?.defaultView?.frameElement
+            if (!frame) return
+            const inner = range.getBoundingClientRect(), outer = frame.getBoundingClientRect()
+            // A page scaled to fit (an EPUB's) is drawn smaller than its own coordinates.
+            const k = frame.offsetWidth ? outer.width / frame.offsetWidth : 1
+            const left = outer.left + inner.left * k, top = outer.top + inner.top * k
+            const width = inner.width * k, height = inner.height * k
+            const box = fxl.getBoundingClientRect()
+            if (left < box.left || left + width > box.right)
+                fxl.scrollLeft += left + width / 2 - (box.left + box.width / 2)
+            if (top < box.top || top + height > box.bottom)
+                fxl.scrollTop += top + height / 2 - (box.top + box.height / 2)
+        },
+        // Pans to the top left of the pages, where a page gone to starts.
+        showStart: () => {
+            const fxl = view.renderer
+            if (!fxl) return
+            fxl.scrollTop = 0
+            fxl.scrollLeft = 0
+        },
         // 'paper', 'sepia' or 'night'. See THEME_FILTERS.
         setTheme: name => {
             theme = Object.hasOwn(THEME_FILTERS, name) ? name : 'paper'

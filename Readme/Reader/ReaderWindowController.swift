@@ -1067,7 +1067,10 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         zooming = Task { [weak self, weak book] in
             await earlier?.value
             guard let self, let book, !Task.isCancelled, self.session?.book === book else { return }
+            // Zooming in from 400% or more, as fit width can be on pages much taller than wide, leaves
+            // the pages as they are (renderers/fixed.js `zoomAttribute`), fit width included.
             self.isFitWidth = request == .fitWidth
+                || (request == .zoomIn && self.isFitWidth && self.zoom.factor >= Self.maxPinchFactor - 0.01)
             if self.isFitWidth { await self.layOutBook(book) }
             guard !Task.isCancelled, self.session?.book === book,
                   var zoom = await book.setZoom(request), self.session?.book === book
@@ -1144,7 +1147,9 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         case .changed:
             guard var pinch = activePinch else { return true }
             pinch.scale *= 1 + magnification
-            pinch.scale = min(Self.maxPinchFactor / pinch.factor, max(1 / pinch.factor, pinch.scale))
+            // Spread from past 400% (fit width on pages much taller than wide), the fingers leave the
+            // page as it is, rather than shrinking it to 400%.
+            pinch.scale = min(max(1, Self.maxPinchFactor / pinch.factor), max(1 / pinch.factor, pinch.scale))
             activePinch = pinch
             placePinchPicture()
         case .ended:
