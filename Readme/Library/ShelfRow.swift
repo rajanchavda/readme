@@ -99,22 +99,7 @@ struct ShelfBook: View {
         .offset(y: hovering ? -8 : 0)
         .animation(reduceMotion ? nil : ShelfStyle.lift, value: hovering)
         .onHover { hovering = $0 }
-        .contextMenu {
-            if let active = collections.active(in: library) {
-                Button(ShelfSelection.removeFromTitle(name: active.name)) {
-                    library.setCollection(active.id, member: false, ids: targetIDs)
-                }
-                Divider()
-            }
-            collectionMenu
-            Button(selection.menuTitle(rightClicked: book.id)) {
-                onExport(targetIDs.compactMap(library.book(id:)))
-            }
-            pinButton
-            finishButton
-            Divider()
-            Button("Remove", role: .destructive) { onRemove(book) }
-        }
+        .contextMenu { menu }
         .accessibilityLabel(ReadingMarks.accessibilityLabel(for: book))
         .accessibilityHint("Opens the book")
         .accessibilityAction(named: book.pinnedAt == nil ? "Pin to Front" : "Unpin") {
@@ -123,7 +108,26 @@ struct ShelfBook: View {
         .accessibilityAction(named: book.isFinished ? "Mark as Not Finished" : "Mark as Finished") {
             library.setFinished(ids: [book.id], finished: !book.isFinished)
         }
+        .accessibilityAction(named: "Edit Details", editDetails)
         .accessibilityAction(named: "Remove") { onRemove(book) }
+    }
+
+    @ViewBuilder private var menu: some View {
+        if let active = collections.active(in: library) {
+            Button(ShelfSelection.removeFromTitle(name: active.name)) {
+                library.setCollection(active.id, member: false, ids: targetIDs)
+            }
+            Divider()
+        }
+        collectionMenu
+        detailsButton
+        Button(selection.menuTitle(rightClicked: book.id)) {
+            onExport(targetIDs.compactMap(library.book(id:)))
+        }
+        pinButton
+        finishButton
+        Divider()
+        Button("Remove", role: .destructive) { onRemove(book) }
     }
 
     private var cover: some View {
@@ -175,6 +179,13 @@ struct ShelfBook: View {
             Button("New Collection…") { collections.sheet = .create(bookIDs: targets.map(\.id)) }
         }
     }
+
+    /// Each book has its own title and author, so it isn't for several.
+    private var detailsButton: some View {
+        Button("Edit Details…", action: editDetails).disabled(targetIDs.count > 1)
+    }
+
+    private func editDetails() { collections.editing = library.book(id: book.id) }
 
     /// Marks finished, or not, what a right-click here acts on. A mix is marked finished, and the books
     /// finished already keep their dates.

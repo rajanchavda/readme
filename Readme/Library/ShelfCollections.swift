@@ -14,7 +14,7 @@ enum CollectionSheet: Identifiable, Equatable {
     }
 }
 
-/// Which chip the shelf is showing, and what's being asked about a collection. Kept for as long as
+/// Which chip the shelf is showing, and what's being asked about a collection or a book. Kept for as long as
 /// the app runs, never saved, so the app always opens on All.
 @MainActor
 final class ShelfCollections: ObservableObject {
@@ -29,6 +29,8 @@ final class ShelfCollections: ObservableObject {
         set { filter = newValue.map(ShelfFilter.collection) ?? .all }
     }
     @Published var sheet: CollectionSheet?
+    /// The book whose title and author are being edited.
+    @Published var editing: Book?
     /// A collection with books in it that's waiting on "Delete <Name>?".
     @Published var confirmingDelete: UUID?
 

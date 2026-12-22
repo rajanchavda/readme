@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import OSLog
 import UniformTypeIdentifiers
 import WebKit
@@ -89,6 +90,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     private let notice: NSTextField
     private var noticeFading: Task<Void, Never>?
     private let library: LibraryStore?
+    private var watchingBooks: AnyCancellable?
     private var spreads: LastSpreadCache? { library?.spreads }
     private var spreadMemory: Task<Void, Never>?
     private var spreadWanted = false
@@ -245,6 +247,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         toolbarModel = ReaderToolbarModel(settings: settings)
         toolbar = ReaderToolbarHost(model: toolbarModel)
         super.init(window: window)
+        watchingBooks = library?.$books.sink { [weak self] in self?.retitle(from: $0) }
 
         for view in [cover, spine, progressBar, placeholder] { view.wantsLayer = true }
         setUpPinchCover()
@@ -507,6 +510,12 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         await open(file: library.fileURL(for: book), record: book, at: cfi)
     }
 
+    /// The open book's title was edited on the shelf over it, perhaps. One still opening gets its own as it lands.
+    private func retitle(from books: [Book]) {
+        guard openingBook == nil, let id = currentRecordID, let book = books.first(where: { $0.id == id }) else { return }
+        if window?.title != book.title { window?.title = book.title }
+    }
+
     /// The library book open or opening, whether or not it has landed.
     var currentRecordID: String? { session?.record?.id }
 
@@ -672,7 +681,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
                 }
                 self.places.moved(to: place)
                 let opened = self.places.capture(place)
-                self.window?.title = record?.title ?? url.deletingPathExtension().lastPathComponent
+                self.window?.title = record.map { self.library?.book(id: $0.id)?.title ?? $0.title } ?? url.deletingPathExtension().lastPathComponent
                 self.show(book.currentLocation ?? location)
                 await book.settle()
                 guard !Task.isCancelled, self.session?.book === book else { return }

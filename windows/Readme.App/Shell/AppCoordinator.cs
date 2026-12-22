@@ -414,7 +414,8 @@ sealed class AppCoordinator
             if (!_isShowingLibrary) _shelf.Root.Visibility = Visibility.Collapsed;
         });
         _reader.SetBehind(false);
-        if (_reader.Record is { } book) _window.Title = $"{book.Title} — Readme";
+        // Its title may have been edited on the shelf since it was opened.
+        if (_reader.Record is { } book) _window.Title = $"{_library.Book(book.Id)?.Title ?? book.Title} — Readme";
         _reader.Book.Control.Focus(FocusState.Programmatic);
     }
 

@@ -13,6 +13,7 @@ turns with a page curl, set in a proper book typeface, with highlights, a page m
 
 - **Library shelf.** Drag EPUB and PDF files onto the shelf, or onto Readme's icon in the Dock. Books
   without a cover get one drawn for them. Readme keeps its own copy of each book.
+  Right-click a book and choose **Edit Details…** to put its title or author right.
   Search the shelf by title or author from the magnifier in its corner, or with ⌘F.
 - **Book-like pages.** Two pages side by side, turned with a page curl from the keyboard or a
   trackpad swipe, with a page number in the corner of each spread.

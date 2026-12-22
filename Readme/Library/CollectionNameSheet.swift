@@ -29,13 +29,7 @@ struct CollectionNameSheet: View {
                     .font(ShelfStyle.body(14))
                     .foregroundStyle(ShelfStyle.muted)
                 TextField("", text: $name)
-                    .textFieldStyle(.plain)
-                    .font(ShelfStyle.body(17))
-                    .foregroundStyle(ShelfStyle.text)
-                    .padding(.horizontal, 12)
-                    .frame(height: 34)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Self.field))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(ShelfStyle.text.opacity(0.12)))
+                    .shelfField()
                     .focused($focused)
                     .onSubmit(commit)
                     .onChange(of: name) { _, value in
@@ -118,8 +112,6 @@ struct CollectionNameSheet: View {
         }
         dismiss()
     }
-
-    private static let field = Color(red: 0x24 / 255, green: 0x1F / 255, blue: 0x1A / 255)
 
     /// What Create will add, said under the suggestions. Nothing when it adds no books.
     nonisolated static func addsLine(count: Int) -> String? {

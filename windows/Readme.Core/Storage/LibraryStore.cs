@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Readme.Core.Library;
 using Readme.Core.Model;
 
 namespace Readme.Core.Storage;
@@ -237,6 +238,14 @@ public sealed class LibraryStore
     /// <summary>The title and author the shelf shows, as another machine's shelf showed them.</summary>
     public void SetDetails(string id, string title, string? author) =>
         Update(id, b => b with { Title = title, Author = author });
+
+    /// <summary>The title and author the reader typed. False, changing nothing, for a title with nothing in it.</summary>
+    public bool EditDetails(string id, string title, string author)
+    {
+        if (EditedDetails.Clean(title, author) is not { } details || Book(id) is not { } book) return false;
+        if (details != EditedDetails.Clean(book.Title, book.Author ?? "")) SetDetails(id, details.Title, details.Author);
+        return true;
+    }
 
     /// <summary>Takes out, quietly, every book whose copy has gone, and returns them.</summary>
     public IReadOnlyList<Book> RemoveMissing(Func<string, bool> fileExists)
