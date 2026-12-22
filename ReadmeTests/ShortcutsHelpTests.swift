@@ -45,6 +45,12 @@ private func key(_ code: Int) -> String { String(UnicodeScalar(UInt16(code))!) }
         #expect(panel.shownKeys == ShortcutsHelp.sections.flatMap(\.rows).map(\.keys))
     }
 
+    @Test func pickingAColourIsInThePanel() throws {
+        let reading = try #require(ShortcutsHelp.sections.first { $0.title == "Reading" })
+        #expect(reading.rows.contains(
+            ShortcutsHelp.Row(keys: ["1", "4"], description: "Pick a highlight colour, 1 to 4")))
+    }
+
     @Test func libraryKeysAreListed() throws {
         let library = try #require(ShortcutsHelp.sections.first { $0.title == "Library" })
         #expect(library.rows == [

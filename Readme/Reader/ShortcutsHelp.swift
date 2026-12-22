@@ -26,6 +26,8 @@ enum ShortcutsHelp {
                 row(.fitWidth),
                 // A trackpad's, as a book of fixed pages zooms to wherever the fingers stop.
                 Row(keys: ["Pinch"], description: "Zoom in or out on a page"),
+                // While the highlight bar shows, over selected words or a highlight.
+                Row(keys: ["1", "4"], description: "Pick a highlight colour, 1 to 4"),
             ]),
             Section(title: "Moving Around", rows: [
                 row(.goToStart),

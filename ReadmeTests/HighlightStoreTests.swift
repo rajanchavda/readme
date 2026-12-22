@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import Readme
@@ -202,13 +203,44 @@ private final class HighlightFixtures {}
     @MainActor
     @Test func barStaysInsideAndAboveTheWords() {
         let bounds = CGRect(x: 0, y: 0, width: 1000, height: 700)
-        let above = HighlightBar.frame(for: CGRect(x: 400, y: 300, width: 100, height: 20), in: bounds)
-        #expect(above.minY > 320)
-        #expect(abs(above.midX - 450) < 1)
-        let nearEdge = HighlightBar.frame(for: CGRect(x: 0, y: 300, width: 10, height: 20), in: bounds)
-        #expect(nearEdge.minX >= 0)
-        let nearTop = HighlightBar.frame(for: CGRect(x: 400, y: 660, width: 100, height: 20), in: bounds)
-        #expect(nearTop.maxY <= 700)
-        #expect(nearTop.maxY <= 660)
+        for mode in [HighlightBar.Mode.add, .edit(.green)] {
+            func frame(_ x: CGFloat, _ y: CGFloat, width: CGFloat = 100) -> CGRect {
+                HighlightBar.frame(for: CGRect(x: x, y: y, width: width, height: 20), in: bounds, mode: mode)
+            }
+            let above = frame(400, 300)
+            #expect(above.size == HighlightBar.size(mode))
+            #expect(above.minY > 320)
+            #expect(abs(above.midX - 450) < 1)
+            #expect(frame(0, 300, width: 10).minX == 8)
+            #expect(frame(990, 300, width: 10).maxX == 992)
+            #expect(frame(400, 660).maxY <= 660)
+        }
+        #expect(HighlightBar.size(.add) == NSSize(width: 120, height: 30))
+        #expect(HighlightBar.size(.edit(.blue)) == NSSize(width: 192, height: 30))
+    }
+
+    @MainActor
+    @Test func keysOneToFourPickAColour() {
+        #expect(["1", "2", "3", "4"].map { HighlightBar.color(forKey: $0, modifiers: []) }
+                == [.yellow, .green, .blue, .pink])
+        #expect(HighlightBar.color(forKey: "4", modifiers: [.capsLock, .numericPad]) == .pink)
+        #expect(HighlightBar.color(forKey: "5", modifiers: []) == nil)
+        #expect(HighlightBar.color(forKey: "0", modifiers: []) == nil)
+        #expect(HighlightBar.color(forKey: "", modifiers: []) == nil)
+        #expect(HighlightBar.color(forKey: "2", modifiers: [.command]) == nil)
+    }
+
+    /// The dots say what they are and which is the highlight's own.
+    @MainActor
+    @Test func theBarRingsTheHighlightsColour() {
+        let bar = HighlightBar(frame: .zero)
+        bar.show(.edit(.blue))
+        #expect(bar.dots.map(\.isRinged) == [false, false, true, false])
+        #expect(bar.dots.map { $0.accessibilityLabel() } == ["Yellow", "Green", "Blue", "Pink"])
+        #expect(bar.dots.map(\.toolTip) == ["Yellow", "Green", "Blue", "Pink"])
+        #expect(bar.isRemoveShown)
+        bar.show(.add)
+        #expect(bar.dots.allSatisfy { !$0.isRinged })
+        #expect(!bar.isRemoveShown)
     }
 }
