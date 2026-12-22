@@ -630,7 +630,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
                         guard let self, let book, self.session?.book === book else { return }
                         self.highlightMoved(from: from, to: to, bookID: bookID, in: book)
                     }
-                    await book.setHighlights(marks.map(\.cfi), texts: Self.texts(of: marks), color: Self.highlightColor(self.theme))
+                    await book.setHighlights(
+                        marks.map(\.cfi), texts: Self.texts(of: marks), colors: Self.colors(of: marks, theme: self.theme))
                 }
                 if let bookID, let store = self.library?.markers {
                     let marker = await store.marker(bookID: bookID)
@@ -1774,9 +1775,10 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         hideHighlightBar()
         let highlight = Highlight(
             cfi: info.cfi, text: info.text, chapterTitle: info.chapterTitle, fraction: info.fraction)
+        let theme = theme
         Task { [weak self] in
             await store.add(highlight, bookID: bookID)
-            await session.book.addHighlight(info.cfi, text: info.text)
+            await session.book.addHighlight(info.cfi, text: info.text, color: HighlightColor.yellow.hex(theme))
             await session.book.clearSelection()
             await self?.highlightsChanged(bookID: bookID, in: session.book)
         }
@@ -1795,6 +1797,11 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     /// Each highlight's words, by CFI, so the page can find one again by them.
     static func texts(of marks: [Highlight]) -> [String: String] {
         Dictionary(marks.map { ($0.cfi, $0.text) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Each highlight's shade on the theme's page, by CFI.
+    static func colors(of marks: [Highlight], theme: Theme) -> [String: String] {
+        Dictionary(marks.map { ($0.cfi, $0.color.hex(theme)) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// The page found a highlight's words away from its CFI and drew it there: that's kept.
@@ -1821,10 +1828,10 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     /// The reader changed theme: the highlights are redrawn in its colour.
     private func recolorHighlights() {
         guard let book = session?.book, book.isBookOpen, !bookHighlights.isEmpty else { return }
-        let color = Self.highlightColor(theme)
-        guard color != book.highlightColor else { return }
+        let colors = Self.colors(of: bookHighlights, theme: theme)
+        guard colors != book.highlightColors else { return }
         Task { [weak self] in
-            await book.setHighlights(book.highlightCFIs, texts: book.highlightTexts, color: color)
+            await book.setHighlights(book.highlightCFIs, texts: book.highlightTexts, colors: colors)
             guard let self, self.session?.book === book, let here = book.currentLocation else { return }
             await self.session?.cache.refresh(around: here)
         }

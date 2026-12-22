@@ -187,7 +187,7 @@ final class BookWebView: NSView {
         isOpen = true
         self.bookURL = url
         currentLocation = location
-        if !highlightCFIs.isEmpty { await setHighlights(highlightCFIs, texts: highlightTexts, color: highlightColor) }
+        if !highlightCFIs.isEmpty { await setHighlights(highlightCFIs, texts: highlightTexts, colors: highlightColors) }
         guard generation == openGeneration else { throw BookWebViewError.superseded }
         if let markerCFI { await setMarker(markerCFI) }
         guard generation == openGeneration else { throw BookWebViewError.superseded }
@@ -333,22 +333,23 @@ final class BookWebView: NSView {
         var rect: CGRect
     }
 
-    /// The highlights drawn on the book, and their colour. Kept here so a book opened later has them too.
+    /// The highlights drawn on the book, and the shade of each, by CFI. Kept here so a book opened
+    /// later has them too.
     private(set) var highlightCFIs: [String] = []
-    private(set) var highlightColor = "#f2c744"
+    private(set) var highlightColors: [String: String] = [:]
     /// The words each highlight was made on, by CFI, so the page can find a highlight again by its
     /// words when its CFI no longer leads to them (see `onHighlightMoved`).
     private(set) var highlightTexts: [String: String] = [:]
 
-    /// Draws exactly these highlights, in `color`. `texts` are their words, by CFI.
-    func setHighlights(_ cfis: [String], texts: [String: String] = [:], color: String) async {
+    /// Draws exactly these highlights. `texts` are their words and `colors` their shades, by CFI.
+    func setHighlights(_ cfis: [String], texts: [String: String] = [:], colors: [String: String]) async {
         highlightCFIs = cfis
         highlightTexts = texts.filter { cfis.contains($0.key) }
-        highlightColor = color
+        highlightColors = colors.filter { cfis.contains($0.key) }
         guard isOpen else { return }
         _ = try? await call(
-            "await readmeBridge.setHighlights(cfis, color, texts)",
-            arguments: ["cfis": cfis, "color": color, "texts": highlightTexts], as: Bool.self)
+            "await readmeBridge.setHighlights(cfis, colors, texts)",
+            arguments: ["cfis": cfis, "colors": highlightColors, "texts": highlightTexts], as: Bool.self)
     }
 
     /// Hears the page find a highlight's words somewhere other than its CFI leads (a PDF's text laid
@@ -358,10 +359,12 @@ final class BookWebView: NSView {
 
     private func highlightMoved(from: String, to: String) {
         guard let place = highlightCFIs.firstIndex(of: from) else { return }
+        let color = highlightColors.removeValue(forKey: from)
         if highlightCFIs.contains(to) {
             highlightCFIs.remove(at: place)
         } else {
             highlightCFIs[place] = to
+            highlightColors[to] = color
         }
         if let text = highlightTexts.removeValue(forKey: from) { highlightTexts[to] = text }
         onHighlightMoved?(from, to)
@@ -389,17 +392,20 @@ final class BookWebView: NSView {
         return reply.cfi
     }
 
-    /// Draws a highlight on `cfi`, made on the words `text`.
-    func addHighlight(_ cfi: String, text: String? = nil) async {
+    /// Draws a highlight on `cfi` in the shade `color`, made on the words `text`. One there already
+    /// changes to `color`.
+    func addHighlight(_ cfi: String, text: String? = nil, color: String) async {
         if !highlightCFIs.contains(cfi) { highlightCFIs.append(cfi) }
+        highlightColors[cfi] = color
         if let text { highlightTexts[cfi] = text }
         _ = try? await call(
-            "await readmeBridge.addHighlight(cfi, text)", arguments: ["cfi": cfi, "text": text ?? NSNull()],
-            as: Bool.self)
+            "await readmeBridge.addHighlight(cfi, text, color)",
+            arguments: ["cfi": cfi, "text": text ?? NSNull(), "color": color], as: Bool.self)
     }
 
     func removeHighlight(_ cfi: String) async {
         highlightCFIs.removeAll { $0 == cfi }
+        highlightColors[cfi] = nil
         highlightTexts[cfi] = nil
         _ = try? await call("await readmeBridge.removeHighlight(cfi)", arguments: ["cfi": cfi], as: Bool.self)
     }

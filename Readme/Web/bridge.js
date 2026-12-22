@@ -44,9 +44,11 @@ let columnWidth = null
 let laidOutSize = null
 let relayoutTimer = null
 let queue = Promise.resolve()
-// The highlights drawn on the book, by CFI, and the colour they're drawn in.
+// The highlights drawn on the book, by CFI, and the shade each is drawn in, by CFI too.
 const highlights = new Set()
-let highlightColor = '#f2c744'
+const highlightColors = new Map()
+// For a highlight the app gave no shade.
+const DEFAULT_HIGHLIGHT_COLOR = '#f2c744'
 // The words each highlight was made on, by CFI, for finding it again (see `anchorHighlight`).
 const highlightTexts = new Map()
 // The reading marker: a point CFI at the start of the spread the reader marked, or null.
@@ -430,6 +432,10 @@ const anchorHighlight = cfi => {
     if (!found) return cfi
     const to = view.getCFI(resolved.index, found)
     if (to === cfi) return cfi
+    // It takes its colour along, unless the words it's found on are marked already.
+    const color = highlightColors.get(cfi)
+    if (color && !highlights.has(to)) highlightColors.set(to, color)
+    highlightColors.delete(cfi)
     highlights.delete(cfi)
     highlights.add(to)
     highlightTexts.delete(cfi)
@@ -712,7 +718,10 @@ const open = async (url, cfi, css, columns, width, theme) => {
         })
     })
     view.addEventListener('draw-annotation', ({ detail: { draw, annotation } }) => {
-        if (annotation.value !== flashing) return draw(Overlayer.highlight, { color: highlightColor })
+        if (annotation.value !== flashing) {
+            const color = highlightColors.get(annotation.value) ?? DEFAULT_HIGHLIGHT_COLOR
+            return draw(Overlayer.highlight, { color })
+        }
         // The picked search match: it blinks, then fades.
         draw((rects, options) => {
             const g = Overlayer.highlight(rects, options)
@@ -890,19 +899,20 @@ globalThis.readmeBridge = {
     goToStart: () => navigate(() => goToEdge(false), undefined, { jump: true }),
     goToEnd: () => navigate(() => goToEdge(true), undefined, { jump: true }),
     toc: tocEntries,
-    // Replaces what's drawn with `cfis`, in `color`.
-    setHighlights: async (cfis, color, texts) => {
+    // Replaces what's drawn with `cfis`, each in its shade in `colors`, by CFI.
+    setHighlights: async (cfis, colors, texts) => {
         await textDrawn()
         const removed = [...highlights].filter(cfi => !cfis.includes(cfi))
         highlights.clear()
+        highlightColors.clear()
         highlightTexts.clear()
         for (const cfi of cfis) {
             highlights.add(cfi)
+            if (typeof colors?.[cfi] === 'string') highlightColors.set(cfi, colors[cfi])
             if (typeof texts?.[cfi] === 'string') highlightTexts.set(cfi, texts[cfi])
         }
         if (highlights.has(flashing)) stopFlashing(flashing)
-        highlightColor = color
-        // The old ones are redrawn too, for the new colour.
+        // The old ones are redrawn too, for their new shades.
         for (const cfi of removed) await view.deleteAnnotation({ value: cfi }).catch(error => console.warn(error))
         for (const cfi of cfis) await drawHighlight(cfi).catch(error => console.warn(error))
     },
@@ -918,16 +928,18 @@ globalThis.readmeBridge = {
         }
         return { cfi: marker, isMarked: current?.isMarked ?? false }
     },
-    // `text` is the words it was made on.
-    addHighlight: async (cfi, text) => {
+    // `text` is the words it was made on. One drawn already is drawn again in `color`.
+    addHighlight: async (cfi, text, color) => {
         await textDrawn()
         stopFlashing(cfi)
         highlights.add(cfi)
+        if (typeof color === 'string') highlightColors.set(cfi, color)
         if (typeof text === 'string') highlightTexts.set(cfi, text)
         await drawHighlight(cfi)
     },
     removeHighlight: async cfi => {
         highlights.delete(cfi)
+        highlightColors.delete(cfi)
         highlightTexts.delete(cfi)
         await view.deleteAnnotation({ value: cfi })
     },
