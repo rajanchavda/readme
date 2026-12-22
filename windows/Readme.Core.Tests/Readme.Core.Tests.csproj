@@ -26,6 +26,8 @@
     <None Include="..\..\ReadmeTests\Fixtures\**\*" Link="Fixtures\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- The format manifest and the file associations FormatManifestTests checks the registry against. -->
     <None Include="..\..\Readme\Formats\formats.json" Link="Manifest\formats.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The Mac's highlight shades, which BothPlatformsUseTheSameShades compares. -->
+    <None Include="..\..\Readme\Library\HighlightColor.swift" Link="Manifest\HighlightColor.swift" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\Readme.App\Package.appxmanifest" Link="Manifest\Package.appxmanifest" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\installer\Readme.iss" Link="Manifest\Readme.iss" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

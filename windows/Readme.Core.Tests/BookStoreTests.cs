@@ -1,4 +1,5 @@
 using Readme.Core.Model;
+using Readme.Core.Reader;
 using Readme.Core.Storage;
 using static Readme.Core.Tests.Samples;
 
@@ -124,8 +125,104 @@ public sealed class PositionStoreTests
 [TestClass]
 public sealed class HighlightStoreTests
 {
-    static Highlight Mark(string cfi, double fraction, string text = "some words") =>
-        Highlight.Create(cfi, text, fraction, "Chapter 1");
+    static Highlight Mark(string cfi, double fraction, string text = "some words", HighlightColor color = HighlightColor.Yellow) =>
+        Highlight.Create(cfi, text, fraction, "Chapter 1", color: color);
+
+    const string First = "epubcfi(/6/2!/4,/1:0,/1:4)", Second = "epubcfi(/6/4!/4,/1:0,/1:4)";
+
+    static HighlightColor[] Colors(HighlightStore store) => store.Highlights("book").Select(h => h.Color).ToArray();
+
+    [TestMethod]
+    public void AHighlightFromBeforeColoursIsYellow()
+    {
+        using var folder = new TempFolder();
+        File.Copy(Fixtures.Golden("highlights.json"), Path.Combine(folder.Path, "book.json"));
+        var store = new HighlightStore(folder.Path);
+        var old = store.Highlights("book");
+        Assert.AreEqual(2, old.Count);
+        Assert.IsTrue(old.All(h => h.ColorName is null && h.Color == HighlightColor.Yellow));
+        store.Add(Mark("epubcfi(/6/20!/4,/1:0,/1:4)", 0.9), "book");
+        Assert.AreEqual(3, store.Highlights("book").Count);
+    }
+
+    [TestMethod]
+    public void AColourSurvivesARestart()
+    {
+        using var folder = new TempFolder();
+        new HighlightStore(folder.Path).Add(Mark(First, 0.1, color: HighlightColor.Pink), "book");
+        CollectionAssert.AreEqual(new[] { HighlightColor.Pink }, Colors(new HighlightStore(folder.Path)));
+        StringAssert.Contains(File.ReadAllText(Path.Combine(folder.Path, "book.json")).Replace(" ", ""), "\"color\":\"pink\"");
+    }
+
+    [TestMethod]
+    public void AnUnknownColourIsKept()
+    {
+        using var folder = new TempFolder();
+        var store = new HighlightStore(folder.Path);
+        store.Add(Mark(First, 0.1, color: HighlightColor.Pink), "book");
+        var file = Path.Combine(folder.Path, "book.json");
+        File.WriteAllText(file, File.ReadAllText(file).Replace("\"pink\"", "\"purple\""));
+        CollectionAssert.AreEqual(new[] { HighlightColor.Yellow }, Colors(store));
+        store.Add(Mark(Second, 0.2), "book");
+        StringAssert.Contains(File.ReadAllText(file), "\"purple\"");
+    }
+
+    [TestMethod]
+    public void RecolorChangesOnlyThatOne()
+    {
+        using var folder = new TempFolder();
+        var store = new HighlightStore(folder.Path);
+        store.Add(Mark(First, 0.1), "book");
+        store.Add(Mark(Second, 0.2, color: HighlightColor.Green), "book");
+        var before = store.Highlights("book");
+        store.Recolor(before[0].Id, HighlightColor.Blue, "book");
+        CollectionAssert.AreEqual(
+            new[] { before[0].WithColor(HighlightColor.Blue), before[1] }, store.Highlights("book").ToArray());
+        CollectionAssert.AreEqual(new[] { HighlightColor.Blue, HighlightColor.Green }, Colors(store));
+    }
+
+    [TestMethod]
+    public void MergeKeepsTheColourAlreadyHere()
+    {
+        using var folder = new TempFolder();
+        var store = new HighlightStore(folder.Path);
+        store.Add(Mark(First, 0.1, color: HighlightColor.Green), "book");
+        Assert.AreEqual(0, store.Merge([Mark(First, 0.1, color: HighlightColor.Pink)], "book"));
+        CollectionAssert.AreEqual(new[] { HighlightColor.Green }, Colors(store));
+    }
+
+    [TestMethod]
+    public void AMoveKeepsTheColour()
+    {
+        using var folder = new TempFolder();
+        var store = new HighlightStore(folder.Path);
+        const string free = "epubcfi(/6/2!/4/4/6,/1:0,/1:4)";
+        store.Add(Mark(First, 0.1, color: HighlightColor.Blue), "book");
+        store.Add(Mark(Second, 0.2, color: HighlightColor.Pink), "book");
+        store.Move(First, free, "book");
+        CollectionAssert.AreEqual(new[] { HighlightColor.Blue, HighlightColor.Pink }, Colors(store));
+        store.Move(free, Second, "book");
+        CollectionAssert.AreEqual(new[] { HighlightColor.Pink }, Colors(store));
+    }
+
+    [TestMethod]
+    public void EveryShadeIsItsOwn()
+    {
+        foreach (var theme in Enum.GetValues<Theme>())
+            Assert.AreEqual(4, Enum.GetValues<HighlightColor>().Select(c => ToolColors.Highlight(c, theme)).Distinct().Count());
+        Assert.AreEqual("#e39a00", ToolColors.Highlight(HighlightColor.Yellow, Theme.Sepia));
+    }
+
+    /// <summary>The Mac's file holds the shades in the same order, so a change on one side is noticed on the other.</summary>
+    [TestMethod]
+    public void BothPlatformsUseTheSameShades()
+    {
+        var mac = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Manifest", "HighlightColor.swift"));
+        foreach (var color in Enum.GetValues<HighlightColor>())
+            foreach (var theme in Enum.GetValues<Theme>())
+                StringAssert.Contains(mac,
+                    $"case (.{color.ToString().ToLowerInvariant()}, .{theme.ToString().ToLowerInvariant()}): \"{ToolColors.Highlight(color, theme)}\"");
+    }
 
     [TestMethod]
     public void RoundTripInReadingOrder()
