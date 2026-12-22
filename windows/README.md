@@ -26,7 +26,9 @@ window placement and WebView2's data in `%LOCALAPPDATA%\Readme`.
 `<out>`, then closes. Set `README_DATA_DIR` to a scratch folder first, so your own library is never
 touched. Modes: `read <book.epub>`, `resume`, `shelf <fixtures>`, `tools <fixtures>`,
 `bundles <fixtures>`, `instance <fixtures>`, `whole <book.epub>`, `calibrate <long.epub> <wide.epub>`,
-where `<fixtures>` is `ReadmeTests/Fixtures`.
+`curl <book.epub>`, `pdf <fixtures>`, where `<fixtures>` is `ReadmeTests/Fixtures`. `pdf` imports the
+PDF set and reads it as the Mac's PDF tests do; each step in `PdfAsync` says what to expect in
+`pdf.json`.
 
 ## One app at a time
 

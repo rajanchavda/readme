@@ -12,6 +12,18 @@ private func fixture(_ name: String) throws -> URL {
 
 /// What a page number typed into the go-to-page field means.
 @Suite struct GoToPageTests {
+    /// A PDF's printed labels come first, ignoring case; other text is a page counted from the first.
+    @Test func aPrintedLabelIsItsPage() {
+        let labels = ["i", "ii", "iii", "iv", "1", "2", "3", "4", "5", "6", "7", "8"]
+        #expect(GoToPage.page(forTyped: "iii", pageCount: 12, labels: labels) == 3)
+        #expect(GoToPage.page(forTyped: " III ", pageCount: 12, labels: labels) == 3)
+        #expect(GoToPage.page(forTyped: "7", pageCount: 12, labels: labels) == 11)
+        // No page is printed 12, so it's the twelfth.
+        #expect(GoToPage.page(forTyped: "12", pageCount: 12, labels: labels) == 12)
+        #expect(GoToPage.page(forTyped: "xv", pageCount: 12, labels: labels) == nil)
+        #expect(GoToPage.page(forTyped: "7", pageCount: 12) == 7)
+    }
+
     @Test func aPageIsWhereItsTextBegins() {
         #expect(GoToPage.fraction(forTyped: "1", pageCount: 100) == 0)
         #expect(GoToPage.fraction(forTyped: "51", pageCount: 100) == 0.5)
@@ -49,6 +61,7 @@ private func fixture(_ name: String) throws -> URL {
         let english = Locale(identifier: "en_US")
         #expect(GoToPage.placeholder(page: 214, pageCount: 1240, locale: english) == "214 of 1,240")
         #expect(GoToPage.placeholder(page: 1, pageCount: 9, locale: english) == "1 of 9")
+        #expect(GoToPage.placeholder(page: 11, label: "7", pageCount: 14, locale: english) == "7 (11 of 14)")
     }
 }
 

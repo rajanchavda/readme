@@ -23,11 +23,11 @@ func bundleDate(_ seconds: Double) -> Date { Date(timeIntervalSince1970: seconds
 
     private func clean() { try? FileManager.default.removeItem(at: folder) }
 
-    private func item(id: String, epub: URL, highlights: [Highlight] = [], marker: Marker? = nil,
+    private func item(id: String, book epub: URL, highlights: [Highlight] = [], marker: Marker? = nil,
                       position: ReaderLocation? = nil) -> BundleItem {
         BundleItem(
             id: id, info: BundledBook(title: "Long", author: "Someone", addedAt: bundleDate(1000), lastReadAt: bundleDate(2000)),
-            epub: epub, highlights: highlights, marker: marker, position: position)
+            book: epub, highlights: highlights, marker: marker, position: position)
     }
 
     /// A zip with just this manifest in it.
@@ -48,22 +48,62 @@ func bundleDate(_ seconds: Double) -> Date { Date(timeIntervalSince1970: seconds
         ]
         let marker = Marker(cfi: "epubcfi(/6/6!/4/2/1:0)", fraction: 0.4, page: 9, chapterTitle: "2", created: bundleDate(30))
         let place = bundlePlace(0.5)
-        let it = item(id: id, epub: epub, highlights: two, marker: marker, position: place)
+        let it = item(id: id, book: epub, highlights: two, marker: marker, position: place)
         try LibraryBundle.write([it], to: url, exportedAt: bundleDate(5000))
 
         let opened = try LibraryBundle.open(url)
         #expect(opened.manifest == BundleManifest(formatVersion: 1, exportedAt: bundleDate(5000), bookIDs: [id]))
         #expect(try opened.contents(of: id) == BundleContents(info: it.info, highlights: two, marker: marker, position: place))
         let out = folder.appendingPathComponent("book.epub")
-        try opened.extractEPUB(of: id, to: out)
+        try opened.extractBook(of: id, to: out)
         #expect(try Data(contentsOf: out) == (try Data(contentsOf: epub)))
+    }
+
+    /// A PDF travels as `book.pdf`, in a version 2 bundle, which Readme 1.8 refuses as newer.
+    @Test func aPDFMakesItVersion2() async throws {
+        defer { clean() }
+        let epub = try exportFixture("long.epub")
+        let pdf = try exportFixture("pdf-text.pdf")
+        let (epubID, pdfID) = (try await BookID.of(epub), try await BookID.of(pdf))
+        try LibraryBundle.write([item(id: epubID, book: epub), item(id: pdfID, book: pdf)], to: url, exportedAt: bundleDate(1))
+        let opened = try LibraryBundle.open(url)
+        #expect(opened.manifest.formatVersion == 2)
+        #expect(opened.format(of: pdfID)?.id == "pdf")
+        #expect(opened.format(of: epubID)?.id == "epub")
+        let archive = try #require(ZipArchive(url))
+        #expect(archive.contains("books/\(pdfID)/book.pdf"))
+        #expect(!archive.contains("books/\(pdfID)/book.epub"))
+        let out = folder.appendingPathComponent("out.pdf")
+        try opened.extractBook(of: pdfID, to: out)
+        #expect(try Data(contentsOf: out) == (try Data(contentsOf: pdf)))
+    }
+
+    /// Review focus 6: an export of EPUBs alone stays version 1, so Readme 1.8 still imports it.
+    @Test func epubsAloneStayVersion1() async throws {
+        defer { clean() }
+        let a = try exportFixture("long.epub")
+        let b = try exportFixture("no-cover.epub")
+        try LibraryBundle.write([item(id: try await BookID.of(a), book: a), item(id: try await BookID.of(b), book: b)],
+                                to: url, exportedAt: bundleDate(1))
+        #expect(try LibraryBundle.open(url).manifest.formatVersion == 1)
+        #expect(BundleManifest.version(for: []) == 1)
+    }
+
+    @Test func aBookOfNoKnownFormatIsNotWritten() async throws {
+        defer { clean() }
+        let junk = folder.appendingPathComponent("junk.bin")
+        try Data("junk".utf8).write(to: junk)
+        #expect(throws: BundleError.unwritable) {
+            try LibraryBundle.write([item(id: String(repeating: "a", count: 64), book: junk)], to: url, exportedAt: bundleDate(1))
+        }
+        #expect(!FileManager.default.fileExists(atPath: url.path))
     }
 
     @Test func noMarkerOrPositionReadsAsNil() async throws {
         defer { clean() }
         let epub = try exportFixture("long.epub")
         let id = try await BookID.of(epub)
-        try LibraryBundle.write([item(id: id, epub: epub)], to: url, exportedAt: bundleDate(1))
+        try LibraryBundle.write([item(id: id, book: epub)], to: url, exportedAt: bundleDate(1))
         let contents = try LibraryBundle.open(url).contents(of: id)
         #expect(contents.marker == nil)
         #expect(contents.position == nil)
@@ -72,7 +112,7 @@ func bundleDate(_ seconds: Double) -> Date { Date(timeIntervalSince1970: seconds
 
     @Test func refusesANewerVersion() throws {
         defer { clean() }
-        try writeManifest(#"{"formatVersion":2,"exportedAt":"2026-01-01T00:00:00Z","bookIDs":[]}"#)
+        try writeManifest(#"{"formatVersion":3,"exportedAt":"2026-01-01T00:00:00Z","bookIDs":[]}"#)
         #expect(throws: BundleError.newerVersion) { try LibraryBundle.open(url) }
     }
 

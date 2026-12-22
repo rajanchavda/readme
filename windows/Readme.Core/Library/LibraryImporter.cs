@@ -85,16 +85,19 @@ public sealed class LibraryImporter(LibraryStore store, BookImporter importer, L
     /// <summary>A book new here: its file through the usual import, then everything the bundle knows about it.</summary>
     async Task<bool> AddAsync(string id, OpenedBundle bundle)
     {
-        var staged = Path.Combine(store.BooksDirectory, $".bundle-{Guid.NewGuid():N}.epub");
+        // Named for its format, as the import goes by the name when the bytes don't say.
+        var staged = Path.Combine(store.BooksDirectory, $".bundle-{Guid.NewGuid():N}.");
         try
         {
             var contents = await Task.Run(() =>
             {
                 try
                 {
+                    var format = bundle.FormatOf(id) ?? throw new BundleException(BundleError.NotABundle);
+                    staged += format.StoredExtension;
                     Directory.CreateDirectory(store.BooksDirectory);
                     var contents = bundle.Contents(id);
-                    bundle.ExtractEpub(id, staged);
+                    bundle.ExtractBook(id, staged);
                     return contents;
                 }
                 catch (Exception error) when (error is BundleException or IOException or UnauthorizedAccessException)

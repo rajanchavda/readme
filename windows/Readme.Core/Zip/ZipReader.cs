@@ -4,7 +4,7 @@ using System.IO.Compression;
 namespace Readme.Core.Zip;
 
 /// <summary>
-/// The entries of a zip file (ZipArchive in EPUBInspector.swift), read through its central directory,
+/// The entries of a zip file (ZipArchive.swift), read through its central directory,
 /// so only the entries asked for are read. Handles stored and deflated entries, which are all an EPUB
 /// has. A zip that needs ZIP64 isn't read, and counts as not being one. Ported rather than using
 /// <see cref="System.IO.Compression.ZipArchive"/>, so the malformed fixtures behave as on Mac.
@@ -88,7 +88,7 @@ public sealed class ZipReader
         if (!_entries.TryGetValue(name, out var entry) || entry.Size > limit || entry.CompressedSize > limit
             || entry.HeaderOffset + 30 + entry.CompressedSize > _length) return null;
         // A .NET array stops just short of 2 GB, where the Mac's Data doesn't; a book that size is
-        // refused here. A bundle's book.epub is streamed out with CopyTo instead.
+        // refused here. A bundle's book file is streamed out with CopyTo instead.
         if (entry.Size > Array.MaxLength || entry.CompressedSize > Array.MaxLength) return null;
         try
         {

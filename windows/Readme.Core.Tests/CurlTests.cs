@@ -366,10 +366,18 @@ sealed class FakeCurl(int playTime = 30) : ICurl<Pic>
         }
     }
 
-    public void Crossfade(Pic from, Pic to, Action completion)
+    public void Hold(Pic picture)
+    {
+        _completion = null;
+        _play++;
+        IsShowing = true;
+        Log.Add($"hold {picture.Spread}");
+    }
+
+    public void Crossfade(Pic from, Pic to, Action completion, bool withSpine = true)
     {
         IsShowing = true;
-        Log.Add($"crossfade {from.Spread}->{to.Spread}");
+        Log.Add($"crossfade {from.Spread}->{to.Spread}{(withSpine ? "" : " without spine")}");
         Play(0, 1, completion);
     }
 
@@ -457,6 +465,35 @@ public sealed class SpreadCacheTests
         Assert.AreEqual(new Pic(8), cache.Image(SpreadSlot.AfterNext));
     });
 
+    /// <summary>
+    /// The pictures are of whole pages at fit, so while a PDF is zoomed there are none, and none taken
+    /// then is on offer back at fit.
+    /// </summary>
+    [TestMethod]
+    public void ZoomedPagesArePicturedOnlyAtFit() => OneThread.Run(async () =>
+    {
+        var visible = new FakeView(10, 5);
+        var cache = new SpreadCache<Pic>(visible, new FakeView(10, 0));
+        await cache.RefreshAsync(visible.CurrentLocation!);
+        await cache.NeighboursReadyAsync();
+        Assert.IsTrue(cache.ImagesBelong(visible.CurrentLocation!));
+
+        visible.Look = visible.Look with { Zoom = 2 };
+        Assert.IsFalse(cache.ImagesBelong(visible.CurrentLocation!));
+        await cache.RefreshAsync(visible.CurrentLocation!);
+        await cache.NeighboursReadyAsync();
+        Assert.AreEqual(0, cache.Count);
+        await cache.CommitAsync(TurnDirection.Forward);
+        await cache.NeighboursReadyAsync();
+        Assert.AreEqual(0, cache.Count);
+
+        visible.Look = visible.Look with { Zoom = 1 };
+        await cache.RefreshAsync(visible.CurrentLocation!);
+        await cache.NeighboursReadyAsync();
+        Assert.AreEqual(new Pic(6), cache.Image(SpreadSlot.Current));
+        Assert.AreEqual(5, cache.Count);
+    });
+
     [TestMethod]
     public void NothingPastTheEnds() => OneThread.Run(async () =>
     {
@@ -494,12 +531,13 @@ public sealed class TurnCoordinatorTests
 {
     sealed record Setup(FakeView Book, SpreadCache<Pic> Cache, FakeCurl Curl, TurnCoordinator<Pic> Turns);
 
-    static async Task<Setup> Ready(int count = 20, int at = 5, bool reduceMotion = false, bool fill = true)
+    static async Task<Setup> Ready(int count = 20, int at = 5, bool reduceMotion = false, bool fill = true,
+        bool instant = false, TimeSpan? patience = null, int snapTime = 5)
     {
-        var book = new FakeView(count, at);
+        var book = new FakeView(count, at, snapTime: snapTime);
         var cache = new SpreadCache<Pic>(book, new FakeView(count, 0));
         var curl = new FakeCurl();
-        var turns = new TurnCoordinator<Pic>(book, cache, curl, () => reduceMotion);
+        var turns = new TurnCoordinator<Pic>(book, cache, curl, () => reduceMotion, patience, isZoomed: () => instant, view: book);
         if (fill)
         {
             await cache.RefreshAsync(book.CurrentLocation!);
@@ -530,6 +568,118 @@ public sealed class TurnCoordinatorTests
         Assert.IsFalse(s.Curl.IsShowing);
         CollectionAssert.AreEqual(new[] { "begin Forward", "play 0->1", "end" }, s.Curl.Log);
         Assert.IsFalse(s.Turns.IsTurning);
+    });
+
+    /// <summary>
+    /// A zoomed page's neighbours aren't in the cache's pictures, which are of whole pages at fit. A press
+    /// holds a picture of the view over it, moves the book, and turns one sheet across the view from that
+    /// picture to one of where it landed, whatever the columns: the spine may well be out of view.
+    /// </summary>
+    [TestMethod]
+    public void AZoomedTurnCurlsOneSheetFromTheViewAsShown() => OneThread.Run(async () =>
+    {
+        var s = await Ready(instant: true);
+        s.Turns.Turn(TurnDirection.Forward);
+        Assert.IsTrue(s.Turns.IsTurning);
+        await Quiet(s);
+        Assert.AreEqual(6, s.Book.Index);
+        Assert.IsFalse(s.Curl.IsShowing);
+        CollectionAssert.AreEqual(new[] { "hold 5", "begin Forward", "play 0->1", "end" }, s.Curl.Log);
+        Assert.AreEqual(new CurlPieces<Pic>.PagePieces(new Pic(5), new Pic(6)), s.Curl.Pieces);
+    });
+
+    [TestMethod]
+    public void AZoomedTurnBackCurlsToo() => OneThread.Run(async () =>
+    {
+        var s = await Ready(instant: true);
+        s.Turns.Turn(TurnDirection.Backward);
+        await Quiet(s);
+        Assert.AreEqual(4, s.Book.Index);
+        CollectionAssert.AreEqual(new[] { "hold 5", "begin Backward", "play 1->0", "end" }, s.Curl.Log);
+        Assert.AreEqual(new CurlPieces<Pic>.PagePieces(new Pic(4), new Pic(5)), s.Curl.Pieces);
+    });
+
+    /// <summary>The crossfade's pictures have the spine in them, wherever it fell, so it adds none.</summary>
+    [TestMethod]
+    public void AZoomedTurnWithLessMotionCrossfades() => OneThread.Run(async () =>
+    {
+        var s = await Ready(reduceMotion: true, instant: true);
+        s.Turns.Turn(TurnDirection.Forward);
+        await Quiet(s);
+        Assert.AreEqual(6, s.Book.Index);
+        CollectionAssert.AreEqual(new[] { "hold 5", "crossfade 5->6 without spine", "play 0->1", "end" }, s.Curl.Log);
+    });
+
+    [TestMethod]
+    public void AZoomedTurnDoesNotWaitForPictures() => OneThread.Run(async () =>
+    {
+        var s = await Ready(fill: false, instant: true, patience: TimeSpan.FromSeconds(3));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        s.Turns.Turn(TurnDirection.Forward);
+        await Quiet(s);
+        Assert.AreEqual(6, s.Book.Index);
+        // Well short of the 3 s patience: the tests run side by side, which slows the fake's moves.
+        Assert.IsTrue(clock.Elapsed < TimeSpan.FromSeconds(2.5), $"took {clock.Elapsed}");
+    });
+
+    /// <summary>
+    /// Fourth review: a zoomed turn whose picture the book moving some other way took off (a resize's
+    /// go-to, say) still ends, so the reader isn't left turning, which would put off keeping the spread's
+    /// picture until the next turn.
+    /// </summary>
+    [TestMethod]
+    public void AZoomedTurnTheBookMovedUnderStillEnds() => OneThread.Run(async () =>
+    {
+        var s = await Ready(instant: true, snapTime: 300);
+        s.Turns.Turn(TurnDirection.Forward);
+        for (var i = 0; i < 200 && s.Book.Index != 6; i++) await Task.Delay(5);
+        Assert.AreEqual(6, s.Book.Index);
+        await Task.Delay(20);
+        await s.Book.MoveTo(9);
+        Assert.IsFalse(s.Curl.IsShowing, "the move took the picture off");
+        await Quiet(s);
+        await Task.Delay(400);
+        Assert.AreEqual(9, s.Book.Index);
+        Assert.IsFalse(s.Turns.IsTurning);
+    });
+
+    /// <summary>Every press counts: one overtaking a zoomed turn takes its curl off and just moves.</summary>
+    [TestMethod]
+    public void ZoomedPressesInQuickSuccessionEachTurn() => OneThread.Run(async () =>
+    {
+        var s = await Ready(instant: true);
+        s.Turns.Turn(TurnDirection.Forward);
+        s.Turns.Turn(TurnDirection.Forward);
+        await Task.Delay(30);
+        s.Turns.Turn(TurnDirection.Forward);
+        await Quiet(s);
+        Assert.AreEqual(8, s.Book.Index);
+        Assert.IsFalse(s.Curl.IsShowing);
+        Assert.IsFalse(s.Turns.IsTurning);
+    });
+
+    [TestMethod]
+    public void AZoomedTurnPastTheEndDoesNothing() => OneThread.Run(async () =>
+    {
+        var s = await Ready(count: 6, at: 5, instant: true);
+        s.Turns.Turn(TurnDirection.Forward);
+        Assert.IsFalse(s.Turns.IsTurning);
+        await Quiet(s);
+        Assert.AreEqual(5, s.Book.Index);
+        Assert.AreEqual(0, s.Curl.Log.Count);
+    });
+
+    /// <summary>A zoomed page pans under the fingers, so a swipe turns nothing.</summary>
+    [TestMethod]
+    public void AZoomedSwipeDoesNotTurn() => OneThread.Run(async () =>
+    {
+        var s = await Ready(instant: true);
+        s.Turns.Follow(new SwipeSignal.Start(TurnDirection.Forward));
+        s.Turns.Follow(new SwipeSignal.Move(600));
+        s.Turns.Follow(new SwipeSignal.Release(0));
+        await Quiet(s);
+        Assert.AreEqual(5, s.Book.Index);
+        Assert.AreEqual(0, s.Curl.Log.Count);
     });
 
     [TestMethod]

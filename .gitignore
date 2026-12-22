@@ -8,3 +8,6 @@ DerivedData/
 
 # Windows release packages (scripts/windows-release.ps1)
 windows/dist/
+
+# Python bytecode (scripts/make_fixtures.py)
+__pycache__/

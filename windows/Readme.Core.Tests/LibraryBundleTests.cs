@@ -87,8 +87,53 @@ public sealed class LibraryBundleTests
         Assert.AreEqual(new BundleManifest { FormatVersion = 1, ExportedAt = Samples.At(5000), BookIds = [id] }, opened.Manifest);
         Assert.AreEqual(new BundleContents(item.Info, two, marker, place), opened.Contents(id));
         var output = folder["book.epub"];
-        opened.ExtractEpub(id, output);
+        opened.ExtractBook(id, output);
         CollectionAssert.AreEqual(File.ReadAllBytes(epub), File.ReadAllBytes(output));
+    }
+
+    /// <summary>A PDF travels as <c>book.pdf</c>, in a version 2 bundle, which Readme 1.8 refuses as newer.</summary>
+    [TestMethod]
+    public async Task APdfMakesItVersion2()
+    {
+        using var folder = new TempFolder();
+        var epub = Fixtures.Of("long.epub");
+        var pdf = Fixtures.Of("pdf-text.pdf");
+        var (epubId, pdfId) = (await BookId.OfAsync(epub), await BookId.OfAsync(pdf));
+        var path = folder["out.readmelibrary"];
+        LibraryBundle.Write([Item(epubId, epub), Item(pdfId, pdf)], path, Samples.At(1));
+        var opened = LibraryBundle.Open(path);
+        Assert.AreEqual(2, opened.Manifest.FormatVersion);
+        Assert.AreEqual("pdf", opened.FormatOf(pdfId)?.Id);
+        Assert.AreEqual("epub", opened.FormatOf(epubId)?.Id);
+        var archive = ZipReader.Open(path)!;
+        Assert.IsTrue(archive.Contains($"books/{pdfId}/book.pdf"));
+        Assert.IsFalse(archive.Contains($"books/{pdfId}/book.epub"));
+        var output = folder["out.pdf"];
+        opened.ExtractBook(pdfId, output);
+        CollectionAssert.AreEqual(File.ReadAllBytes(pdf), File.ReadAllBytes(output));
+    }
+
+    /// <summary>Review focus 6: an export of EPUBs alone stays version 1, so Readme 1.8 still imports it.</summary>
+    [TestMethod]
+    public async Task EpubsAloneStayVersion1()
+    {
+        using var folder = new TempFolder();
+        var (a, b) = (Fixtures.Of("long.epub"), Fixtures.Of("no-cover.epub"));
+        var path = folder["out.readmelibrary"];
+        LibraryBundle.Write([Item(await BookId.OfAsync(a), a), Item(await BookId.OfAsync(b), b)], path, Samples.At(1));
+        Assert.AreEqual(1, LibraryBundle.Open(path).Manifest.FormatVersion);
+        Assert.AreEqual(1, BundleManifest.VersionFor([]));
+    }
+
+    [TestMethod]
+    public void ABookOfNoKnownFormatIsNotWritten()
+    {
+        using var folder = new TempFolder();
+        var junk = folder["junk.bin"];
+        File.WriteAllText(junk, "junk");
+        var path = folder["out.readmelibrary"];
+        Assert.AreEqual(BundleError.Unwritable, ErrorOf(() => LibraryBundle.Write([Item(new string('a', 64), junk)], path, Samples.At(1))));
+        Assert.IsFalse(File.Exists(path));
     }
 
     [TestMethod]
@@ -108,7 +153,7 @@ public sealed class LibraryBundleTests
     public void RefusesANewerVersion()
     {
         using var folder = new TempFolder();
-        WriteManifest(folder["out.readmelibrary"], """{"formatVersion":2,"exportedAt":"2026-01-01T00:00:00Z","bookIDs":[]}""");
+        WriteManifest(folder["out.readmelibrary"], """{"formatVersion":3,"exportedAt":"2026-01-01T00:00:00Z","bookIDs":[]}""");
         Assert.AreEqual(BundleError.NewerVersion, ErrorOf(() => LibraryBundle.Open(folder["out.readmelibrary"])));
     }
 

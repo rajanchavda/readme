@@ -582,7 +582,7 @@ private func fixture(_ name: String) throws -> URL {
     }
 
     @Test func contentSecurityPolicyIsExact() {
-        #expect(BookScheme.contentSecurityPolicy == "default-src 'self' blob: readme-book:; script-src 'self'; connect-src 'self' blob: readme-book:; img-src * blob: data: readme-book:; style-src * blob: 'unsafe-inline'; font-src * blob: data: readme-book:")
+        #expect(BookScheme.contentSecurityPolicy == "default-src 'self' blob: readme-book:; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob: readme-book:; img-src * blob: data: readme-book:; style-src * blob: 'unsafe-inline'; font-src * blob: data: readme-book:")
     }
 
     @Test func schemeStaysInsideItsRoot() {

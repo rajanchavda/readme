@@ -18,6 +18,10 @@
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.*" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The book scheme's range parsing, as Readme.App uses it. -->
+    <Compile Include="..\Readme.Core\Reader\BookRead.cs" Link="BookRead.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- The one copy of the web layer, shared with the Mac app. -->
     <Content Include="..\..\Readme\Web\**\*" Link="Web\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

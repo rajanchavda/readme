@@ -18,6 +18,8 @@ public sealed class ReaderCommandTests
         {
             [ReaderCommand.BiggerText] = "Ctrl++",
             [ReaderCommand.SmallerText] = "Ctrl+-",
+            [ReaderCommand.FitPage] = "Ctrl+0",
+            [ReaderCommand.FitWidth] = "Ctrl+2",
             [ReaderCommand.ToggleToc] = "Ctrl+T",
             [ReaderCommand.ToggleHighlights] = "Ctrl+Shift+H",
             [ReaderCommand.ToggleMarker] = "Ctrl+D",
@@ -154,6 +156,79 @@ public sealed class BookFrameTests
         Assert.AreEqual(2, layout.Columns);
         Assert.AreEqual(18, layout.FontSize);
         Assert.AreEqual(SpreadLayout.ColumnWidth(18, BookFont.EbGaramond, LineWidth.Regular), layout.ColumnWidth);
+    }
+
+    const double Letter = 612.0 / 792.0;
+
+    [TestMethod]
+    public void FixedPagesGoTwoAcrossWhenEachStaysTallEnough()
+    {
+        Assert.AreEqual(2, SpreadLayout.PdfColumns(560, 600, Letter));
+        Assert.AreEqual(1, SpreadLayout.PdfColumns(550, 600, Letter));
+        Assert.AreEqual(2, SpreadLayout.PdfColumns(1400, 800, Letter));
+        Assert.AreEqual(1, SpreadLayout.PdfColumns(700, 1000, Letter));
+        Assert.AreEqual(1, SpreadLayout.PdfColumns(1400, 800, 2));
+        Assert.AreEqual(1, SpreadLayout.PdfColumns(0, 800, Letter));
+    }
+
+    /// <summary>Ctrl+0 goes back to fit page and Ctrl+2 to fit width, as in Acrobat.</summary>
+    [TestMethod]
+    public void ZoomToFitKeys()
+    {
+        Assert.AreEqual(ReaderCommand.FitPage, ReaderCommands.FromKey("0", Modifiers.Ctrl));
+        Assert.AreEqual(ReaderCommand.FitWidth, ReaderCommands.FromKey("2", Modifiers.Ctrl));
+        Assert.IsNull(ReaderCommands.FromKey("0", Modifiers.None));
+        Assert.IsNull(ReaderCommands.FromKey("2", Modifiers.None));
+    }
+
+    /// <summary>Zoomed past fit, or to fit width, fixed pages have the desk's whole reading area to pan in.</summary>
+    [TestMethod]
+    public void ZoomedFixedPagesFillTheDesk()
+    {
+        var fit = new BookFrame(1600, 900, Defaults, false, Letter);
+        var zoomed = new BookFrame(1600, 900, Defaults, false, Letter, fillsDesk: true);
+        Assert.AreEqual(new Box(34, 34, 1532, 832), zoomed.Frame);
+        Assert.AreEqual(fit.Columns, zoomed.Columns);
+        // Flowing text has no zoom, and is laid out as ever.
+        Assert.AreEqual(new BookFrame(1600, 900, Defaults, false), new BookFrame(1600, 900, Defaults, false, fillsDesk: true));
+    }
+
+    [TestMethod]
+    public void ZoomRequestsAsThePageTakesThem()
+    {
+        Assert.AreEqual("in", PageZoom.Request.ZoomIn.Argument);
+        Assert.AreEqual("out", PageZoom.Request.ZoomOut.Argument);
+        Assert.AreEqual("fit-page", PageZoom.Request.FitPage.Argument);
+        Assert.AreEqual("fit-width", PageZoom.Request.FitWidth.Argument);
+        Assert.AreEqual("1.25", PageZoom.Request.Factor(1.25).Argument);
+        Assert.IsFalse(PageZoom.Fit.IsPastFit);
+        Assert.IsTrue(new PageZoom(1.25, true).IsPastFit);
+    }
+
+    [TestMethod]
+    public void FixedPagesFillTheDesksHeight()
+    {
+        var layout = new BookFrame(1600, 900, Defaults, false, Letter);
+        Assert.AreEqual(2, layout.Columns);
+        Assert.AreEqual(832, layout.Frame.Height);
+        Assert.AreEqual(Math.Round(2 * Letter * 832, MidpointRounding.AwayFromZero), layout.Frame.Width);
+        Assert.IsTrue(Math.Abs(layout.Frame.X + layout.Frame.Width / 2 - 800) <= 1);
+    }
+
+    [TestMethod]
+    public void OneFixedPageInATallWindow()
+    {
+        var layout = new BookFrame(1000, 1200, Defaults, false, Letter);
+        Assert.AreEqual(1, layout.Columns);
+        Assert.AreEqual(Math.Round(Letter * 1132, MidpointRounding.AwayFromZero), layout.Frame.Width);
+    }
+
+    [TestMethod]
+    public void FixedPagesFitANarrowWindow()
+    {
+        var layout = new BookFrame(500, 1200, Defaults, false, Letter);
+        Assert.AreEqual(1, layout.Columns);
+        Assert.AreEqual(432, layout.Frame.Width);
     }
 
     [TestMethod]
@@ -505,5 +580,27 @@ public sealed class EdgeClickTests
         click.Drag(50, 300);
         click.Drag(40, 300);
         Assert.IsNull(click.Release(40, 300));
+    }
+}
+
+[TestClass]
+public sealed class ScanNoticeTests
+{
+    [TestMethod]
+    public void ABookWithNoTextIsToldOnce()
+    {
+        var notice = new ScanNotice();
+        Assert.IsTrue(notice.ShouldSay(hasText: false, key: "scan"));
+        Assert.IsFalse(notice.ShouldSay(hasText: false, key: "scan"));
+        Assert.IsTrue(notice.ShouldSay(hasText: false, key: "another scan"));
+    }
+
+    [TestMethod]
+    public void ABookWithTextOrThatDoesNotSayIsNotTold()
+    {
+        var notice = new ScanNotice();
+        Assert.IsFalse(notice.ShouldSay(hasText: true, key: "book"));
+        Assert.IsFalse(notice.ShouldSay(hasText: null, key: "book"));
+        Assert.AreEqual("This PDF is scanned pages, so it has no text to search or highlight.", ScanNotice.Text);
     }
 }

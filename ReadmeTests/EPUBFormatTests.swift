@@ -9,7 +9,7 @@ private func fixture(_ name: String) throws -> URL {
     return root.appendingPathComponent(name)
 }
 
-@Suite struct EPUBInspectorTests {
+@Suite struct EPUBFormatTests {
     @Test(arguments: [
         "drm-bad-xml.epub",   // encryption.xml that does not parse
         "drm-bad-size.epub",  // declares a size it does not inflate to
@@ -20,15 +20,15 @@ private func fixture(_ name: String) throws -> URL {
         "drm-sinf.epub",      // Apple FairPlay
     ])
     func protectedInTheseWays(name: String) throws {
-        #expect(throws: ImportError.copyProtected) { try EPUBInspector.check(fixture(name)) }
+        #expect(throws: ImportError.copyProtected) { try EPUBFormat().inspect(fixture(name)) }
     }
 
     @Test func aCommentThatLooksLikeAnEndRecordIsNotOne() throws {
-        try EPUBInspector.check(fixture("pk-comment.epub"))
+        try EPUBFormat().inspect(fixture("pk-comment.epub"))
     }
 
     @Test func fontObfuscationAndPlainBooksPass() throws {
-        try EPUBInspector.check(fixture("obfuscated.epub"))
-        try EPUBInspector.check(fixture("long.epub"))
+        try EPUBFormat().inspect(fixture("obfuscated.epub"))
+        try EPUBFormat().inspect(fixture("long.epub"))
     }
 }

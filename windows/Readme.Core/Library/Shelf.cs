@@ -174,13 +174,14 @@ public static class ReadingMarks
 /// <summary>What the shelf says, in the Mac app's words (CurrentBookShelf.swift, ShelfDrops.swift).</summary>
 public static class ShelfText
 {
-    /// <summary>"Chapter 1, Loomings · 23 min left", with whichever parts the book has; null if neither.</summary>
+    /// <summary>"Chapter 1, Loomings · 23 min left", with whichever parts the book has; null if neither.
+    /// No minutes left is no reading speed to go by, as in a PDF, so there's no time to give.</summary>
     public static string? ProgressLine(Book book)
     {
         var parts = new[]
         {
             string.IsNullOrEmpty(book.ChapterTitle) ? null : book.ChapterTitle,
-            book.ChapterMinutesLeft is { } minutes ? TimeLeft(minutes) : null,
+            book.ChapterMinutesLeft is > 0 and var minutes ? TimeLeft(minutes) : null,
         }.OfType<string>().ToList();
         return parts.Count == 0 ? null : string.Join(" · ", parts);
     }
@@ -196,7 +197,8 @@ public static class ShelfText
     public static string Message(ImportError error) => error switch
     {
         ImportError.CopyProtected => "This book is copy-protected, so it can't be opened here.",
-        ImportError.NotAnEpub => "This file isn't an EPUB book.",
+        ImportError.NotABook => "This file isn't an EPUB or PDF book.",
+        ImportError.PasswordProtected => "This PDF needs a password, so it can't be opened here.",
         _ => "This book couldn't be read.",
     };
 

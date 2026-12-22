@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
+using Readme.Core.Formats;
 using Readme.Core.Library;
 using Readme.Core.Model;
 using Readme.Core.Reader;
@@ -198,6 +199,9 @@ public sealed partial class ReaderView
         if (_book.IsOpen) await KeepPlaceAsync();
         // Taken off the shelf while the book before it was being put away.
         if (_library.Book(record.Id) == null) return false;
+        // The book before it is put away, its place kept: nothing more is kept for it, as its picture
+        // put off till now would be taken zoomed, with the zoom set back to fit for the new book.
+        BookId = null;
         await ShowLastSpreadAsync(record);
         return await OpenFileAsync(_library.FilePath(record), record, cfi);
     }
@@ -251,7 +255,12 @@ public sealed partial class ReaderView
     {
         HidePlaceholder();
         await LoadedAsync();
-        _layout = new BookFrame(_root.ActualWidth > 0 ? _root.ActualWidth : 1048, _root.ActualHeight > 0 ? _root.ActualHeight : 620, _settings, _isFullscreen);
+        // The book's pages' shape, kept with its picture: the book before it may have had others.
+        _pageAspect = _spreads.PageAspect(record.Id);
+        // Each book opens at fit, where its picture was taken, whatever the book before it was zoomed to.
+        _zoom = PageZoom.Fit;
+        _isFitWidth = false;
+        _layout = FrameFor(_root.ActualWidth > 0 ? _root.ActualWidth : 1048, _root.ActualHeight > 0 ? _root.ActualHeight : 620);
         var wanted = SpreadSignature();
         Log.Write($"last spread wanted: {wanted[..Math.Min(40, wanted.Length)]}");
         if (_spreads.Image(record.Id, wanted) is not { } png) return;
@@ -301,9 +310,17 @@ public sealed partial class ReaderView
         _lastSpreadAttempt = DateTime.UtcNow;
         // Only a settled page, in the look it's kept under.
         if (BookId is not { } id || !_book.IsOpen || _isCovered || IsLayingOut || _book.Control.Opacity < 1) return;
+        // It opens at fit, so a picture of it zoomed would be wrong, and the last one at fit may be of
+        // another page. Back at fit, one is kept again.
+        if (_zoom.IsPastFit)
+        {
+            await Task.Run(() => _spreads.Remove(id));
+            return;
+        }
         var signature = LastSpreadCache.Signature(_layout.Frame.Width, _layout.Frame.Height, Scale, _book.Columns, _book.ColumnWidth, _book.Css);
+        var pageAspect = _pageAspect;
         using var png = await _book.SnapshotAsync();
-        if (png == null || BookId != id) return;
+        if (png == null || BookId != id || _zoom.IsPastFit) return;
         Log.Write($"last spread kept: {signature[..Math.Min(40, signature.Length)]}");
         var bytes = new byte[png.Size];
         using (var reader = new Windows.Storage.Streams.DataReader(png))
@@ -311,7 +328,7 @@ public sealed partial class ReaderView
             await reader.LoadAsync((uint)png.Size);
             reader.ReadBytes(bytes);
         }
-        await Task.Run(() => _spreads.Save(bytes, signature, id));
+        await Task.Run(() => _spreads.Save(bytes, signature, id, pageAspect));
     }
 
     /// <summary>Returns once the place is written, then the picture of its spread.</summary>
@@ -336,13 +353,20 @@ public sealed partial class ReaderView
         _book.Control.Opacity = 0;
         HideNotice();
         ResetTools();
-        _layout = new BookFrame(_root.ActualWidth > 0 ? _root.ActualWidth : 1048, _root.ActualHeight > 0 ? _root.ActualHeight : 620, _settings, _isFullscreen);
+        // The shape kept with the book's last spread, so the book and that picture are laid out as
+        // they'll be once it has opened. The open book has the last word.
+        _pageAspect = record != null ? _spreads.PageAspect(record.Id) : null;
+        _pageLabels = null;
+        // Each book opens at fit.
+        _zoom = PageZoom.Fit;
+        _isFitWidth = false;
+        _layout = FrameFor(_root.ActualWidth > 0 ? _root.ActualWidth : 1048, _root.ActualHeight > 0 ? _root.ActualHeight : 620);
         PlaceViews();
         ApplyColors();
         try
         {
             await _book.InitializeAsync();
-            await _book.ApplyStylesAsync(Css(), _layout.Columns, _layout.ColumnWidth);
+            await _book.ApplyStylesAsync(Css(), _layout.Columns, _layout.ColumnWidth, Theme);
             var bookId = record?.Id ?? await Core.Storage.BookId.OfAsync(file);
             var saved = _library.Positions.Location(bookId);
             var start = cfi ?? saved?.Cfi;
@@ -351,6 +375,26 @@ public sealed partial class ReaderView
             var location = await _book.OpenAsync(file, start);
             if (!Current()) return false;
             BookId = bookId;
+            _capabilities = await _book.CapabilitiesAsync();
+            if (!Current()) return false;
+            // Fixed pages are laid out by their shape, which only the open book knows: as big as the
+            // desk allows, one or two across.
+            var aspect = await _book.PageAspectAsync();
+            if (!Current()) return false;
+            if (aspect != null || _pageAspect != null)
+            {
+                _pageAspect = aspect;
+                if (aspect != null)
+                {
+                    _pageLabels = await _book.PageLabelsAsync();
+                    if (!Current()) return false;
+                }
+                _layout = FrameFor(_root.ActualWidth > 0 ? _root.ActualWidth : 1048, _root.ActualHeight > 0 ? _root.ActualHeight : 620);
+                PlaceViews();
+                ApplyColors();
+                await _book.ApplyStylesAsync(Css(), _layout.Columns, _layout.ColumnWidth, Theme);
+                if (!Current()) return false;
+            }
             await LoadMarksAsync(bookId, Current);
             if (!Current()) return false;
             // The book opens on the page that holds its place, which starts before it. A place it
@@ -387,8 +431,16 @@ public sealed partial class ReaderView
             });
             _book.Control.Focus(FocusState.Programmatic);
             UpdateRibbon(animated: false);
-            MentionMarker();
+            var mentionsMarker = MentionMarker();
             RefreshSpreads();
+            // Asked last, as it reads the first pages' text: a scanned PDF can be read, but not
+            // searched or highlighted, which it says unless the marker's notice is showing.
+            if (!mentionsMarker)
+            {
+                var hasText = await _book.HasTextAsync();
+                if (!Current()) return false;
+                if (ScanNotice.Shared.ShouldSay(hasText, bookId)) ShowNotice(ScanNotice.Text);
+            }
             return true;
         }
         catch (OperationCanceledException)
@@ -490,11 +542,22 @@ public sealed partial class ReaderView
     {
         // An edge click's turn still waiting would land after whatever the command does.
         CancelEdgeTurn();
+        // Nothing the book's format doesn't offer.
+        if (!_capabilities.Allows(command)) return;
         if (PerformTool(command)) return;
         switch (command)
         {
+            case ReaderCommand.BiggerText or ReaderCommand.SmallerText when _capabilities.ZoomsInsteadOfText:
+                Zoom(command == ReaderCommand.BiggerText ? PageZoom.Request.ZoomIn : PageZoom.Request.ZoomOut);
+                break;
             case ReaderCommand.BiggerText or ReaderCommand.SmallerText:
                 Change(_settings with { FontSize = ReaderCommands.FontSizeAfter(command, _settings.FontSize) });
+                break;
+            case ReaderCommand.FitPage:
+                Zoom(PageZoom.Request.FitPage);
+                break;
+            case ReaderCommand.FitWidth:
+                Zoom(PageZoom.Request.FitWidth);
                 break;
             case ReaderCommand.GoToStart:
                 Jump(book => book.GoToStartAsync());
@@ -653,26 +716,144 @@ public sealed partial class ReaderView
         }
     }
 
+    /// <summary>
+    /// For a book of fixed pages (a PDF), its first page's width over its height, which the book is
+    /// sized by (<see cref="BookFrame"/>); null for flowing text, and until the book has said.
+    /// </summary>
+    double? _pageAspect;
+    /// <summary>The open book's printed page labels, which Go to Page goes by first, or null if it has none.</summary>
+    IReadOnlyList<string>? _pageLabels;
+
+    /// <summary>Where the book lies on a desk this big, and how many pages across.</summary>
+    BookFrame FrameFor(double width, double height) => new(width, height, _settings, _isFullscreen, _pageAspect, FillsDesk);
+
+    // MARK: Zoom
+
+    /// <summary>How the open book's pages are zoomed. Only a book of fixed pages zooms; each book opens at fit.</summary>
+    PageZoom _zoom = PageZoom.Fit;
+    /// <summary>Fit width was asked for, and nothing since: the pages fill the desk's width.</summary>
+    bool _isFitWidth;
+    /// <summary>Done once the page has the size <see cref="PlaceViews"/> last gave its view.</summary>
+    Task _resizing = Task.CompletedTask;
+    /// <summary>The zoom under way, so the next waits its turn.</summary>
+    Task _zooming = Task.CompletedTask;
+
+    /// <summary>
+    /// A zoomed book of fixed pages has the whole desk to pan in, rather than its pages' own shape, which
+    /// would leave fit width the same as fit page.
+    /// </summary>
+    bool FillsDesk => _pageAspect != null && (_isFitWidth || _zoom.IsPastFit);
+
+    /// <summary>Past fit, a press turns the view as one sheet, and the wheel pans it rather than turning.</summary>
+    internal bool TurnsAsOneSheet => _zoom.Pans;
+    internal PageZoom ZoomForChecks => _zoom;
+    internal Task ZoomingForChecks => _zooming;
+
+    /// <summary>Zooms the open book, one step after another as the commands come (ReaderWindowController.zoomBook).</summary>
+    void Zoom(PageZoom.Request request)
+    {
+        var earlier = _zooming;
+        _zooming = ZoomAsync(earlier, request, _openGeneration);
+    }
+
+    /// <summary>The largest zoom a step or a pinch goes to, as a multiple of fit page: 400%.</summary>
+    const double MaxZoom = 4;
+
+    /// <summary>
+    /// Past fit the book takes the whole desk, and back at fit its pages' shape again; fit width takes the
+    /// desk first, as it's the desk's width the pages fill.
+    /// </summary>
+    async Task ZoomAsync(Task earlier, PageZoom.Request request, int generation)
+    {
+        try { await earlier; } catch (Exception error) { Debug.WriteLine($"An earlier zoom failed: {error.Message}"); }
+        // Asked of the book open then: another opened since opens at fit.
+        if (generation != _openGeneration) return;
+        var file = _book.File;
+        if (!_book.IsOpen) return;
+        // Zooming in from 400% or more, as fit width can be on pages much taller than wide, leaves the
+        // pages as they are (renderers/fixed.js zoomAttribute), fit width included.
+        _isFitWidth = request == PageZoom.Request.FitWidth
+            || (request == PageZoom.Request.ZoomIn && _isFitWidth && _zoom.Factor >= MaxZoom - 0.01);
+        if (_isFitWidth) await LayOutBookAsync();
+        if (await _book.SetZoomAsync(request) is not { } zoom || _book.File != file || !_book.IsOpen
+            || generation != _openGeneration) return;
+        SetZoom(zoom);
+        if (FrameFor(_root.ActualWidth, _root.ActualHeight) != _layout)
+        {
+            await LayOutBookAsync();
+            // The same zoom in the book's new size, which may pan where it didn't, or not.
+            var again = await _book.SetZoomAsync(_isFitWidth ? PageZoom.Request.FitWidth : PageZoom.Request.Factor(zoom.Factor));
+            if (_book.File != file || !_book.IsOpen || generation != _openGeneration) return;
+            if (again != null) SetZoom(again);
+        }
+        // The curl's pictures, and the one the book next opens over, are of its pages at fit, so they're
+        // let go as it zooms and made again once it's back.
+        RefreshSpreads();
+        RememberSpread();
+    }
+
+    /// <summary>
+    /// The same zoom again in the book's new size, once the zooms asked for are done: a page that panned
+    /// may now fit, or the other way about (ReaderWindowController.zoomAgain).
+    /// </summary>
+    Task ZoomAgainAsync()
+    {
+        if (!_isFitWidth && !_zoom.IsPastFit) return Task.CompletedTask;
+        var generation = _openGeneration;
+        return _zooming = Again(_zooming);
+
+        async Task Again(Task earlier)
+        {
+            try { await earlier; } catch (Exception error) { Debug.WriteLine($"An earlier zoom failed: {error.Message}"); }
+            var file = _book.File;
+            if (generation != _openGeneration || !_book.IsOpen || (!_isFitWidth && !_zoom.IsPastFit)) return;
+            // The page has its new size a moment after the view does.
+            await _resizing;
+            await _book.SettleAsync();
+            var again = await _book.SetZoomAsync(_isFitWidth ? PageZoom.Request.FitWidth : PageZoom.Request.Factor(_zoom.Factor));
+            if (again != null && _book.File == file && _book.IsOpen && generation == _openGeneration) SetZoom(again);
+        }
+    }
+
+    void SetZoom(PageZoom zoom)
+    {
+        _zoom = zoom;
+        ShowOrHideSpine();
+        if (_toolbar.IsAwake) RefreshToolbar();
+    }
+
+    /// <summary>Lays the book out again where <see cref="FrameFor"/> now puts it, and waits for it to settle there.</summary>
+    async Task LayOutBookAsync()
+    {
+        _layout = FrameFor(_root.ActualWidth, _root.ActualHeight);
+        PlaceViews();
+        ApplyColors();
+        await _book.ApplyStylesAsync(Css(), _layout.Columns, _layout.ColumnWidth, Theme);
+        await _book.SettleAsync();
+    }
+
     async Task ApplyLayoutAsync(bool animated, PlaceKeeper.Capture? capture)
     {
-        _layout = new BookFrame(_root.ActualWidth, _root.ActualHeight, _settings, _isFullscreen);
+        _layout = FrameFor(_root.ActualWidth, _root.ActualHeight);
         var css = Css();
         if (!_book.IsOpen)
         {
             PlaceViews();
             ApplyColors();
-            await _book.ApplyStylesAsync(css, _layout.Columns, _layout.ColumnWidth);
+            await _book.ApplyStylesAsync(css, _layout.Columns, _layout.ColumnWidth, Theme);
             return;
         }
-        var restyles = _book.Css != css || _book.Columns != _layout.Columns || _book.ColumnWidth != _layout.ColumnWidth;
+        var restyles = _book.Css != css || _book.Theme != BookWebView.ThemeName(Theme) || _book.Columns != _layout.Columns
+            || _book.ColumnWidth != _layout.ColumnWidth;
         Log.Write($"layout {_layout.Frame} columns {_layout.Columns} restyles={restyles} animated={animated}");
         if (restyles && animated && AnimationsOn) await CoverAsync();
         Log.Write("covered");
         PlaceViews();
-        if (restyles) await _book.ApplyStylesAsync(css, _layout.Columns, _layout.ColumnWidth);
+        if (restyles) await _book.ApplyStylesAsync(css, _layout.Columns, _layout.ColumnWidth, Theme);
         Log.Write("styled");
         // Read after the restyle, so a page turned meanwhile is kept.
         if (_places.Target(capture) is { } cfi && _book.CurrentLocation?.Cfi != cfi) await _book.GoToCfiAsync(cfi);
+        await ZoomAgainAsync();
         if (restyles && _isCovered) await _book.SettleAsync();
         Log.Write("settled");
         ApplyColors();
@@ -720,18 +901,29 @@ public sealed partial class ReaderView
         Put(_cover, frame);
         Put(_placeholder, frame);
         PlaceCurl(frame);
-        if (Math.Abs(_book.Control.Width - frame.Width) > 0.5) _ = ResizedLaterAsync(frame.Width);
+        if (Math.Abs(_book.Control.Width - frame.Width) > 0.5) _resizing = ResizedLaterAsync(frame.Width);
+        else if (Math.Abs(_book.Control.Height - frame.Height) > 0.5) _resizing = Task.Delay(50);
         _book.Control.Width = frame.Width;
         _book.Control.Height = frame.Height;
         var middle = frame.X + frame.Width / 2;
         Put(_spineLeft, new Box(middle - SpineShadow.Reach, frame.Y, SpineShadow.Reach, frame.Height));
         Put(_spineRight, new Box(middle, frame.Y, SpineShadow.Reach, frame.Height));
-        var spineShown = _layout.Columns == 2 && (_book.IsOpen || IsShowingLastSpread) ? Visibility.Visible : Visibility.Collapsed;
-        _spineLeft.Visibility = _spineRight.Visibility = spineShown;
+        ShowOrHideSpine();
         PlaceTools();
         if (_book.CurrentLocation is { } location && _book.IsOpen) PlaceProgress(location);
         else _progress.Width = 0;
     }
+
+    /// <summary>
+    /// A zoomed book's pages pan, and the spine would stay put as they did. Zooming can leave the book's
+    /// frame as it was (a spread that already fills the desk's width), so this follows the zoom as well
+    /// as the layout.
+    /// </summary>
+    void ShowOrHideSpine() =>
+        _spineLeft.Visibility = _spineRight.Visibility =
+            _layout.Columns == 2 && !FillsDesk && (_book.IsOpen || IsShowingLastSpread) ? Visibility.Visible : Visibility.Collapsed;
+
+    internal bool IsSpineShownForChecks => _spineLeft.Visibility == Visibility.Visible;
 
     /// <summary>
     /// foliate caps columns by the width it's given; the bridge is told the new width once the view
@@ -801,7 +993,7 @@ public sealed partial class ReaderView
             _places.BeginLayoutChange(Place);
             _isResizeOwnChange = true;
         }
-        var wanted = new BookFrame(_root.ActualWidth, _root.ActualHeight, _settings, _isFullscreen);
+        var wanted = FrameFor(_root.ActualWidth, _root.ActualHeight);
         if (wanted.Columns != _layout.Columns) Restyle(animated: false, _places.LayoutChangeCapture);
         else
         {

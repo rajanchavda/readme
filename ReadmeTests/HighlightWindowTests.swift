@@ -77,6 +77,61 @@ private func fixture(_ name: String) throws -> URL {
         #expect(book.highlightCFIs.isEmpty)
     }
 
+    /// A PDF highlight whose CFI leads to other words (Task 5.3 of the PDF plan) is found by its own
+    /// words when its page is drawn, and kept there.
+    @Test func aPDFHighlightFoundByItsWordsIsSavedThere() async throws {
+        let folder = try positionsFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = LibraryStore(directory: folder)
+        let url = try fixture("pdf-book.pdf")
+        let bookID = try await BookID.of(url)
+        let cfiOf = """
+            const fxl = document.querySelector('foliate-view').renderer
+            await fxl.rendered
+            const [{ doc, index }] = fxl.getContents()
+            const span = [...doc.querySelectorAll('.textLayer span')].find(s => s.textContent.startsWith(line))
+            const node = doc.createTreeWalker(span, NodeFilter.SHOW_TEXT).nextNode()
+            const range = doc.createRange()
+            range.setStart(node, node.data.indexOf(words))
+            range.setEnd(node, node.data.indexOf(words) + words.length)
+            return document.querySelector('foliate-view').getCFI(index, range)
+            """
+        var wrong: String?
+        var right: String?
+        do {
+            let reader = ReaderWindowController(
+                positions: PositionStore(directory: folder.appendingPathComponent("Positions")), library: library)
+            await reader.open(url, at: nil)
+            await reader.settled()
+            let book = try #require(reader.book)
+            wrong = try await book.call(cfiOf, arguments: ["line": "Line 4", "words": "Line 4"], as: String.self)
+            right = try await book.call(
+                cfiOf, arguments: ["line": "Line 3", "words": "3 of sheet 1. The tide"], as: String.self)
+            reader.window?.close()
+        }
+        let moved = try #require(wrong)
+        await library.highlights.add(
+            Highlight(cfi: moved, text: "3 of sheet 1. The tide", fraction: 0), bookID: bookID)
+
+        let reader = ReaderWindowController(
+            positions: PositionStore(directory: folder.appendingPathComponent("Positions")), library: library)
+        defer { reader.window?.close() }
+        await reader.open(url, at: nil)
+        await reader.settled()
+        var kept: [String] = []
+        for _ in 0..<100 {
+            kept = await library.highlights.highlights(bookID: bookID).map(\.cfi)
+            if kept != [moved] { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        let found = try #require(right)
+        #expect(kept == [found])
+        #expect(reader.book?.highlightCFIs == kept)
+        reader.perform(.toggleHighlights)
+        await waitFor { reader.isShowingHighlights }
+        #expect(reader.highlightsShown.map(\.cfi) == kept)
+    }
+
     @Test func highlightingASelectionKeepsItAndListsIt() async throws {
         let saved = ReaderSettings.store.data(forKey: ReaderSettings.key)
         defer { ReaderSettings.store.set(saved, forKey: ReaderSettings.key) }

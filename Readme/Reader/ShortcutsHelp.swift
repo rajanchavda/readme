@@ -22,6 +22,10 @@ enum ShortcutsHelp {
                 Row(keys: ["←"], description: "Previous page"),
                 row(.biggerText),
                 row(.smallerText),
+                row(.fitPage),
+                row(.fitWidth),
+                // A trackpad's, as a book of fixed pages zooms to wherever the fingers stop.
+                Row(keys: ["Pinch"], description: "Zoom in or out on a page"),
             ]),
             Section(title: "Moving Around", rows: [
                 row(.goToStart),
@@ -61,8 +65,10 @@ enum ShortcutsHelp {
 
     static func description(_ command: ReaderCommand) -> String {
         switch command {
-        case .biggerText: "Bigger text"
-        case .smallerText: "Smaller text"
+        case .biggerText: "Bigger text, or zoom in on a page"
+        case .smallerText: "Smaller text, or zoom out"
+        case .fitPage: "Fit the page to the window"
+        case .fitWidth: "Fit the page to the window's width"
         case .toggleTOC: "Show or hide the contents"
         case .toggleHighlights: "Show or hide your highlights"
         case .toggleMarker: "Mark or unmark this page"

@@ -579,4 +579,62 @@ private struct Started {
             }
         }
     }
+
+    /// Review finding: a jump asked for just as a zoomed turn's picture has covered the page, before
+    /// the book has moved, comes after that turn, so it lands on the page asked for.
+    @Test func aJumpDuringAZoomedTurnLandsWhereItSays() async throws {
+        defer { window.orderOut(nil) }
+        window.orderFrontRegardless()
+        await view.applyStyles(css: "", columns: 1, theme: .paper)
+        _ = try await view.open(fixture("pdf-book.pdf"), at: nil)
+        _ = await view.setZoom(.factor(2))
+        let turns = TurnCoordinator(book: view, cache: cache, curl: curl, reduceMotion: { false }, isZoomed: { true })
+        turns.turn(.forward)
+        let start = ContinuousClock.now
+        while !curl.isShowing, start.duration(to: .now) < .seconds(5) { await Task.yield() }
+        #expect(curl.isShowing)
+        #expect(view.currentLocation?.page == 1)
+        _ = await turns.jump { await self.view.go(toPage: 8) }
+        await turns.landed()
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(view.currentLocation?.page == 8)
+    }
+
+    /// Second review: a zoomed turn still taking its first picture has yet to move the book, and
+    /// `landed` waits for it, so the place kept as the reader quits is where the turn goes.
+    @Test func landedWaitsForAZoomedTurnsMove() async throws {
+        defer { window.orderOut(nil) }
+        window.orderFrontRegardless()
+        await view.applyStyles(css: "", columns: 1, theme: .paper)
+        _ = try await view.open(fixture("pdf-book.pdf"), at: nil)
+        _ = await view.setZoom(.factor(2))
+        let turns = TurnCoordinator(book: view, cache: cache, curl: curl, reduceMotion: { false }, isZoomed: { true })
+        turns.turn(.forward)
+        await turns.landed()
+        #expect(view.currentLocation?.page == 2)
+    }
+
+    /// Fourth review: a zoomed turn whose picture the book moving some other way took off (a resize's
+    /// go-to, say) still finishes, so the reader isn't left turning, which would put off keeping the
+    /// spread's picture until the next turn.
+    @Test func aZoomedTurnTheBookMovedUnderStillFinishes() async throws {
+        defer { window.orderOut(nil) }
+        window.orderFrontRegardless()
+        await view.applyStyles(css: "", columns: 1, theme: .paper)
+        _ = try await view.open(fixture("pdf-book.pdf"), at: nil)
+        _ = await view.setZoom(.factor(2))
+        let turns = TurnCoordinator(book: view, cache: cache, curl: curl, reduceMotion: { false }, isZoomed: { true })
+        turns.turn(.forward)
+        let start = ContinuousClock.now
+        while !curl.isShowing, start.duration(to: .now) < .seconds(5) { await Task.yield() }
+        #expect(curl.isShowing)
+        cache.onUnforeseenMove?()
+        await turns.landed()
+        let settled = ContinuousClock.now
+        while turns.isTurning, settled.duration(to: .now) < .seconds(5) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(!turns.isTurning)
+        #expect(view.currentLocation?.page == 2)
+    }
 }

@@ -1,7 +1,7 @@
 # Readme
 
-A quiet EPUB reader for the Mac, and now for Windows. Books open as a two-page spread that turns
-with a page curl, set in a proper book typeface, with highlights, a page marker and search.
+A quiet EPUB and PDF reader for the Mac, and now for Windows. Books open as a two-page spread that
+turns with a page curl, set in a proper book typeface, with highlights, a page marker and search.
 
 ![Reading in Readme with page curl](docs/screenshots/reading-page-turn.png)
 
@@ -11,7 +11,7 @@ with a page curl, set in a proper book typeface, with highlights, a page marker 
 
 ## Features
 
-- **Library shelf.** Drag EPUB files onto the shelf, or onto Readme's icon in the Dock. Books
+- **Library shelf.** Drag EPUB and PDF files onto the shelf, or onto Readme's icon in the Dock. Books
   without a cover get one drawn for them. Readme keeps its own copy of each book.
   Search the shelf by title or author from the magnifier in its corner, or with ⌘F.
 - **Book-like pages.** Two pages side by side, turned with a page curl from the keyboard or a
@@ -23,6 +23,11 @@ with a page curl, set in a proper book typeface, with highlights, a page marker 
 - **Page marker.** Mark a page with a ribbon and jump back to it later.
 - **Search.** Find any word or phrase in the book, and go straight to a result.
 - **Contents and Go to Page.** Jump to a chapter or a page number.
+- **PDFs too.** A PDF's pages turn in spreads like a book's, with its own contents, page numbers
+  ("iii", "12") and links. Zoom in with ⌘+ and pan around the page, or fit it to the width with
+  ⌘2. Select, highlight and search its text as in an EPUB; a scanned PDF with no text says so.
+  Night and Sepia tint the page. Readme stays an extra choice in **Open With**, never taking PDFs
+  over from Preview. Forms show as filled in but can't be typed into.
 - **Picks up where you left off.** Your place in every book is remembered.
 - **Export and import.** Take your books, with their highlights, page marker and place, to another
   Mac in one `.readmelibrary` file. Importing never replaces a book you already have.
@@ -35,7 +40,7 @@ with a page curl, set in a proper book typeface, with highlights, a page marker 
   while it updates: it upgrades with Homebrew if that's how you installed Readme, and otherwise
   downloads the release from GitHub and checks its SHA-256 before replacing the app.
 
-Books with copy protection (DRM) can't be opened.
+Books with copy protection (DRM) can't be opened, and nor can PDFs that need a password to open.
 
 ## Requirements
 
@@ -91,7 +96,7 @@ Ctrl in place of ⌘, and its library moves between a PC and a Mac in one `.read
 Download `Readme-Setup-<version>-x64.exe` (or `-arm64.exe` for an ARM PC) from the
 [latest release](https://github.com/rajanchavda/readme/releases/latest) and open it. It installs
 for you alone, with no administrator password, and adds Readme to the Start menu and to **Open
-with** for EPUBs. It isn't signed with a paid certificate yet, so Windows says **"Windows protected
+with** for EPUBs and PDFs. It isn't signed with a paid certificate yet, so Windows says **"Windows protected
 your PC"** the first time: click **More info**, then **Run anyway**. The full steps, updating and
 uninstalling are in [docs/install-windows.md](docs/install-windows.md). Installed this way, it
 updates itself like the Mac app: **Check for Updates…** is in the **…** menu at the top right of
@@ -114,7 +119,9 @@ Press **?** (or **⌘/**) while reading to see these in the app.
 |---|---|
 | → or Space | Next page |
 | ← | Previous page |
-| ⌘+ / ⌘− | Bigger / smaller text |
+| ⌘+ / ⌘− | Bigger / smaller text, or zoom in / out on a PDF |
+| ⌘0 | Fit the page to the window (PDF) |
+| ⌘2 | Fit the page to the window's width (PDF) |
 | ⌘↑ or Home | Go to the start |
 | ⌘↓ or End | Go to the end |
 | ⌘G | Go to a page number |

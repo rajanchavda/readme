@@ -28,7 +28,7 @@ public readonly record struct KeyShortcut(string Key, Modifiers Modifiers)
 /// <summary>What the reader can ask of the window besides turning pages (ReaderCommand.swift).</summary>
 public enum ReaderCommand
 {
-    BiggerText, SmallerText, ToggleToc, ToggleHighlights, ToggleMarker, ToggleFullscreen, ShowLibrary,
+    BiggerText, SmallerText, FitPage, FitWidth, ToggleToc, ToggleHighlights, ToggleMarker, ToggleFullscreen, ShowLibrary,
     GoToStart, GoToEnd, GoToPage, GoToMarker, Find, ShowShortcuts,
 }
 
@@ -48,6 +48,9 @@ public static class ReaderCommands
     {
         ReaderCommand.BiggerText => new("+", Modifiers.Ctrl),
         ReaderCommand.SmallerText => new("-", Modifiers.Ctrl),
+        // As in Acrobat: Ctrl+0 fits the page, Ctrl+2 its width.
+        ReaderCommand.FitPage => new("0", Modifiers.Ctrl),
+        ReaderCommand.FitWidth => new("2", Modifiers.Ctrl),
         ReaderCommand.ToggleToc => new("t", Modifiers.Ctrl),
         ReaderCommand.ToggleHighlights => new("h", Modifiers.Ctrl | Modifiers.Shift),
         ReaderCommand.ToggleMarker => new("d", Modifiers.Ctrl),
@@ -66,6 +69,8 @@ public static class ReaderCommands
     {
         ReaderCommand.BiggerText => "Bigger Text",
         ReaderCommand.SmallerText => "Smaller Text",
+        ReaderCommand.FitPage => "Fit Page",
+        ReaderCommand.FitWidth => "Fit Width",
         ReaderCommand.ToggleToc => "Contents",
         ReaderCommand.ToggleHighlights => "Highlights",
         ReaderCommand.ToggleMarker => "Mark This Page",
@@ -79,6 +84,18 @@ public static class ReaderCommands
         ReaderCommand.ShowShortcuts => "Keyboard Shortcuts",
         _ => throw new ArgumentOutOfRangeException(nameof(command)),
     };
+
+    /// <summary>
+    /// The title for a book with <paramref name="capabilities"/>: a book of fixed pages zooms where
+    /// flowing text would change size, so the text size commands are named for that.
+    /// </summary>
+    public static string Title(this ReaderCommand command, Formats.BookCapabilities capabilities) =>
+        !capabilities.ZoomsInsteadOfText ? command.Title() : command switch
+        {
+            ReaderCommand.BiggerText => "Zoom In",
+            ReaderCommand.SmallerText => "Zoom Out",
+            _ => command.Title(),
+        };
 
     /// <summary>
     /// The command a key press asks for, if any: a shortcut, or one of the plain keys that stand in for

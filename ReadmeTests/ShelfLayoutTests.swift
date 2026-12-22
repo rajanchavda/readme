@@ -50,6 +50,9 @@ import Testing
         #expect(CurrentBookShelf.progressLine(for: book(chapter: nil, minutes: 4.2)) == "5 min left")
         #expect(CurrentBookShelf.progressLine(for: book(chapter: nil, minutes: nil)) == nil)
         #expect(CurrentBookShelf.progressLine(for: book(chapter: "", minutes: nil)) == nil)
+        // A PDF has no reading speed to go by, and says so with no time left.
+        #expect(CurrentBookShelf.progressLine(for: book(chapter: "Tides", minutes: 0)) == "Tides")
+        #expect(CurrentBookShelf.progressLine(for: book(chapter: nil, minutes: 0)) == nil)
     }
 
     @Test func longTimesAreInHours() {
@@ -59,9 +62,10 @@ import Testing
     }
 
     @Test func oneMessagePerKindOfFailure() {
-        let lines = ShelfDrops.messages(for: [.notAnEPUB, .copyProtected, .notAnEPUB, .notAnEPUB])
-        #expect(lines == ["This file isn't an EPUB book.", "This book is copy-protected, so it can't be opened here."])
+        let lines = ShelfDrops.messages(for: [.notABook, .copyProtected, .notABook, .notABook])
+        #expect(lines == ["This file isn't an EPUB or PDF book.", "This book is copy-protected, so it can't be opened here."])
         #expect(ShelfDrops.message(for: .unreadable) == "This book couldn't be read.")
+        #expect(ShelfDrops.message(for: .passwordProtected) == "This PDF needs a password, so it can't be opened here.")
     }
 }
 
@@ -82,17 +86,17 @@ private func someBook(_ n: Int = 0) -> Book {
     private let file = URL(fileURLWithPath: "/tmp/a.epub")
 
     @Test func failureKindsMergeAcrossDrops() async {
-        let first = drops { _ in [.failure(.notAnEPUB), .failure(.notAnEPUB)] }
+        let first = drops { _ in [.failure(.notABook), .failure(.notABook)] }
         await first.add([file, file])
-        #expect(first.lines == ["This file isn't an EPUB book."])
+        #expect(first.lines == ["This file isn't an EPUB or PDF book."])
 
         var next: [Result<Book, ImportError>] = []
         let merged = ShelfDrops(importAll: { _ in next })
-        next = [.failure(.notAnEPUB)]
+        next = [.failure(.notABook)]
         await merged.add([file])
-        next = [.failure(.copyProtected), .failure(.notAnEPUB)]
+        next = [.failure(.copyProtected), .failure(.notABook)]
         await merged.add([file, file])
-        #expect(merged.notice == [.notAnEPUB, .copyProtected])
+        #expect(merged.notice == [.notABook, .copyProtected])
     }
 
     @Test func aBookAlreadyThereIsNotAnError() async {
@@ -275,8 +279,8 @@ private func someBook(_ n: Int = 0) -> Book {
         try Data("hello".utf8).write(to: junk)
         let results = await importer(store).importAll([junk])
         #expect(results.count == 1)
-        if case .failure(let error) = results[0] { #expect(error == .notAnEPUB) } else { Issue.record("expected a failure") }
-        let view = LibraryView(library: store, importer: importer(store), onOpen: { _ in }, previewing: [.copyProtected, .notAnEPUB])
+        if case .failure(let error) = results[0] { #expect(error == .notABook) } else { Issue.record("expected a failure") }
+        let view = LibraryView(library: store, importer: importer(store), onOpen: { _ in }, previewing: [.copyProtected, .notABook])
         let rep = try #require(snapshot(view, size: size))
         try rep.representation(using: .png, properties: [:])!.write(to: dir.appendingPathComponent("failure.png"))
     }

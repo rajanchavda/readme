@@ -31,6 +31,9 @@ import Testing
         #expect(SearchResults.detail(match(page: 142, chapter: "The Letter")) == "142 · The Letter")
         #expect(SearchResults.detail(match(page: 142, chapter: nil)) == "142")
         #expect(SearchResults.detail(match(page: 142, chapter: "  ")) == "142")
+        var printed = match(page: 142, chapter: "The Letter")
+        printed.pageLabel = "xii"
+        #expect(SearchResults.detail(printed) == "xii · The Letter")
     }
 
     @Test func theLimitIsFiveHundred() {

@@ -19,6 +19,9 @@ struct ReaderLocation: Codable, Sendable, Equatable {
     /// Whether the visible spread holds the book's reading marker. Places saved before there were
     /// markers have none, and read as unmarked.
     var isMarked: Bool = false
+    /// The page's printed label, such as "iii", where the book's pages have their own (a PDF's).
+    /// Nil for flowing text, and for a page whose label is just its number.
+    var pageLabel: String? = nil
 }
 
 extension ReaderLocation {
@@ -33,6 +36,7 @@ extension ReaderLocation {
         page = try values.decode(Int.self, forKey: .page)
         pageCount = try values.decode(Int.self, forKey: .pageCount)
         isMarked = try values.decodeIfPresent(Bool.self, forKey: .isMarked) ?? false
+        pageLabel = try values.decodeIfPresent(String.self, forKey: .pageLabel)
     }
 }
 

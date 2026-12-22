@@ -46,6 +46,7 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
             else if (mode == "bundles") await BundlesAsync(rest[1]);
             else if (mode == "instance") await InstanceAsync(rest[1]);
             else if (mode == "curl") await CurlAsync(rest[1]);
+            else if (mode == "pdf") await PdfAsync(rest[1]);
             else if (mode == "finishing") await FinishingAsync(rest[1]);
             else if (mode == "collections") await CollectionsAsync(rest[1]);
             else if (mode == "edges") await EdgesAsync(rest[1]);
@@ -760,7 +761,7 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
         var newer = Path.Combine(outDir, "newer.readmelibrary");
         using (var writer = new Core.Zip.ZipWriter(newer))
         {
-            writer.Add("manifest.json", """{"formatVersion":2,"exportedAt":"2026-01-01T00:00:00Z","bookIDs":[]}"""u8);
+            writer.Add("manifest.json", """{"formatVersion":3,"exportedAt":"2026-01-01T00:00:00Z","bookIDs":[]}"""u8);
             writer.Finish();
         }
         await Task.Delay(4500);
@@ -1109,6 +1110,148 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
         long privateBytes;
         using (var me = System.Diagnostics.Process.GetCurrentProcess()) privateBytes = me.PrivateMemorySize64;
         Record("memoryMb", privateBytes / (1 << 20));
+    }
+
+    /// <summary>
+    /// <c>--checks &lt;dir&gt; pdf &lt;fixtures&gt;</c> (Phase 6.2 of the PDF plan): imports the PDF set, refusing
+    /// the locked and broken ones, then reads <c>pdf-book.pdf</c> as the Mac's PDFReadingTests,
+    /// PDFWindowTests and PDFTextTests do: spreads with page 1 alone, the ends, Go to Page by its
+    /// printed label, zoom and fit, Night, search with a match's glow; the scan's notice; a rotated
+    /// page upright with its words over it; a form with nothing to type into.
+    /// </summary>
+    async Task PdfAsync(string fixtures)
+    {
+        string Fixture(string name) => Path.Combine(fixtures, name);
+        var files = new[]
+        {
+            "pdf-book.pdf", "pdf-scan.pdf", "pdf-scan-ocr.pdf", "pdf-rotated.pdf", "pdf-forms.pdf", "pdf-mixed-sizes.pdf",
+            "pdf-lost-page.pdf", "pdf-password.pdf", "pdf-password-aes.pdf", "pdf-adept.pdf", "pdf-garbage.pdf",
+            "pdf-truncated.pdf", "pdf-renamed-text.pdf",
+        };
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var results = await app.Shelf.AddAsync(files.Select(Fixture).ToList());
+        // Expected: the first seven are books; then PasswordProtected ×2, CopyProtected, Unreadable ×2, NotABook.
+        Record("import", new
+        {
+            seconds = Math.Round(clock.Elapsed.TotalSeconds, 1),
+            books = results.Select(r => new { file = Path.GetFileName(r.Path), r.Book?.Title, r.Book?.HasCover, error = r.Error?.ToString() }),
+        });
+        Book ById(string file) => library.Books.First(b => b.Id == results.First(r => Path.GetFileName(r.Path) == file).Book!.Id);
+        object? At() => reader.Location is { } l ? new { l.Page, l.PageLabel, l.PageCount, l.IsAtStart, l.IsAtEnd, l.ChapterTitle } : null;
+        Task<JsonElement> Page(string body) => reader.Book.EvaluateAsync($$"""
+            (async () => {
+                const fxl = document.querySelector('foliate-view').renderer
+                await fxl.rendered
+                const contents = fxl.getContents()
+                {{body}}
+            })()
+            """);
+
+        // Reading: page 1 alone, then pairs; the ends; Go to Page by label.
+        Record("openedBook", await app.OpenAsync(ById("pdf-book.pdf")));
+        await Task.Delay(1000);
+        Record("bookAtOpen", new { at = At(), capabilities = await reader.Book.CapabilitiesAsync(), aspect = await reader.Book.PageAspectAsync() });
+        await Shot("p1-open");
+        for (var i = 0; i < 3; i++) await Key("ArrowRight", delay: 700);
+        // Expected: page 6 ("2"), showing sheets 6 and 7.
+        Record("afterThreeTurns", new { at = At(), sheets = (await Page("return contents.map(({ doc }) => doc.querySelector('.textLayer')?.textContent.match(/Sheet (\\d+),/)?.[1])")).ToString() });
+        await Shot("p2-turned");
+        await Key("End", ctrl: true, delay: 1200);
+        Record("afterCtrlEnd", At());
+        await Key("Home", ctrl: true, delay: 1200);
+        Record("afterCtrlHome", At());
+        await Key("g", ctrl: true, delay: 500);
+        var placeholder = reader.PageField.Placeholder;
+        var went = reader.PageField.Enter("iii");
+        await Task.Delay(1500);
+        // Expected: page 3, labelled "iii", in the spread of sheets 2 and 3.
+        Record("goToLabel", new { placeholder, went, at = At() });
+
+        // Zoom: Ctrl+= twice, Ctrl+0 back to fit page, Ctrl+2 fit width, Ctrl+0 again.
+        // Expected: no spine and no pictures past fit, and both again at fit page.
+        var zooms = new List<object>();
+        async Task Zoom(string key)
+        {
+            await Key(key, ctrl: true, delay: 1000);
+            await reader.ZoomingForChecks;
+            zooms.Add(new { key, reader.ZoomForChecks.Factor, reader.ZoomForChecks.Pans, reader.TurnsAsOneSheet,
+                spine = reader.IsSpineShownForChecks, pictures = reader.SpreadsForChecks.Count });
+        }
+        await Zoom("=");
+        await Zoom("=");
+        await Shot("p3-zoomed");
+        var zoomedPlace = reader.Location?.Page;
+        await Key("ArrowRight", delay: 1000);
+        var zoomedTurn = reader.Location?.Page;
+        await Zoom("0");
+        await Zoom("2");
+        await Shot("p4-fit-width");
+        await Zoom("0");
+        Record("zoom", new { zooms, zoomedPlace, zoomedTurn });
+
+        // Night filters the page alone.
+        reader.Change(reader.Settings with { Theme = ThemeChoice.Night });
+        await Task.Delay(1500);
+        Record("night", (await Page("""
+            const [{ doc, overlayer }] = contents
+            const frame = doc.defaultView.frameElement
+            return { page: getComputedStyle(frame).filter, highlights: overlayer ? getComputedStyle(overlayer.element).filter : 'none' }
+            """)).ToString());
+        await Shot("p5-night");
+        reader.Change(reader.Settings with { Theme = ThemeChoice.Auto });
+        await Task.Delay(1000);
+
+        // Search: "tide" is on every line of every sheet. Expected: 48 matches, and the picked one glows.
+        await Key("f", ctrl: true, delay: 500);
+        reader.Search.Type("tide");
+        await Task.Delay(600);
+        await reader.SearchedAsync();
+        await Task.Delay(300);
+        var found = reader.SearchOutcome?.Matches.Count;
+        reader.Search.Pick(Math.Min(26, (found ?? 1) - 1));
+        await Task.Delay(1500);
+        Record("search", new { found, rows = reader.Search.RowCount, at = At(), flashing = (await reader.Book.EvaluateAsync("readmeBridge.flashing()")).ToString() });
+        await Shot("p6-search");
+
+        // A scan says once that it has no text; its OCR'd copy says nothing.
+        await app.OpenAsync(ById("pdf-scan.pdf"));
+        await Task.Delay(1500);
+        var scanNotice = reader.NoticeText;
+        await Shot("p7-scan");
+        await app.OpenAsync(ById("pdf-scan-ocr.pdf"));
+        await Task.Delay(1500);
+        Record("scans", new { scanNotice, expected = ScanNotice.Text, ocrNotice = reader.NoticeText, ocrHasText = await reader.Book.HasTextAsync() });
+
+        // Rotated: landscape on screen, its words across it. Expected: both aspects 1.29, line wide.
+        await app.OpenAsync(ById("pdf-rotated.pdf"));
+        await Task.Delay(1500);
+        Record("rotated", new
+        {
+            aspect = await reader.Book.PageAspectAsync(),
+            layer = (await Page("""
+                const [{ doc }] = contents
+                const layer = doc.querySelector('.textLayer').getBoundingClientRect()
+                const span = [...doc.querySelectorAll('.textLayer span')].find(span => span.textContent.startsWith('The tide')).getBoundingClientRect()
+                return { layerAspect: layer.width / layer.height, lineWidth: span.width, lineHeight: span.height }
+                """)).ToString(),
+        });
+        await Shot("p8-rotated");
+
+        // A form: drawn filled in, nothing to type into. Expected: inputs 0.
+        await app.OpenAsync(ById("pdf-forms.pdf"));
+        await Task.Delay(1500);
+        Record("forms", (await Page("""
+            const [{ doc }] = contents
+            return { inputs: doc.querySelectorAll('input, textarea, select, [contenteditable]').length }
+            """)).ToString());
+        await Shot("p9-forms");
+
+        // A lost last page says so. Expected: page 4 of 4, at the end, error true.
+        await app.OpenAsync(ById("pdf-lost-page.pdf"));
+        await Task.Delay(1000);
+        await Key("End", ctrl: true, delay: 1500);
+        Record("lostPage", new { at = At(), error = (await Page("return contents.some(({ doc }) => !!doc.querySelector('.readme-page-error'))")).ToString() });
+        await Shot("p10-lost-page");
     }
 
     /// <summary>A held key's repeat, as the keyboard sends it while the key stays down.</summary>
@@ -1476,6 +1619,7 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
             "ArrowRight" => ("ArrowRight", 39), "ArrowLeft" => ("ArrowLeft", 37), " " => ("Space", 32),
             "Home" => ("Home", 36), "End" => ("End", 35), "F11" => ("F11", 122), "Escape" => ("Escape", 27),
             "=" => ("Equal", 187), "-" => ("Minus", 189), "/" or "?" => ("Slash", 191),
+            { Length: 1 } digit when char.IsAsciiDigit(digit[0]) => ("Digit" + digit, digit[0]),
             { Length: 1 } letter when char.IsAsciiLetter(letter[0]) => ("Key" + letter.ToUpperInvariant(), char.ToLowerInvariant(letter[0]) - 'a' + 65),
             _ => throw new ArgumentException(key),
         };

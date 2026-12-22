@@ -29,7 +29,7 @@ struct CurrentBookShelf: View {
                     Text("Drop a book here")
                         .font(ShelfStyle.title(34))
                         .foregroundStyle(ShelfStyle.text)
-                    Text("Any EPUB file will do.")
+                    Text("Any EPUB or PDF will do.")
                         .font(ShelfStyle.body(17, italic: true))
                         .foregroundStyle(ShelfStyle.soft)
                 }
@@ -70,8 +70,10 @@ struct CurrentBookShelf: View {
     }
 
     /// "Chapter 1, Loomings · 23 min left", with whichever of the two parts the book has. Nil if neither.
+    /// No minutes left is no reading speed to go by, as in a PDF, so there's no time to give.
     nonisolated static func progressLine(for book: Book) -> String? {
-        let parts = [book.chapterTitle.flatMap { $0.isEmpty ? nil : $0 }, book.chapterMinutesLeft.map(timeLeft)]
+        let minutes = book.chapterMinutesLeft.flatMap { $0 > 0 ? $0 : nil }
+        let parts = [book.chapterTitle.flatMap { $0.isEmpty ? nil : $0 }, minutes.map(timeLeft)]
         let line = parts.compactMap { $0 }.joined(separator: " · ")
         return line.isEmpty ? nil : line
     }

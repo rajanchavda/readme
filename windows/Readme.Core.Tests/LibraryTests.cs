@@ -101,6 +101,9 @@ public sealed class ShelfTextTests
         Assert.AreEqual("5 min left", ShelfText.ProgressLine(Reading(null, 4.2)));
         Assert.IsNull(ShelfText.ProgressLine(Reading(null, null)));
         Assert.IsNull(ShelfText.ProgressLine(Reading("", null)));
+        // A PDF has no reading speed to go by, and says so with no time left.
+        Assert.AreEqual("Tides", ShelfText.ProgressLine(Reading("Tides", 0)));
+        Assert.IsNull(ShelfText.ProgressLine(Reading(null, 0)));
     }
 
     [TestMethod]
@@ -115,9 +118,10 @@ public sealed class ShelfTextTests
     public void ImportMessages()
     {
         CollectionAssert.AreEqual(
-            new[] { "This file isn't an EPUB book.", "This book is copy-protected, so it can't be opened here." },
-            ShelfText.Messages([ImportError.NotAnEpub, ImportError.CopyProtected, ImportError.NotAnEpub]).ToArray());
+            new[] { "This file isn't an EPUB or PDF book.", "This book is copy-protected, so it can't be opened here." },
+            ShelfText.Messages([ImportError.NotABook, ImportError.CopyProtected, ImportError.NotABook]).ToArray());
         Assert.AreEqual("This book couldn't be read.", ShelfText.Message(ImportError.Unreadable));
+        Assert.AreEqual("This PDF needs a password, so it can't be opened here.", ShelfText.Message(ImportError.PasswordProtected));
         Assert.AreEqual("Adding a book…", ShelfText.Adding(1));
         Assert.AreEqual("Adding 3 books…", ShelfText.Adding(3));
         Assert.AreEqual("No books match “dune”", ShelfText.NoMatch("  dune "));
@@ -327,8 +331,8 @@ public sealed class BookImporterTests
     [TestMethod]
     [DataRow("drm.epub", ImportError.CopyProtected)]
     [DataRow("drm-lcp.epub", ImportError.CopyProtected)]
-    [DataRow("not-an-epub.epub", ImportError.NotAnEpub)]
-    [DataRow("plain-zip.epub", ImportError.NotAnEpub)]
+    [DataRow("not-an-epub.epub", ImportError.NotABook)]
+    [DataRow("plain-zip.epub", ImportError.NotABook)]
     [DataRow("no-such-file.epub", ImportError.Unreadable)]
     public async Task RefusedBeforeAnythingIsCopied(string name, ImportError expected)
     {
@@ -390,6 +394,21 @@ public sealed class LastSpreadCacheTests
         Assert.IsNull(cache.Image("other", look));
         cache.Remove("book");
         Assert.IsNull(cache.Image("book", look));
+    }
+
+    [TestMethod]
+    public void AFixedPageBooksShapeIsKeptWithItsSpread()
+    {
+        using var folder = new TempFolder();
+        var cache = new LastSpreadCache(folder.Path);
+        var look = LastSpreadCache.Signature(980, 552, 1.25, 2, null, "css");
+        cache.Save([1], look, "pdf", 0.7727272727272727);
+        cache.Save([2], look, "epub");
+        Assert.AreEqual(0.7727272727272727, cache.PageAspect("pdf"));
+        CollectionAssert.AreEqual(new byte[] { 1 }, cache.Image("pdf", look));
+        Assert.IsNull(cache.PageAspect("epub"));
+        CollectionAssert.AreEqual(new byte[] { 2 }, cache.Image("epub", look));
+        Assert.IsNull(cache.PageAspect("other"));
     }
 
     [TestMethod]

@@ -381,7 +381,95 @@ sealed class Checks(BookHost host, Microsoft.Web.WebView2.Core.CoreWebView2Envir
             return rows;
         });
 
+        // PDF plan, Phase 0: PDF.js inside WebView2, run by the same harness as PDFSpikeTests.swift.
+        await Step("12 PDF.js in the reader", async () =>
+        {
+            var rows = new List<object?>();
+            rows.Add(await RenderPdf(host, "spike-text.pdf", wrapWorker: false));
+            foreach (var name in new[] { "spike-text.pdf", "spike-cjk.pdf", "spike-jpx.pdf" })
+                rows.Add(await RenderPdf(host, name, wrapWorker: true));
+            return rows;
+        });
+        // A hidden page gets no animation frames; foliate's pdf.js has to draw without them.
+        await Step("13 PDF.js in a hidden view", async () =>
+        {
+            var (hidden, controller) = await BookHost.CreateHiddenAsync(hwnd, environment, WebRoot, 1400, 860);
+            try
+            {
+                var report = await RenderPdf(hidden, "spike-text.pdf", wrapWorker: false);
+                return new { documentHidden = await hidden.CallAsync("document.hidden"), report };
+            }
+            finally { controller.Close(); }
+        });
+        // Budgets for Phase 4: set README_MEASURE to a folder made by make_fixtures.py --measure.
+        if (Environment.GetEnvironmentVariable("README_MEASURE") is { Length: > 0 } measure)
+        await Step("14 PDF budgets", async () =>
+        {
+            var rows = new List<object?>();
+            foreach (var name in new[] { "text-300.pdf", "scan-100mb.pdf" })
+            {
+                await host.LoadReaderAsync();
+                var before = await RendererMemory();
+                var report = await RenderPdf(host, Path.Combine(measure, name), wrapWorker: false, reload: false);
+                var afterFirst = await RendererMemory();
+                var more = await host.CallAsync("""
+                    (async () => {
+                        const { book, frame } = globalThis.spikeBook
+                        const started = performance.now()
+                        for (let i = 1; i < Math.min(10, book.sections.length); i++) {
+                            const { src, onZoom } = await book.sections[i].load()
+                            await new Promise(resolve => { frame.onload = resolve; frame.src = src })
+                            await onZoom({ doc: frame.contentDocument, scale: 1 })
+                        }
+                        return { ms: performance.now() - started, dpr: devicePixelRatio }
+                    })()
+                    """, TimeSpan.FromSeconds(120));
+                rows.Add(new { name, before, afterFirst, afterTen = await RendererMemory(), more, report });
+            }
+            return rows;
+        });
+
         Record("done", true);
+    }
+
+    /// Serves a PDF (a fixture name, or a full path) and runs ReadmeTests/Fixtures/pdf-spike-harness.js
+    /// on it. Saves page 1 as pdf-<name>.png.
+    async Task<JsonElement> RenderPdf(BookHost view, string name, bool wrapWorker, bool reload = true)
+    {
+        if (reload) await view.LoadReaderAsync();
+        var file = Path.IsPathRooted(name) ? name : Path.Combine(Fixtures, name);
+        var url = view.Serve(new FileInfo(file));
+        var harness = await File.ReadAllTextAsync(Path.Combine(Fixtures, "pdf-spike-harness.js"));
+        var report = await view.CallAsync(
+            $"(async (url, wrapWorker, wantPNG) => {{\n{harness}\n}})({BookHost.Js(url)}, {BookHost.Js(wrapWorker)}, true)",
+            TimeSpan.FromSeconds(60));
+        if (report.TryGetProperty("png", out var png) && png.GetString() is { } data && data.IndexOf(',') is var comma and > 0)
+            await File.WriteAllBytesAsync(Path.Combine(outDir, $"pdf-{Path.GetFileName(file)}{(wrapWorker ? "" : "-unwrapped")}.png"),
+                Convert.FromBase64String(data[(comma + 1)..]));
+        // The picture is saved; keep results.json readable.
+        var copy = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(report.GetRawText())!;
+        copy.Remove("png");
+        return JsonSerializer.SerializeToElement(copy);
+    }
+
+    /// Private bytes of every renderer process, which is where pages and their workers run.
+    async Task<object> RendererMemory()
+    {
+        var infos = await environment.GetProcessExtendedInfosAsync();
+        long total = 0;
+        var processes = new List<object>();
+        foreach (var info in infos)
+        {
+            if (info.ProcessInfo.Kind != Microsoft.Web.WebView2.Core.CoreWebView2ProcessKind.Renderer) continue;
+            try
+            {
+                using var process = Process.GetProcessById(info.ProcessInfo.ProcessId);
+                total += process.PrivateMemorySize64;
+                processes.Add(new { pid = process.Id, privateMB = process.PrivateMemorySize64 / 1048576, workingSetMB = process.WorkingSet64 / 1048576 });
+            }
+            catch (ArgumentException) { }
+        }
+        return new { totalPrivateMB = total / 1048576, processes };
     }
 
     /// Opens long.epub in `hidden`, snapshots it, turns a page and snapshots again, as import and the

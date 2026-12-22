@@ -99,22 +99,34 @@ final class CurlView: NSView {
 
     /// Shows the turn at its start: progress 0 going forward and 1 going backward, because a backward
     /// turn is a forward one played in reverse. Each image is one page, not a spread.
+    ///
+    /// `spread` is where the two pages lie when they're zoomed and the fold can be anywhere: the turn
+    /// is hinged at its middle and cut off at the view's edges. Those pictures are of the pages as the
+    /// view shows them, spine and all, so none is drawn over them.
     func begin(
-        _ d: TurnDirection, front: CGImage, back: CGImage, beneathLeft: CGImage, beneathRight: CGImage
+        _ d: TurnDirection, front: CGImage, back: CGImage, beneathLeft: CGImage, beneathRight: CGImage,
+        spread: CGRect? = nil
     ) {
         let setUpTime = CACurrentMediaTime()
+        let held = heldLayer
         clear()
+        keep(held)
         direction = d
         frontImage = front
         backImage = back
+        let area = spread ?? bounds
+        let withSpine = spread == nil
         withoutActions {
-            let pageWidth = bounds.width / 2
-            let page = CGRect(x: 0, y: 0, width: pageWidth, height: bounds.height)
+            layer?.masksToBounds = !withSpine
+            let pageWidth = area.width / 2
+            let page = CGRect(x: area.minX, y: area.minY, width: pageWidth, height: area.height)
             pageLeft = addImageLayer(beneathLeft, frame: page)
             pageRight = addImageLayer(beneathRight, frame: page.offsetBy(dx: pageWidth, dy: 0))
-            addSpine()
-            cast = addCast()
-            buildStrips(front: front, back: .image(back), pageWidth: pageWidth, hinge: pageWidth)
+            if withSpine { addSpine() }
+            cast = addCast(over: area)
+            buildStrips(
+                front: front, back: .image(back), area: area, pageWidth: pageWidth, hinge: pageWidth,
+                withSpine: withSpine)
             isHidden = false
         }
         setProgress(d == .forward ? 0 : 1)
@@ -126,15 +138,19 @@ final class CurlView: NSView {
     /// it. Its back is plain `blank`, the colour of the paper.
     func beginPage(_ d: TurnDirection, front: CGImage, beneath: CGImage, blank: CGColor) {
         let setUpTime = CACurrentMediaTime()
+        let held = heldLayer
         clear()
+        keep(held)
         direction = d
         isSinglePage = true
         frontImage = front
         withoutActions {
             pageLeft = addImageLayer(beneath, frame: bounds)
             // Never shown, as a page turning alone over itself casts nothing worth seeing.
-            cast = addCast()
-            buildStrips(front: front, back: .blank(blank), pageWidth: bounds.width, hinge: 0)
+            cast = addCast(over: bounds)
+            buildStrips(
+                front: front, back: .blank(blank), area: bounds, pageWidth: bounds.width, hinge: 0,
+                withSpine: false)
             isHidden = false
         }
         setProgress(d == .forward ? 0 : 1)
@@ -147,13 +163,37 @@ final class CurlView: NSView {
         t > 1 - pageFadeShare ? max(0, (1 - t) / pageFadeShare) : 1
     }
 
-    /// Fades one whole spread into another, for readers who've asked for less motion.
-    func crossfade(from: CGImage, to: CGImage, completion: @escaping () -> Void) {
+    /// Covers the view with a still picture of it, until a turn begins over it or the curl comes off.
+    func hold(_ image: CGImage) {
+        clear()
+        withoutActions {
+            pageLeft = addImageLayer(image, frame: bounds)
+            isHidden = false
+        }
+        heldLayer = pageLeft
+    }
+    /// The still picture `hold` covers the view with, until the curl comes off.
+    private(set) var heldLayer: CALayer?
+
+    /// Puts the picture `hold` covered the view with back under the turn that replaces it. The turn's
+    /// pictures are new, and a zoomed turn's large: they can reach the screen a frame or two after
+    /// the layers holding them, and the view beneath, already on the new page, would show through
+    /// meanwhile. The page being left shows instead, as it's what the turn starts from. Outside the
+    /// turn it's what the view shows too, and inside it the turn's opaque pictures cover it.
+    private func keep(_ held: CALayer?) {
+        guard let held else { return }
+        withoutActions { layer?.insertSublayer(held, at: 0) }
+        heldLayer = held
+    }
+
+    /// Fades one whole spread into another, for readers who've asked for less motion. `withSpine`
+    /// is false for pictures of zoomed pages, which have their spine in them, wherever it fell.
+    func crossfade(from: CGImage, to: CGImage, withSpine: Bool = true, completion: @escaping () -> Void) {
         clear()
         withoutActions {
             pageLeft = addImageLayer(to, frame: bounds)
             crossfadeTop = addImageLayer(from, frame: bounds)
-            addSpine()
+            if withSpine { addSpine() }
             isHidden = false
         }
         run(
@@ -194,9 +234,9 @@ final class CurlView: NSView {
     }
 
     /// The soft shadow the turning page throws across the spread beneath it.
-    private func addCast() -> CAGradientLayer {
+    private func addCast(over area: CGRect) -> CAGradientLayer {
         let shadow = CAGradientLayer()
-        shadow.frame = bounds
+        shadow.frame = area
         shadow.startPoint = CGPoint(x: 0, y: 0.5)
         shadow.endPoint = CGPoint(x: 1, y: 0.5)
         shadow.colors = [
@@ -213,11 +253,13 @@ final class CurlView: NSView {
         case blank(CGColor)
     }
 
-    /// `hinge` is where the page is fixed: the spine for a spread, the left edge for one page.
-    private func buildStrips(front: CGImage, back: Back, pageWidth: CGFloat, hinge: CGFloat) {
+    /// `hinge` is where the page is fixed in `area`: the spine for a spread, the left edge for one page.
+    private func buildStrips(
+        front: CGImage, back: Back, area: CGRect, pageWidth: CGFloat, hinge: CGFloat, withSpine: Bool
+    ) {
         // Applied about its centre, the spine, like the mockup's perspective on the book.
         let stage = CALayer()
-        stage.frame = bounds
+        stage.frame = area
         var perspective = CATransform3DIdentity
         perspective.m34 = -1 / Self.perspective
         stage.sublayerTransform = perspective
@@ -226,7 +268,7 @@ final class CurlView: NSView {
 
         let count = CurlPose.strips
         let stripWidth = pageWidth / CGFloat(count)
-        let height = bounds.height
+        let height = area.height
         var parent = stage
         strips = (0..<count).map { index in
             let chain = CATransformLayer()
@@ -265,7 +307,7 @@ final class CurlView: NSView {
                 backShade: addShade(to: backFace, spineOnLeft: false))
             // A spread's pages carry the spine's shadow, as in the mockup, so a flat leaf looks just
             // like the page it covers. Both faces are hinged at the spine.
-            if hinge > 0, let spineColor {
+            if withSpine, hinge > 0, let spineColor {
                 let near = CGFloat(index) * stripWidth
                 addSpine(to: frontFace, from: near, to: near + stripWidth, color: spineColor, spineOnLeft: true)
                 addSpine(to: backFace, from: near, to: near + stripWidth, color: spineColor, spineOnLeft: false)
@@ -413,8 +455,10 @@ final class CurlView: NSView {
         stopAnimation()
         withoutActions {
             layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
+            layer?.masksToBounds = false
         }
         strips = []
+        heldLayer = nil
         pageLeft = nil
         pageRight = nil
         cast = nil

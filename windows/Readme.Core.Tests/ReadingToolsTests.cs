@@ -117,6 +117,8 @@ public sealed class SearchResultsTests
         Assert.AreEqual("142 · The Letter", SearchResults.Detail(Match(142, "The Letter")));
         Assert.AreEqual("142", SearchResults.Detail(Match(142, null)));
         Assert.AreEqual("142", SearchResults.Detail(Match(142, "  ")));
+        Assert.AreEqual("xii · The Letter", SearchResults.Detail(Match(142, "The Letter") with { PageLabel = "xii" }));
+        Assert.AreEqual("xii", SearchResults.Detail(Match(142, null) with { PageLabel = "xii" }));
     }
 
     [TestMethod]
@@ -174,6 +176,19 @@ public sealed class GoToPageTests
         Assert.IsNull(GoToPage.Page("x", 100));
     }
 
+    /// <summary>A PDF's printed labels come first, ignoring case; other text is a page counted from the first.</summary>
+    [TestMethod]
+    public void APrintedLabelIsItsPage()
+    {
+        string[] labels = ["i", "ii", "iii", "iv", "1", "2", "3", "4", "5", "6", "7", "8"];
+        Assert.AreEqual(3, GoToPage.Page("iii", 12, labels));
+        Assert.AreEqual(3, GoToPage.Page(" III ", 12, labels));
+        Assert.AreEqual(11, GoToPage.Page("7", 12, labels));
+        Assert.AreEqual(12, GoToPage.Page("12", 12, labels));
+        Assert.IsNull(GoToPage.Page("xv", 12, labels));
+        Assert.AreEqual(7, GoToPage.Page("7", 12));
+    }
+
     [TestMethod]
     public void ABookWithNoPagesHasNowhereToGo() => Assert.IsNull(GoToPage.Fraction("1", 0));
 
@@ -183,6 +198,7 @@ public sealed class GoToPageTests
         var english = CultureInfo.GetCultureInfo("en-US");
         Assert.AreEqual("214 of 1,240", GoToPage.Placeholder(214, 1240, english));
         Assert.AreEqual("1 of 9", GoToPage.Placeholder(1, 9, english));
+        Assert.AreEqual("7 (11 of 14)", GoToPage.Placeholder(11, 14, english, "7"));
     }
 }
 

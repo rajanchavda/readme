@@ -93,7 +93,8 @@ final class ShelfDrops: ObservableObject {
     static func message(for error: ImportError) -> String {
         switch error {
         case .copyProtected: "This book is copy-protected, so it can't be opened here."
-        case .notAnEPUB: "This file isn't an EPUB book."
+        case .notABook: "This file isn't an EPUB or PDF book."
+        case .passwordProtected: "This PDF needs a password, so it can't be opened here."
         case .unreadable: "This book couldn't be read."
         }
     }
