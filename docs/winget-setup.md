@@ -7,11 +7,9 @@ Tick each step as you go.
 
 ## 1. Merge the workflow change
 
-- [ ] Open https://github.com/rajanchavda/readme/pull/new/ci/winget-release, create the pull
-      request and merge it.
+- [x] Done: the Release workflow on `main` has the `winget` job.
 
-v1.6 was tagged before this change, so v1.6 goes to winget by hand (step 4). Releases from v1.7
-on are automatic.
+winget needs the first version by hand (step 4), which is v1.10. Releases after it are automatic.
 
 ## 2. Make a GitHub token for winget
 
@@ -30,45 +28,44 @@ The workflow uses it to open the winget pull request from your account.
       repository secret**.
 - [ ] Name: `WINGET_TOKEN`. Secret: the token from step 2. Click **Add secret**.
 
-## 4. Submit v1.6 by hand (on a Windows PC)
+## 4. Submit v1.10 by hand (on a Windows PC)
 
-The v1.6 installers are already on the release:
+The v1.10 installers are already on the release:
 
-- x64: https://github.com/rajanchavda/readme/releases/download/v1.6/Readme-Setup-1.6-x64.exe
-- arm64: https://github.com/rajanchavda/readme/releases/download/v1.6/Readme-Setup-1.6-arm64.exe
+- x64: https://github.com/rajanchavda/readme/releases/download/v1.10/Readme-Setup-1.10-x64.exe
+- arm64: https://github.com/rajanchavda/readme/releases/download/v1.10/Readme-Setup-1.10-arm64.exe
 
 In PowerShell:
 
 - [ ] Install the tool: `winget install Microsoft.WingetCreate`, then open a new PowerShell
       window.
-- [ ] Give it your token, so it submits from your account:
-      `wingetcreate token --store --token <the token from step 2>`
 - [ ] Start the submission:
 
-      wingetcreate new https://github.com/rajanchavda/readme/releases/download/v1.6/Readme-Setup-1.6-x64.exe https://github.com/rajanchavda/readme/releases/download/v1.6/Readme-Setup-1.6-arm64.exe
+      wingetcreate new https://github.com/rajanchavda/readme/releases/download/v1.10/Readme-Setup-1.10-x64.exe https://github.com/rajanchavda/readme/releases/download/v1.10/Readme-Setup-1.10-arm64.exe
 
 - [ ] Answer its questions:
 
   | Question | Answer |
   | --- | --- |
   | PackageIdentifier | `rajanchavda.Readme` (exactly this; the workflow looks for it) |
-  | PackageVersion | `1.6` |
+  | PackageVersion | `1.10` |
   | Publisher | `Rajan Chavda` |
   | PackageName | `Readme` |
   | License | `Proprietary` (the repo has no LICENSE file; use the real one if you add it) |
-  | ShortDescription | `A quiet EPUB reader with a two-page spread, page curl, highlights and search.` |
+  | ShortDescription | `A quiet EPUB and PDF reader with a two-page spread, page curl, highlights and search.` |
   | Installer type, if asked | `inno` |
   | Architecture, if asked | `x64` for the first URL, `arm64` for the second |
   | Scope, if asked | `user` |
 
   Optional fields worth filling when it offers them: PublisherUrl
   `https://github.com/rajanchavda`, PackageUrl `https://github.com/rajanchavda/readme`, Tags
-  `epub`, `ebook`, `reader`.
+  `epub`, `pdf`, `ebook`, `reader`.
 - [ ] Optional: test it before submitting. In an administrator PowerShell, run
       `winget settings --enable LocalManifestFiles`, then
       `winget install --manifest <the folder wingetcreate saved the manifest in>`. Check that Readme
       opens from the Start menu, then uninstall it.
-- [ ] When it asks whether to submit, say **yes**. It forks `microsoft/winget-pkgs` under your
+- [ ] When it asks whether to submit, say **yes**, and sign in to GitHub as **rajanchavda** if it
+      asks. It forks `microsoft/winget-pkgs` under your
       account and opens a pull request. Keep the link it prints.
 
 ## 5. Get the winget pull request merged
@@ -76,8 +73,10 @@ In PowerShell:
 - [ ] Watch the pull request on github.com/microsoft/winget-pkgs. Bots validate the manifest and
       scan the installers, and a moderator merges it, usually within a few days. An unsigned
       installer is allowed but can take longer.
+- [ ] If a bot asks you to accept Microsoft's contributor agreement, follow the instructions in its
+      comment. It's asked once.
 - [ ] If a bot labels it `Needs-Author-Feedback` or comments on a problem, fix it with
-      `wingetcreate update rajanchavda.Readme --version 1.6 --urls "<x64 url>|x64" "<arm64 url>|arm64" --submit`
+      `wingetcreate update rajanchavda.Readme --version 1.10 --urls "<x64 url>|x64" "<arm64 url>|arm64" --submit`
       or by editing the files in your fork's branch.
 
 ## 6. After it's merged
@@ -92,13 +91,14 @@ In PowerShell:
 
 ## From now on
 
-Nothing to do per release. Tagging `v1.7` builds the DMG, then the Windows installers, then the
+Nothing to do per release. Tagging `v1.11`, say, builds the DMG, then the Windows installers, then the
 `winget` job opens the winget pull request. Check that job in the run's summary on the **Actions**
 tab:
 
 - **Green, no warning:** the winget pull request is open; Microsoft merges it in a few days.
 - **Warning "WINGET_TOKEN is not set":** step 3 is missing, or the token was deleted.
-- **Warning "isn't in winget-pkgs yet":** step 5 hasn't been merged yet.
+- **Warning "isn't in winget-pkgs yet":** step 5 hasn't been merged yet. Once it is, submit the
+  version that was skipped with the `wingetcreate update` command above.
 - **Red:** usually an expired token. Make a new one (step 2), replace the secret (step 3), and
   submit that version by hand with the `wingetcreate update` command above.
 
