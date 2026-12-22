@@ -111,7 +111,8 @@ public sealed partial class ReaderView
         _search.Query += query => _searching = SearchAsync(query);
         _search.Picked += PickSearchMatch;
         _search.Closed += CloseSearch;
-        _bar.Pressed += PressedBar;
+        _bar.ColorPressed += PressedColor;
+        _bar.RemovePressed += PressedRemove;
         _book.SelectionChanged += SelectionChanged;
         _book.HighlightClicked += HighlightClicked;
         _book.HighlightMoved += HighlightMoved;
@@ -128,6 +129,7 @@ public sealed partial class ReaderView
         HideBar();
         _toc = null;
         _bookHighlights = [];
+        _highlightsPanel.ResetFilter();
         _bookMarker = null;
         _searchQuery = "";
         _searchOutcome = null;
@@ -141,7 +143,7 @@ public sealed partial class ReaderView
         var marks = _library.Highlights.Highlights(bookId).ToList();
         if (!current()) return;
         _bookHighlights = marks;
-        await _book.SetHighlightsAsync(marks.Select(m => m.Cfi).ToList(), ToolColors.Highlight(Theme), TextsOf(marks));
+        await _book.SetHighlightsAsync(marks.Select(m => m.Cfi).ToList(), ColorsOf(marks, Theme), TextsOf(marks));
         if (!current()) return;
         var marker = _library.Markers.Marker(bookId);
         _bookMarker = marker;
@@ -497,33 +499,37 @@ public sealed partial class ReaderView
         }
         if (!_capabilities.Highlights || BookId == null || _contentsShown || _highlightsShown) return;
         _selection = info;
-        if (_bookHighlights.Any(h => h.Cfi == info.Cfi))
+        if (_bookHighlights.FirstOrDefault(h => h.Cfi == info.Cfi) is { } highlight)
         {
             _targetedHighlight = info.Cfi;
-            ShowBar(HighlightBar.Mode.Remove, info.Rect);
+            ShowBar(highlight.Color, info.Rect);
         }
         else
         {
             _targetedHighlight = null;
-            ShowBar(HighlightBar.Mode.Add, info.Rect);
+            ShowBar(null, info.Rect);
         }
     }
 
     void HighlightClicked(string cfi, Box rect)
     {
-        if (_contentsShown || _highlightsShown) return;
+        if (_contentsShown || _highlightsShown || _bookHighlights.FirstOrDefault(h => h.Cfi == cfi) is not { } highlight) return;
         _selection = null;
         _targetedHighlight = cfi;
-        ShowBar(HighlightBar.Mode.Remove, rect);
+        ShowBar(highlight.Color, rect);
     }
 
-    /// <summary><paramref name="rect"/> is in the page, from its top left; the bar goes by it, on the desk.</summary>
-    void ShowBar(HighlightBar.Mode mode, Box rect)
+    /// <summary>
+    /// The bar for a highlight in <paramref name="current"/>, or for words not marked yet with null.
+    /// <paramref name="rect"/> is in the page, from its top left; the bar goes by it, on the desk.
+    /// </summary>
+    void ShowBar(HighlightColor? current, Box rect)
     {
         var frame = _layout.Frame;
         var target = new Box(frame.X + rect.X, frame.Y + rect.Y, rect.Width, rect.Height);
         _bar.SetTheme(Theme);
-        _bar.Show(mode, ToolPlacement.HighlightBar(target, new Box(0, 0, _root.ActualWidth, _root.ActualHeight)));
+        _bar.Show(current, ToolPlacement.HighlightBar(
+            target, new Box(0, 0, _root.ActualWidth, _root.ActualHeight), isEditing: current != null));
         _barShownAt = DateTime.UtcNow;
     }
 
@@ -535,27 +541,49 @@ public sealed partial class ReaderView
         _barShownAt = null;
     }
 
-    void PressedBar(HighlightBar.Mode mode)
+    void PressedColor(HighlightColor color)
     {
-        if (mode == HighlightBar.Mode.Add)
+        if (_targetedHighlight is not { } cfi)
         {
-            if (_selection is { } info) AddHighlight(info);
+            if (_selection is { } info) AddHighlight(info, color);
             return;
         }
+        if (_bookHighlights.FirstOrDefault(h => h.Cfi == cfi) is { } highlight) Recolor(highlight, color);
+        else HideBar();
+    }
+
+    void PressedRemove()
+    {
         if (_targetedHighlight is { } cfi && _bookHighlights.FirstOrDefault(h => h.Cfi == cfi) is { } highlight) Remove(highlight);
         else HideBar();
     }
 
-    void AddHighlight(SelectionInfo info)
+    void AddHighlight(SelectionInfo info, HighlightColor color)
     {
         if (BookId is not { } id) return;
         HideBar();
-        var highlight = Highlight.Create(info.Cfi, info.Text, info.Fraction, info.ChapterTitle);
+        var highlight = Highlight.Create(info.Cfi, info.Text, info.Fraction, info.ChapterTitle, color: color);
         _marking = Run();
         async Task Run()
         {
             _library.Highlights.Add(highlight, id);
-            await _book.AddHighlightAsync(info.Cfi, info.Text);
+            await _book.AddHighlightAsync(info.Cfi, info.Text, ToolColors.Highlight(color, Theme));
+            await _book.ClearSelectionAsync();
+            HighlightsChanged(id);
+        }
+    }
+
+    /// <summary>Its own colour only puts the bar away.</summary>
+    void Recolor(Highlight highlight, HighlightColor color)
+    {
+        if (BookId is not { } id) return;
+        HideBar();
+        if (color == highlight.Color) return;
+        _marking = Run();
+        async Task Run()
+        {
+            _library.Highlights.Recolor(highlight.Id, color, id);
+            await _book.AddHighlightAsync(highlight.Cfi, highlight.Text, ToolColors.Highlight(color, Theme));
             await _book.ClearSelectionAsync();
             HighlightsChanged(id);
         }
@@ -585,6 +613,14 @@ public sealed partial class ReaderView
         return texts;
     }
 
+    /// <summary>Each highlight's shade on the theme's page, by CFI.</summary>
+    static Dictionary<string, string> ColorsOf(IEnumerable<Highlight> marks, Theme theme)
+    {
+        var colors = new Dictionary<string, string>();
+        foreach (var mark in marks) colors.TryAdd(mark.Cfi, ToolColors.Highlight(mark.Color, theme));
+        return colors;
+    }
+
     /// <summary>The page found a highlight's words away from its CFI and drew it there: that's kept.</summary>
     void HighlightMoved(string from, string to)
     {
@@ -600,26 +636,31 @@ public sealed partial class ReaderView
         _bookHighlights = _library.Highlights.Highlights(id).ToList();
         if (_highlightsShown)
         {
-            var row = Math.Min(_highlightsPanel.SelectedRow, _bookHighlights.Count - 1);
+            var selected = _highlightsPanel.SelectedRow;
             _highlightsPanel.Show(_bookHighlights);
+            // By the rows on show, which the filter may have made fewer than the book's highlights.
+            var row = Math.Min(selected, _highlightsPanel.Highlights.Count - 1);
             if (row >= 0) _highlightsPanel.Select(row);
             _highlightsPanel.Focus();
         }
         RememberSpread();
         // The pictures the curl turns show the highlights as they were.
         RefreshSpreads();
+        // The theme may have changed while one was being marked.
+        RecolorHighlights();
     }
 
-    /// <summary>The reader changed theme: the highlights are redrawn in its colour.</summary>
+    /// <summary>The reader changed theme: the highlights are redrawn in its shades, unless they're in them.</summary>
     void RecolorHighlights()
     {
         if (!_book.IsOpen || _bookHighlights.Count == 0) return;
-        var color = ToolColors.Highlight(Theme);
-        if (color == _book.HighlightColor) return;
-        _ = Recolor();
-        async Task Recolor()
+        var colors = ColorsOf(_bookHighlights, Theme);
+        if (colors.Count == _book.HighlightColors.Count
+            && colors.All(pair => _book.HighlightColors.GetValueOrDefault(pair.Key) == pair.Value)) return;
+        _ = Redraw();
+        async Task Redraw()
         {
-            await _book.SetHighlightsAsync(_book.HighlightCfis, color, _book.HighlightTexts);
+            await _book.SetHighlightsAsync(_book.HighlightCfis, colors, _book.HighlightTexts);
             RefreshSpreads();
         }
     }
@@ -758,6 +799,7 @@ public sealed partial class ReaderView
         if (_toolbar.IsAwake) RefreshToolbar();
         if (_contentsShown) { _contents.SetTheme(Theme); _contents.Show(_contents.Entries, _book.CurrentLocation?.Fraction ?? 0); }
         if (_highlightsShown) { _highlightsPanel.SetTheme(Theme); _highlightsPanel.Show(_bookHighlights); }
+        if (_bar.IsShown) _bar.SetTheme(Theme);
         RecolorHighlights();
     }
 

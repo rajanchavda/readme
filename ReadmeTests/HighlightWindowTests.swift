@@ -29,6 +29,109 @@ private func fixture(_ name: String) throws -> URL {
         sidebar.choose(row: 5)
         #expect(chosen == two)
     }
+
+    private func marks(_ colors: [HighlightColor]) -> [Highlight] {
+        colors.enumerated().map { place, color in
+            Highlight(cfi: "epubcfi(/6/\(place * 2 + 2)!/4,/1:0,/1:4)", text: "words \(place)", chapterTitle: "Loomings",
+                      fraction: Double(place) / 10, color: color)
+        }
+    }
+
+    private func sidebar(showing marks: [Highlight]) -> HighlightsSidebar {
+        let sidebar = HighlightsSidebar(frame: NSRect(x: 0, y: 0, width: 280, height: 600))
+        sidebar.show(marks)
+        return sidebar
+    }
+
+    @Test func theFilterOffersOnlyColoursInUse() {
+        #expect(HighlightFilter.used(in: marks([.pink, .yellow, .pink])) == [.yellow, .pink])
+        let sidebar = sidebar(showing: marks([.pink, .yellow, .pink]))
+        #expect(sidebar.isFilterShown)
+        #expect(sidebar.filterColors == [.yellow, .pink])
+    }
+
+    @Test func oneColourNeedsNoFilter() {
+        #expect(!sidebar(showing: marks([.yellow, .yellow])).isFilterShown)
+        #expect(!sidebar(showing: []).isFilterShown)
+    }
+
+    @Test func aColourShowsOnlyItsRows() {
+        let all = marks([.yellow, .pink, .green, .pink])
+        let sidebar = sidebar(showing: all)
+        var chosen: Highlight?
+        var removed: Highlight?
+        sidebar.onChoose = { chosen = $0 }
+        sidebar.onRemove = { removed = $0 }
+        sidebar.choose(filter: .pink)
+        #expect(sidebar.highlights == [all[1], all[3]])
+        sidebar.choose(row: 0)
+        sidebar.remove(row: 0)
+        #expect(chosen == all[1])
+        #expect(removed == all[1])
+        sidebar.choose(filter: nil)
+        #expect(sidebar.highlights == all)
+    }
+
+    /// Review focus 5 of the highlight colours plan.
+    @Test func losingTheLastOfAColourShowsAll() {
+        let all = marks([.yellow, .pink, .green])
+        let sidebar = sidebar(showing: all)
+        sidebar.choose(filter: .pink)
+        sidebar.show([all[0], all[2]])
+        #expect(sidebar.filter == nil)
+        #expect(sidebar.highlights == [all[0], all[2]])
+    }
+
+    @Test func theFilterStaysWhenTheListChanges() {
+        let sidebar = sidebar(showing: marks([.yellow, .pink]))
+        sidebar.choose(filter: .pink)
+        let more = marks([.yellow, .pink, .pink])
+        sidebar.show(more)
+        #expect(sidebar.filter == .pink)
+        #expect(sidebar.highlights == [more[1], more[2]])
+        // Only pink is left: there's nothing to filter, and nothing hidden.
+        sidebar.show(marks([.pink]))
+        #expect(!sidebar.isFilterShown)
+        #expect(sidebar.filter == nil)
+        #expect(sidebar.highlights.count == 1)
+    }
+
+    @Test func aNewFilterStartsAtTheTopOfTheList() {
+        let many = marks((0..<60).map { $0.isMultiple(of: 2) ? .yellow : .pink })
+        let sidebar = sidebar(showing: many)
+        sidebar.scroll(toRow: 55)
+        #expect(!sidebar.isAtTop)
+        sidebar.choose(filter: .pink)
+        #expect(sidebar.isAtTop)
+        sidebar.scroll(toRow: 25)
+        sidebar.choose(filter: nil)
+        #expect(sidebar.isAtTop)
+    }
+
+    @Test func theListStartsAtTheTopWhenTheFilterComesOrGoes() {
+        let mixed = marks((0..<40).map { $0 == 0 ? .pink : .yellow })
+        let sidebar = sidebar(showing: mixed)
+        #expect(sidebar.isAtTop)
+        sidebar.show(Array(mixed.dropFirst()))
+        #expect(!sidebar.isFilterShown)
+        #expect(sidebar.isAtTop)
+        sidebar.show(mixed)
+        #expect(sidebar.isFilterShown)
+        #expect(sidebar.isAtTop)
+    }
+
+    @Test func aChangedListStaysWhereItWasScrolled() {
+        let many = marks((0..<60).map { $0.isMultiple(of: 2) ? .yellow : .pink })
+        let sidebar = sidebar(showing: many)
+        sidebar.scroll(toRow: 40)
+        sidebar.show(Array(many.dropLast()))
+        #expect(!sidebar.isAtTop)
+    }
+
+    @Test func aRowSaysItsColour() {
+        let sidebar = sidebar(showing: marks([.pink]))
+        #expect(sidebar.rowLabel(0) == "Pink highlight, words 0, Loomings")
+    }
 }
 
 /// Selecting words in the window, highlighting them, and finding them again.
@@ -173,5 +276,162 @@ private func fixture(_ name: String) throws -> URL {
         reader.perform(.toggleTOC)
         await reader.settled()
         #expect(!reader.isShowingHighlights)
+    }
+
+    // MARK: Colours
+
+    /// Runs `body` with a reader open on the long book, keeping the reader's settings as they were.
+    private func withReader(
+        _ body: @MainActor (ReaderWindowController, BookWebView, HighlightStore, _ bookID: String) async throws -> Void
+    ) async throws {
+        let saved = ReaderSettings.store.data(forKey: ReaderSettings.key)
+        defer { ReaderSettings.store.set(saved, forKey: ReaderSettings.key) }
+        let folder = try positionsFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = LibraryStore(directory: folder)
+        let url = try fixture("long.epub")
+        let reader = ReaderWindowController(
+            positions: PositionStore(directory: folder.appendingPathComponent("Positions")), library: library)
+        defer { reader.window?.close() }
+        await reader.open(url, at: nil)
+        await reader.settled()
+        use(.paper, in: reader)
+        await reader.settled()
+        try await body(reader, try #require(reader.book), library.highlights, try await BookID.of(url))
+    }
+
+    private func use(_ theme: ThemeChoice, in reader: ReaderWindowController) {
+        var settings = reader.settings
+        settings.theme = theme
+        reader.change(settings)
+    }
+
+    private func select(_ start: Int, _ end: Int, in reader: ReaderWindowController) async throws {
+        _ = try await reader.book?.call("""
+            const doc = document.querySelector('foliate-view').renderer.getContents()[0].doc
+            const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
+            let node = walker.nextNode()
+            while (node && node.textContent.trim().length < 30) node = walker.nextNode()
+            const range = doc.createRange(); range.setStart(node, start); range.setEnd(node, end)
+            const selection = doc.getSelection(); selection.removeAllRanges(); selection.addRange(range)
+            doc.dispatchEvent(new Event('pointerup'))
+            return true
+            """, arguments: ["start": start, "end": end], as: Bool.self)
+        await waitFor { reader.highlightBarMode != nil }
+    }
+
+    private func fills(_ book: BookWebView) async throws -> [String] {
+        try await book.call("""
+            const { overlayer } = document.querySelector('foliate-view').renderer.getContents()[0]
+            return [...overlayer.element.querySelectorAll('g')].map(g => g.getAttribute('fill')).sort()
+            """, as: [String].self) ?? []
+    }
+
+    /// Marks words in `color` and waits until the window knows.
+    private func mark(
+        _ color: HighlightColor, in reader: ReaderWindowController, _ store: HighlightStore, _ bookID: String
+    ) async throws -> Highlight {
+        try await select(0, 20, in: reader)
+        #expect(reader.highlightBarMode == .add)
+        reader.pressHighlightBar(.color(color))
+        await waitFor { reader.bookHighlights.count == 1 }
+        return try #require(await store.highlights(bookID: bookID).first)
+    }
+
+    private let spot = CGRect(x: 200, y: 200, width: 80, height: 20)
+
+    @Test func aSelectionIsMarkedInTheColourPressed() async throws {
+        try await withReader { reader, book, store, bookID in
+            let kept = try await mark(.green, in: reader, store, bookID)
+            #expect(kept.color == .green)
+            #expect(book.highlightColors == [kept.cfi: HighlightColor.green.hex(.paper)])
+            #expect(try await fills(book) == [HighlightColor.green.hex(.paper)])
+        }
+    }
+
+    @Test func aHighlightChangesColour() async throws {
+        try await withReader { reader, book, store, bookID in
+            let first = try await mark(.green, in: reader, store, bookID)
+            book.onHighlightClicked?(first.cfi, spot)
+            #expect(reader.highlightBarMode == .edit(.green))
+            reader.pressHighlightBar(.color(.pink))
+            #expect(reader.highlightBarMode == nil)
+            await waitFor { reader.bookHighlights.first?.color == .pink }
+            let kept = await store.highlights(bookID: bookID)
+            #expect(kept.map(\.id) == [first.id])
+            #expect(kept.map(\.color) == [.pink])
+            #expect(try await fills(book) == [HighlightColor.pink.hex(.paper)])
+            // Selecting exactly its words is the same as clicking it.
+            try await select(0, 20, in: reader)
+            #expect(reader.highlightBarMode == .edit(.pink))
+            reader.pressHighlightBar(.remove)
+            await waitFor { reader.bookHighlights.isEmpty }
+            #expect(await store.highlights(bookID: bookID).isEmpty)
+            #expect(book.highlightColors.isEmpty)
+        }
+    }
+
+    @Test func pressingItsOwnColourOnlyClosesTheBar() async throws {
+        try await withReader { reader, book, store, bookID in
+            let first = try await mark(.blue, in: reader, store, bookID)
+            book.onHighlightClicked?(first.cfi, spot)
+            reader.pressHighlightBar(.color(.blue))
+            #expect(reader.highlightBarMode == nil)
+            await reader.settled()
+            #expect(await store.highlights(bookID: bookID) == [first])
+        }
+    }
+
+    /// Review focus 2 of the highlight colours plan.
+    @Test func aThemeChangeRightAfterMarkingUsesTheNewShade() async throws {
+        try await withReader { reader, book, store, bookID in
+            try await select(0, 20, in: reader)
+            reader.pressHighlightBar(.color(.yellow))
+            use(.sepia, in: reader)
+            await waitFor { reader.bookHighlights.count == 1 && book.highlightColors.values.first == "#e39a00" }
+            await reader.settled()
+            #expect(Array(book.highlightColors.values) == [HighlightColor.yellow.hex(.sepia)])
+            #expect(try await fills(book) == [HighlightColor.yellow.hex(.sepia)])
+        }
+    }
+
+    @Test func anotherBookStartsAtAll() async throws {
+        try await withReader { reader, book, store, bookID in
+            let first = try await mark(.pink, in: reader, store, bookID)
+            await store.add(Highlight(cfi: "epubcfi(/6/8!/4,/1:0,/1:4)", text: "more", fraction: 0.5, color: .blue),
+                            bookID: bookID)
+            reader.perform(.toggleHighlights)
+            await waitFor { reader.highlightsShown.count == 2 }
+            reader.filterHighlights(by: .pink)
+            #expect(reader.highlightsShown.map(\.id) == [first.id])
+            // Closing and showing it again keeps the choice.
+            reader.perform(.toggleHighlights)
+            reader.perform(.toggleHighlights)
+            await waitFor { reader.isShowingHighlights }
+            await reader.settled()
+            #expect(reader.highlightFilter == .pink)
+            await reader.open(try fixture("search.epub"), at: nil)
+            await reader.settled()
+            #expect(reader.highlightFilter == nil)
+        }
+    }
+
+    /// A key picks a colour while the bar shows, and nothing once it's gone.
+    @Test func aNumberKeyPicksAColour() async throws {
+        try await withReader { reader, book, store, bookID in
+            @MainActor func press(_ key: String, code: UInt16, isRepeat: Bool = false) throws -> Bool {
+                let window = try #require(reader.window)
+                return reader.handle(try #require(NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                    context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: isRepeat, keyCode: code)))
+            }
+            #expect(try !press("3", code: 20))
+            try await select(0, 20, in: reader)
+            #expect(try press("3", code: 20, isRepeat: true))
+            #expect(reader.highlightBarMode == .add)
+            #expect(try press("3", code: 20))
+            await waitFor { reader.bookHighlights.count == 1 }
+            #expect(await store.highlights(bookID: bookID).map(\.color) == [.blue])
+        }
     }
 }

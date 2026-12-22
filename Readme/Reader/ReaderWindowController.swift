@@ -110,7 +110,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     private var targetedHighlight: String?
     private var barShownAt: ContinuousClock.Instant?
     /// The open book's highlights, in reading order.
-    private var bookHighlights: [Highlight] = []
+    private(set) var bookHighlights: [Highlight] = []
     /// The open book's reading marker, if the reader set one.
     private var bookMarker: Marker?
     private let ribbon = MarkerRibbon(frame: NSRect(origin: .zero, size: MarkerRibbon.size))
@@ -535,6 +535,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         closeHighlights()
         hideHighlightBar()
         bookHighlights = []
+        highlightsPanel.resetFilter()
         setBookMarker(nil)
         turnWatch?.cancel()
         isTurning = false
@@ -630,7 +631,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
                         guard let self, let book, self.session?.book === book else { return }
                         self.highlightMoved(from: from, to: to, bookID: bookID, in: book)
                     }
-                    await book.setHighlights(marks.map(\.cfi), texts: Self.texts(of: marks), color: Self.highlightColor(self.theme))
+                    await book.setHighlights(
+                        marks.map(\.cfi), texts: Self.texts(of: marks), colors: Self.colors(of: marks, theme: self.theme))
                 }
                 if let bookID, let store = self.library?.markers {
                     let marker = await store.marker(bookID: bookID)
@@ -1438,10 +1440,18 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         searchScrim.frame = desk.bounds
     }
 
-    private func handle(_ event: NSEvent) -> Bool {
+    func handle(_ event: NSEvent) -> Bool {
         // Esc puts the shortcuts away, and any other key does what it does once they're gone.
         if isShortcutsShown, event.window === window, event.keyCode == 53 {
             closeShortcuts()
+            return true
+        }
+        // 1 to 4 pick a colour while the highlight bar shows.
+        if !highlightBar.isHidden, !isShortcutsShown, event.window === window, window?.attachedSheet == nil,
+           !isShowingLibrary, !(window?.firstResponder is NSText),
+           let color = HighlightBar.color(
+               forKey: event.charactersIgnoringModifiers ?? "", modifiers: event.modifierFlags) {
+            if !event.isARepeat { pressedBar(.color(color)) }
             return true
         }
         guard let window, event.window === window, window.attachedSheet == nil, !isShowingLibrary,
@@ -1686,23 +1696,13 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: Highlights
 
-    /// The colour a highlight is drawn in: a warm yellow, a little deeper on the night page. Yellow
-    /// disappears into the sepia page, so that one gets a soft blue.
-    static func highlightColor(_ theme: Theme) -> String {
-        switch theme {
-        case .paper: "#f2c744"
-        case .sepia: "#4f9fd0"
-        case .night: "#d9a63a"
-        }
-    }
-
-    /// The colour a picked search match glows in, which no highlight has, so the glow is never taken
-    /// for one: blue where highlights are yellow, and a warm orange where they're blue.
+    /// The colour a picked search match glows in: a purple, which no highlight can have, so the glow
+    /// is never taken for one.
     static func glowColor(_ theme: Theme) -> String {
         switch theme {
-        case .paper: "#3d8fd1"
-        case .sepia: "#e0703c"
-        case .night: "#5aa9e6"
+        case .paper: "#8a4fd0"
+        case .sepia: "#7a3fc4"
+        case .night: "#a87bf0"
         }
     }
 
@@ -1719,9 +1719,9 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         guard capabilities.highlights, highlightStore != nil, session?.bookID != nil, !isContentsShown,
               !isHighlightsShown else { return }
         selection = info
-        if bookHighlights.contains(where: { $0.cfi == info.cfi }) {
+        if let highlight = bookHighlights.first(where: { $0.cfi == info.cfi }) {
             targetedHighlight = info.cfi
-            showHighlightBar(.remove, at: info.rect)
+            showHighlightBar(.edit(highlight.color), at: info.rect)
         } else {
             targetedHighlight = nil
             showHighlightBar(.add, at: info.rect)
@@ -1729,10 +1729,11 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func highlightClicked(_ cfi: String, rect: CGRect) {
-        guard !isContentsShown, !isHighlightsShown else { return }
+        guard !isContentsShown, !isHighlightsShown,
+              let highlight = bookHighlights.first(where: { $0.cfi == cfi }) else { return }
         selection = nil
         targetedHighlight = cfi
-        showHighlightBar(.remove, at: rect)
+        showHighlightBar(.edit(highlight.color), at: rect)
     }
 
     /// `rect` is on the page, from its top left. The bar goes by it, in the desk.
@@ -1744,7 +1745,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
             width: rect.width, height: rect.height)
         highlightBar.setTheme(theme)
         highlightBar.show(mode)
-        highlightBar.frame = HighlightBar.frame(for: target, in: desk.bounds)
+        highlightBar.frame = HighlightBar.frame(for: target, in: desk.bounds, mode: mode)
         highlightBar.isHidden = false
         barShownAt = .now
     }
@@ -1756,27 +1757,44 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         barShownAt = nil
     }
 
-    private func pressedBar(_ mode: HighlightBar.Mode) {
-        switch mode {
-        case .add:
-            guard let info = selection else { return }
-            addHighlight(from: info)
+    private func pressedBar(_ action: HighlightBar.Action) {
+        guard let cfi = targetedHighlight else {
+            guard case let .color(color) = action, let info = selection else { return }
+            return addHighlight(from: info, in: color)
+        }
+        guard let highlight = bookHighlights.first(where: { $0.cfi == cfi }) else { return hideHighlightBar() }
+        switch action {
+        case let .color(color):
+            recolor(highlight, to: color)
         case .remove:
-            guard let cfi = targetedHighlight, let highlight = bookHighlights.first(where: { $0.cfi == cfi }) else {
-                return hideHighlightBar()
-            }
             remove(highlight)
         }
     }
 
-    private func addHighlight(from info: BookWebView.SelectionInfo) {
+    private func addHighlight(from info: BookWebView.SelectionInfo, in color: HighlightColor) {
         guard let session, let bookID = session.bookID, let store = highlightStore else { return }
         hideHighlightBar()
         let highlight = Highlight(
-            cfi: info.cfi, text: info.text, chapterTitle: info.chapterTitle, fraction: info.fraction)
+            cfi: info.cfi, text: info.text, chapterTitle: info.chapterTitle, fraction: info.fraction,
+            color: color)
+        let theme = theme
         Task { [weak self] in
             await store.add(highlight, bookID: bookID)
-            await session.book.addHighlight(info.cfi, text: info.text)
+            await session.book.addHighlight(info.cfi, text: info.text, color: color.hex(self?.theme ?? theme))
+            await session.book.clearSelection()
+            await self?.highlightsChanged(bookID: bookID, in: session.book)
+        }
+    }
+
+    /// Its own colour only puts the bar away.
+    private func recolor(_ highlight: Highlight, to color: HighlightColor) {
+        guard let session, let bookID = session.bookID, let store = highlightStore else { return }
+        hideHighlightBar()
+        guard color != highlight.color else { return }
+        let theme = theme
+        Task { [weak self] in
+            await store.recolor(id: highlight.id, to: color, bookID: bookID)
+            await session.book.addHighlight(highlight.cfi, text: highlight.text, color: color.hex(self?.theme ?? theme))
             await session.book.clearSelection()
             await self?.highlightsChanged(bookID: bookID, in: session.book)
         }
@@ -1795,6 +1813,11 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     /// Each highlight's words, by CFI, so the page can find one again by them.
     static func texts(of marks: [Highlight]) -> [String: String] {
         Dictionary(marks.map { ($0.cfi, $0.text) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Each highlight's shade on the theme's page, by CFI.
+    static func colors(of marks: [Highlight], theme: Theme) -> [String: String] {
+        Dictionary(marks.map { ($0.cfi, $0.color.hex(theme)) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// The page found a highlight's words away from its CFI and drew it there: that's kept.
@@ -1816,15 +1839,17 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         if isHighlightsShown { highlightsPanel.show(marks) }
         if let here = book.currentLocation { await session?.cache.refresh(around: here) }
         rememberSpread()
+        // The theme may have changed while one was being marked.
+        recolorHighlights()
     }
 
-    /// The reader changed theme: the highlights are redrawn in its colour.
+    /// The reader changed theme: the highlights are redrawn in its shades, unless they're in them.
     private func recolorHighlights() {
         guard let book = session?.book, book.isBookOpen, !bookHighlights.isEmpty else { return }
-        let color = Self.highlightColor(theme)
-        guard color != book.highlightColor else { return }
+        let colors = Self.colors(of: bookHighlights, theme: theme)
+        guard colors != book.highlightColors else { return }
         Task { [weak self] in
-            await book.setHighlights(book.highlightCFIs, texts: book.highlightTexts, color: color)
+            await book.setHighlights(book.highlightCFIs, texts: book.highlightTexts, colors: colors)
             guard let self, self.session?.book === book, let here = book.currentLocation else { return }
             await self.session?.cache.refresh(around: here)
         }
@@ -1995,7 +2020,9 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     var isShowingPageField: Bool { isPageFieldShown }
     var isShowingHighlights: Bool { isHighlightsShown }
     var highlightsShown: [Highlight] { highlightsPanel.highlights }
-    func pressHighlightBar() { highlightBar.press() }
+    var highlightFilter: HighlightColor? { highlightsPanel.filter }
+    func filterHighlights(by color: HighlightColor?) { highlightsPanel.choose(filter: color) }
+    func pressHighlightBar(_ action: HighlightBar.Action = .color(.yellow)) { highlightBar.press(action) }
     var highlightBarMode: HighlightBar.Mode? { highlightBar.isHidden ? nil : highlightBar.mode }
     var contentsEntries: [TOCEntry] { contents.entries }
     var marker: Marker? { bookMarker }

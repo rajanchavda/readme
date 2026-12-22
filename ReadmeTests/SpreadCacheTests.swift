@@ -551,6 +551,33 @@ enum ImageDiff {
         try await expectImagesMatchTheBook()
     }
 
+    /// A highlight's new colour is in the picture of the spread it's on, before the reader turns there.
+    @Test func aColourChangeRedrawsTheCachedSpread() async throws {
+        _ = try await view.open(fixture("long.epub"), at: nil)
+        let start = try #require(await view.go(toFraction: 0.5))
+        await cache.refresh(around: start)
+        await cache.commit(.forward)
+        let passage = try #require(try await view.call("""
+            const view = document.querySelector('foliate-view')
+            return view.getCFI(view.lastLocation.index ?? view.renderer.getContents()[0].index, view.lastLocation.range)
+            """, as: String.self))
+        await cache.commit(.backward)
+        #expect(view.currentLocation?.cfi == start.cfi)
+        await view.addHighlight(passage, color: HighlightColor.yellow.hex(.paper))
+        await cache.refresh(around: start)
+        await cache.neighboursReady()
+        let yellow = try #require(cache.image(for: .next))
+
+        await view.addHighlight(passage, color: HighlightColor.pink.hex(.paper))
+        await cache.refresh(around: start)
+        await cache.neighboursReady()
+        let pink = try #require(cache.image(for: .next))
+        #expect(ImageDiff.fractionDifferent(yellow, pink) > 0)
+        await cache.commit(.forward)
+        let difference = ImageDiff.fractionDifferent(try await snapshot(view), pink)
+        #expect(difference < Self.landingTolerance, "Landed \(difference) from its preview")
+    }
+
     // MARK: Helpers
 
     /// Refreshes, turns, then compares the real page with the preview it was promised.

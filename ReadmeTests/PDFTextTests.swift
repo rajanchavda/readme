@@ -310,6 +310,48 @@ private func fixture(_ name: String) throws -> URL {
         #expect(drawn.text == text)
     }
 
+    /// The colours of the marks on the page on show, sorted.
+    private func fills() async throws -> [String] {
+        try await view.call("""
+            \(Self.page)
+            return [...overlayer.element.querySelectorAll('g')].map(g => g.getAttribute('fill')).sort()
+            """, as: [String].self) ?? []
+    }
+
+    @Test func aPDFHighlightFoundElsewhereKeepsItsColour() async throws {
+        _ = try await open("pdf-book.pdf", at: "epubcfi(/6/6)")
+        let info = try await selected()
+        await view.clearSelection()
+        let elsewhere = try await cfi(line: 4, words: "Line 4")
+        let heard = moves()
+        await view.setHighlights([elsewhere], texts: [elsewhere: info.text], colors: [elsewhere: "#e8618c"])
+        await waitFor { !heard().isEmpty }
+        let to = try #require(heard().first).to
+        #expect(try await fills() == ["#e8618c"])
+        #expect(view.highlightColors == [to: "#e8618c"])
+    }
+
+    @Test func aPDFHighlightFoundOnAMarkedPassageLeavesItsColour() async throws {
+        _ = try await open("pdf-book.pdf", at: "epubcfi(/6/6)")
+        let info = try await selected()
+        await view.clearSelection()
+        let elsewhere = try await cfi(line: 4, words: "Line 4")
+        // Where its words are found, as the page writes it.
+        let first = moves()
+        await view.setHighlights([elsewhere], texts: [elsewhere: info.text], colors: [elsewhere: "#e8618c"])
+        await waitFor { !first().isEmpty }
+        let to = try #require(first().first).to
+        let heard = moves()
+        await view.setHighlights(
+            [elsewhere, to], texts: [elsewhere: info.text, to: info.text],
+            colors: [elsewhere: "#e8618c", to: "#4fb36a"])
+        await waitFor { !heard().isEmpty }
+        #expect(try #require(heard().first).to == to)
+        #expect(try await fills() == ["#4fb36a"])
+        #expect(view.highlightCFIs == [to])
+        #expect(view.highlightColors == [to: "#4fb36a"])
+    }
+
     @Test func aHighlightOnItsWordsStaysPut() async throws {
         _ = try await open("pdf-book.pdf")
         let info = try await selected()

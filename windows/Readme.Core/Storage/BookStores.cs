@@ -94,6 +94,19 @@ public sealed class HighlightStore(string directory)
         }
     }
 
+    /// <summary>Marks it in another colour.</summary>
+    public void Recolor(Guid id, HighlightColor color, string bookId)
+    {
+        lock (_lock)
+        {
+            var all = Read(bookId);
+            var place = all.FindIndex(h => h.Id == id);
+            if (place < 0 || all[place].Color == color) return;
+            all[place] = all[place].WithColor(color);
+            Write(all, bookId);
+        }
+    }
+
     public void Remove(Guid id, string bookId)
     {
         lock (_lock)

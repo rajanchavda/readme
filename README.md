@@ -19,7 +19,8 @@ turns with a page curl, set in a proper book typeface, with highlights, a page m
 - **Your choice of type.** EB Garamond, Literata or New York, with adjustable text size and
   line width.
 - **Themes.** Paper, Sepia and Night, or Auto to follow the Mac's light or dark appearance.
-- **Highlights.** Select text to highlight it, and see them all in the Highlights sidebar.
+- **Highlights.** Select text to highlight it in yellow, green, blue or pink, and see them all in the
+  Highlights sidebar. Click a highlight to change its colour or remove it.
 - **Page marker.** Mark a page with a ribbon and jump back to it later.
 - **Search.** Find any word or phrase in the book, and go straight to a result.
 - **Contents and Go to Page.** Jump to a chapter or a page number.
@@ -120,6 +121,7 @@ Press **?** (or **⌘/**) while reading to see these in the app.
 | → or Space | Next page |
 | ← | Previous page |
 | ⌘+ / ⌘− | Bigger / smaller text, or zoom in / out on a PDF |
+| 1–4 | Pick a colour for the selected words or highlight |
 | ⌘0 | Fit the page to the window (PDF) |
 | ⌘2 | Fit the page to the window's width (PDF) |
 | ⌘↑ or Home | Go to the start |

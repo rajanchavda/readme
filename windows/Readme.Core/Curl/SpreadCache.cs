@@ -12,10 +12,11 @@ public enum SpreadSlot
 
 /// <summary>
 /// Everything about the visible view that changes how a spread looks. <see cref="Zoom"/> is how many
-/// times the size that fits the pages are drawn at, for a book of fixed pages.
+/// times the size that fits the pages are drawn at, for a book of fixed pages. <see cref="HighlightColors"/>
+/// are the shades of <see cref="Highlights"/>, in their order, both joined by line breaks.
 /// </summary>
 public sealed record SpreadLayout(string? Book, double Width, double Height, double Scale, string Css, int Columns,
-    double? ColumnWidth, string Highlights, string HighlightColor, string Theme = "paper", double Zoom = 1)
+    double? ColumnWidth, string Highlights, string HighlightColors, string Theme = "paper", double Zoom = 1)
 {
     /// <summary>Bigger than fit page, as <see cref="PageZoom.IsPastFit"/> has it.</summary>
     public bool IsZoomed => Zoom > 1.001;

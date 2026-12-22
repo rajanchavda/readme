@@ -109,8 +109,9 @@ private func fixture(_ name: String) throws -> URL {
     /// The glow on a picked match is never the colour of the reader's own highlights, in any theme.
     @Test func theGlowIsNeverTheHighlightColour() {
         for theme in [Theme.paper, .sepia, .night] {
-            #expect(ReaderWindowController.glowColor(theme).lowercased()
-                    != ReaderWindowController.highlightColor(theme).lowercased())
+            for color in HighlightColor.allCases {
+                #expect(ReaderWindowController.glowColor(theme).lowercased() != color.hex(theme).lowercased())
+            }
         }
     }
 

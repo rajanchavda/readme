@@ -20,6 +20,7 @@ abstract class Sidebar
 {
     public const double Width = 280;
     protected Rgba Ink = ReadingCss.Colors(Theme.Paper).Ink;
+    protected Theme Look = Theme.Paper;
     protected ListView List = new();
     readonly Rectangle _edge = new() { Width = 1, HorizontalAlignment = HorizontalAlignment.Right };
 
@@ -34,6 +35,7 @@ abstract class Sidebar
 
     public void SetTheme(Theme theme)
     {
+        Look = theme;
         Ink = ReadingCss.Colors(theme).Ink;
         Root.Background = ToolStyle.Sidebar(theme);
         Root.RequestedTheme = theme == Theme.Night ? ElementTheme.Dark : ElementTheme.Light;
@@ -209,14 +211,38 @@ sealed class HighlightsSidebar() : Sidebar("Highlights")
 {
     public const string EmptyText = "No highlights yet. Select text to highlight it.";
 
+    /// <summary>The filter's strip above the list. The list starts below it, so no row passes behind the dots.</summary>
+    const double FilterHeight = 28, FilterTop = 10;
+
+    IReadOnlyList<Highlight> _all = [];
+    HighlightFilter _filter;
+
+    /// <summary>The rows on show: all of the book's highlights, or those the filter lets through.</summary>
     public IReadOnlyList<Highlight> Highlights { get; private set; } = [];
+    public HighlightColor? Filter => _filter.Color;
     public event Action<Highlight>? Chosen;
     public event Action<Highlight>? Removed;
 
-    public void Show(IReadOnlyList<Highlight> highlights)
+    /// <summary>Lists only the highlights in <paramref name="color"/>, or all with null.</summary>
+    public void Choose(HighlightColor? color)
     {
+        _filter = new(color);
+        Show(_all);
+        // The pressed dot was made anew, so the keyboard goes to what it lists.
+        Focus();
+    }
+
+    /// <summary>Another book's list starts at all.</summary>
+    public void ResetFilter() => _filter = new(null);
+
+    public void Show(IReadOnlyList<Highlight> all)
+    {
+        _all = all;
+        _filter = _filter.Updated(all);
+        var highlights = _filter.Shown(all);
         Highlights = highlights;
         Fill(highlights.Select(Row), highlights.Count > 0 ? 0 : -1, 64);
+        if (HighlightFilter.IsUseful(all)) ShowFilter();
         if (highlights.Count == 0)
             Root.Children.Add(new TextBlock
             {
@@ -230,10 +256,36 @@ sealed class HighlightsSidebar() : Sidebar("Highlights")
             });
     }
 
+    void ShowFilter()
+    {
+        List.Margin = new Thickness(0, FilterTop + FilterHeight, 0, 0);
+        var strip = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Height = FilterHeight,
+            Margin = new Thickness(8, FilterTop, 8, 0),
+            VerticalAlignment = VerticalAlignment.Top,
+        };
+        var every = new Button { Content = "All", Height = FilterHeight, MinWidth = 0, MinHeight = 0 };
+        ToolStyle.QuietOnPage(every, Ink.WithAlpha(Filter == null ? 1 : 0.5));
+        every.Padding = new Thickness(8, 0, 8, 0);
+        AutomationProperties.SetName(every, "All colours");
+        if (Filter == null) AutomationProperties.SetItemStatus(every, "Selected");
+        every.Click += (_, _) => Choose((HighlightColor?)null);
+        strip.Children.Add(every);
+        foreach (var color in HighlightFilter.Used(_all))
+        {
+            var dot = ColorDot.Create(color, Look, isRinged: color == Filter);
+            dot.Click += (_, _) => Choose(color);
+            strip.Children.Add(dot);
+        }
+        Root.Children.Add(strip);
+    }
+
     FrameworkElement Row(Highlight highlight)
     {
         var text = highlight.Text.ReplaceLineEndings(" ");
-        var panel = new StackPanel { Margin = new Thickness(14, 6, 14, 6), VerticalAlignment = VerticalAlignment.Center };
+        var panel = new StackPanel { Margin = new Thickness(24, 6, 14, 6), VerticalAlignment = VerticalAlignment.Center };
         panel.Children.Add(new TextBlock
         {
             Text = text,
@@ -252,9 +304,19 @@ sealed class HighlightsSidebar() : Sidebar("Highlights")
             Margin = new Thickness(0, 3, 0, 0),
         });
         var row = new Grid { MinHeight = 64, Background = ToolStyle.Clear };
+        row.Children.Add(new Rectangle
+        {
+            Width = 3,
+            RadiusX = 1.5,
+            RadiusY = 1.5,
+            Margin = new Thickness(14, 9, 0, 9),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Fill = ToolStyle.Brush(Rgba.Hex(Convert.ToInt32(ToolColors.Highlight(highlight.Color, Look)[1..], 16))),
+        });
         row.Children.Add(panel);
         ToolTipService.SetToolTip(row, highlight.Text);
-        AutomationProperties.SetName(row, highlight.ChapterTitle is { } chapter ? $"{text}, {chapter}" : text);
+        var name = $"{highlight.Color} highlight, {text}";
+        AutomationProperties.SetName(row, highlight.ChapterTitle is { } chapter ? $"{name}, {chapter}" : name);
         var menu = new MenuFlyout();
         var remove = new MenuFlyoutItem { Text = "Remove Highlight" };
         remove.Click += (_, _) => Removed?.Invoke(highlight);

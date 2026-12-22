@@ -68,6 +68,49 @@ private func fixture(_ name: String) throws -> URL {
         #expect((0...1).contains(info.fraction))
     }
 
+    /// The colours of the marks on the page, sorted.
+    private func fills() async throws -> [String] {
+        try await view.call("""
+            const overlay = \(Self.doc.replacingOccurrences(of: ".doc", with: ".overlayer.element"))
+            return [...overlay.querySelectorAll('g')].map(g => g.getAttribute('fill')).sort()
+            """, as: [String].self) ?? []
+    }
+
+    /// The CFI of the characters from `start` to `end` of the first real text.
+    private func cfi(_ start: Int, _ end: Int) async throws -> String {
+        try #require(try await view.call("""
+            const view = document.querySelector('foliate-view')
+            const { doc, index } = view.renderer.getContents()[0]
+            const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
+            let node = walker.nextNode()
+            while (node && node.textContent.trim().length < 30) node = walker.nextNode()
+            const range = doc.createRange()
+            range.setStart(node, start)
+            range.setEnd(node, end)
+            return view.getCFI(index, range)
+            """, arguments: ["start": start, "end": end], as: String.self))
+    }
+
+    @Test func eachHighlightIsDrawnInItsOwnColour() async throws {
+        _ = try await view.open(fixture("long.epub"), at: nil)
+        let one = try await cfi(0, 8), two = try await cfi(12, 20)
+        await view.setHighlights([one, two], colors: [one: "#4fb36a", two: "#e8618c"])
+        #expect(try await fills() == ["#4fb36a", "#e8618c"])
+        #expect(view.highlightColors == [one: "#4fb36a", two: "#e8618c"])
+        await view.removeHighlight(one)
+        #expect(try await fills() == ["#e8618c"])
+        #expect(view.highlightColors == [two: "#e8618c"])
+    }
+
+    @Test func addingAMarkedPassageAgainRecoloursIt() async throws {
+        _ = try await view.open(fixture("long.epub"), at: nil)
+        let one = try await cfi(0, 8)
+        await view.addHighlight(one, color: "#f2c744")
+        await view.addHighlight(one, color: "#3d8fd1")
+        #expect(try await fills() == ["#3d8fd1"])
+        #expect(view.highlightCFIs == [one])
+    }
+
     @Test func collapsedSelectionIsReportedAsNone() async throws {
         _ = try await view.open(fixture("long.epub"), at: nil)
         try await selectFirstWords()

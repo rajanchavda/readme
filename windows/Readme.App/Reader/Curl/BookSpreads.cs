@@ -100,8 +100,12 @@ sealed class OffscreenSpreads(BookWebView book) : IOffscreenSpreadView<SpreadIma
                 await book.SetSlideAsync(false);
                 _styled = null;
             }
-            if (_styled?.Highlights != layout.Highlights || _styled?.HighlightColor != layout.HighlightColor)
-                await book.SetHighlightsAsync(layout.Highlights.Length == 0 ? [] : layout.Highlights.Split('\n'), layout.HighlightColor);
+            if (_styled?.Highlights != layout.Highlights || _styled?.HighlightColors != layout.HighlightColors)
+            {
+                string[] cfis = layout.Highlights.Length == 0 ? [] : layout.Highlights.Split('\n');
+                var colors = cfis.Zip(layout.HighlightColors.Split('\n')).ToDictionary(pair => pair.First, pair => pair.Second);
+                await book.SetHighlightsAsync(cfis, colors);
+            }
             _styled = layout;
             await book.SettleAsync();
             return true;

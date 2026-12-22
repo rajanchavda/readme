@@ -443,15 +443,18 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
             notice = reader.NoticeText,
         });
 
-        // Highlights: select words, press Highlight; Ctrl+Shift+H lists them; then remove it.
+        // Highlights: select words, mark them green; Ctrl+Shift+H lists them; change it to pink, mark
+        // others yellow with a key, list only the pink; then remove both.
         var selected = (await SelectWordsAsync()).ToString();
         await Task.Delay(800);
-        var bar = new { shown = reader.Bar.IsShown, mode = reader.Bar.Shown.ToString() };
+        var bar = new { shown = reader.Bar.IsShown, current = reader.Bar.Current?.ToString() };
         await Shot("t5-highlight-bar");
-        reader.Bar.Press();
+        reader.Bar.Press(HighlightColor.Green);
         await reader.MarkedAsync();
         await Task.Delay(800);
-        List<string> stored = reader.BookId is { } id3 ? library.Highlights.Highlights(id3).Select(h => h.Text).ToList() : [];
+        List<string> Stored() => reader.BookId is { } id3
+            ? library.Highlights.Highlights(id3).Select(h => $"{h.ColorName}: {h.Text}").ToList() : [];
+        var stored = Stored();
         await Shot("t6-highlighted");
         await Key("H", ctrl: true, delay: 800);
         var panel = new { shown = reader.IsShowingHighlights, rows = reader.HighlightsPanel.Highlights.Count, focused = reader.HighlightsPanel.HasFocus };
@@ -461,11 +464,39 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
         var closedOnChoose = !reader.IsShowingHighlights;
         await SelectWordsAsync();
         await Task.Delay(800);
-        var removeMode = reader.Bar.IsShown ? reader.Bar.Shown.ToString() : null;
-        reader.Bar.Press();
+        var ringed = reader.Bar.IsShown ? reader.Bar.Current?.ToString() : null;
+        await Shot("t7-edit-bar");
+        reader.Bar.Press(HighlightColor.Pink);
         await reader.MarkedAsync();
         await Task.Delay(500);
-        Record("highlights", new { selected, bar, stored, panel, closedOnChoose, removeMode, left = reader.BookHighlights.Count });
+        var recoloured = Stored();
+        await SelectWordsAsync("0.75");
+        await Task.Delay(800);
+        await Key("1", delay: 300);
+        await reader.MarkedAsync();
+        await Task.Delay(500);
+        var two = Stored();
+        await Key("H", ctrl: true, delay: 800);
+        reader.HighlightsPanel.Choose(HighlightColor.Pink);
+        await Task.Delay(500);
+        var pinkOnly = reader.HighlightsPanel.Highlights.Select(h => h.Color.ToString()).ToList();
+        await Shot("t7-filtered");
+        // Without its pink one, the list goes back to all.
+        reader.HighlightsPanel.Remove(0);
+        await reader.MarkedAsync();
+        await Task.Delay(500);
+        var afterRemoving = new { filter = reader.HighlightsPanel.Filter?.ToString(), rows = reader.HighlightsPanel.Highlights.Count };
+        await Key("H", ctrl: true, delay: 800);
+        await SelectWordsAsync("0.75");
+        await Task.Delay(800);
+        reader.Bar.PressRemove();
+        await reader.MarkedAsync();
+        await Task.Delay(500);
+        Record("highlights", new
+        {
+            selected, bar, stored, panel, closedOnChoose, ringed, recoloured, two, pinkOnly, afterRemoving,
+            left = reader.BookHighlights.Count,
+        });
         await Key("H", ctrl: true, delay: 800);
         await Shot("t8-no-highlights");
         await Key("H", ctrl: true, delay: 600);
@@ -545,7 +576,7 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
     /// Selects twenty characters of the words in the middle of the left-hand page, then lets go, as a
     /// drag there would: the page's own selection reporting does the rest (HighlightBridgeTests.swift).
     /// </summary>
-    Task<System.Text.Json.JsonElement> SelectWordsAsync() => reader.Book.EvaluateAsync("""
+    Task<System.Text.Json.JsonElement> SelectWordsAsync(string across = "0.25") => reader.Book.EvaluateAsync("""
         (() => {
             const renderer = document.querySelector('foliate-view').renderer
             const box = renderer.getBoundingClientRect()
@@ -573,7 +604,7 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
             }
             return null
         })()
-        """);
+        """.Replace("box.width * 0.25", $"box.width * {across}"));
 
     /// <summary>Reads the whole book with the arrow key, from the first page to the last, then back a few.</summary>
     async Task WholeBookAsync(string book)
@@ -654,7 +685,7 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
         for (var i = 0; i < 6; i++) await Key("ArrowRight", delay: 500);
         await SelectWordsAsync();
         await Task.Delay(500);
-        reader.Bar.Press();
+        reader.Bar.Press(HighlightColor.Yellow);
         await Task.Delay(500);
         await Key("d", ctrl: true, delay: 600);
         for (var i = 0; i < 2; i++) await Key("ArrowRight", delay: 500);

@@ -1,10 +1,14 @@
+import AppKit
 import Foundation
 import Testing
 @testable import Readme
 
-private func mark(_ cfi: String, fraction: Double, text: String = "some words") -> Highlight {
-    Highlight(cfi: cfi, text: text, chapterTitle: "Chapter 1", fraction: fraction)
+private func mark(_ cfi: String, fraction: Double, text: String = "some words",
+                  color: HighlightColor = .yellow) -> Highlight {
+    Highlight(cfi: cfi, text: text, chapterTitle: "Chapter 1", fraction: fraction, color: color)
 }
+
+private final class HighlightFixtures {}
 
 @Suite struct HighlightStoreTests {
     @Test func roundTripInReadingOrder() async throws {
@@ -98,6 +102,90 @@ private func mark(_ cfi: String, fraction: Double, text: String = "some words") 
         #expect(await store.highlights(bookID: "book").isEmpty)
     }
 
+    @Test func aHighlightFromBeforeColoursIsYellow() async throws {
+        let folder = try positionsFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let root = try #require(Bundle(for: HighlightFixtures.self).url(forResource: "Fixtures", withExtension: nil))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(
+            at: root.appendingPathComponent("Golden/highlights.json"), to: folder.appendingPathComponent("book.json"))
+        let store = HighlightStore(directory: folder)
+        let old = await store.highlights(bookID: "book")
+        #expect(old.count == 2)
+        #expect(old.allSatisfy { $0.colorName == nil && $0.color == .yellow })
+        await store.add(mark("epubcfi(/6/20!/4,/1:0,/1:4)", fraction: 0.9), bookID: "book")
+        #expect(await store.highlights(bookID: "book").count == 3)
+    }
+
+    @Test func aColourSurvivesARestart() async throws {
+        let folder = try positionsFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let one = mark("epubcfi(/6/2!/4,/1:0,/1:4)", fraction: 0.1, color: .pink)
+        await HighlightStore(directory: folder).add(one, bookID: "book")
+        #expect(await HighlightStore(directory: folder).highlights(bookID: "book").map(\.color) == [.pink])
+        let file = try String(contentsOf: folder.appendingPathComponent("book.json"), encoding: .utf8)
+        #expect(file.contains(#""color":"pink""#))
+    }
+
+    @Test func anUnknownColourIsKept() async throws {
+        let folder = try positionsFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = HighlightStore(directory: folder)
+        await store.add(mark("epubcfi(/6/2!/4,/1:0,/1:4)", fraction: 0.1, color: .pink), bookID: "book")
+        let place = folder.appendingPathComponent("book.json")
+        try String(contentsOf: place, encoding: .utf8).replacingOccurrences(of: #""pink""#, with: #""purple""#)
+            .write(to: place, atomically: true, encoding: .utf8)
+        #expect(await store.highlights(bookID: "book").map(\.color) == [.yellow])
+        await store.add(mark("epubcfi(/6/4!/4,/1:0,/1:4)", fraction: 0.2), bookID: "book")
+        #expect(try String(contentsOf: place, encoding: .utf8).contains(#""color":"purple""#))
+    }
+
+    @Test func recolorChangesOnlyThatOne() async throws {
+        let folder = try positionsFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = HighlightStore(directory: folder)
+        await store.add(mark("epubcfi(/6/2!/4,/1:0,/1:4)", fraction: 0.1), bookID: "book")
+        await store.add(mark("epubcfi(/6/4!/4,/1:0,/1:4)", fraction: 0.2, color: .green), bookID: "book")
+        let before = await store.highlights(bookID: "book")
+        await store.recolor(id: before[0].id, to: .blue, bookID: "book")
+        var expected = before
+        expected[0].color = .blue
+        let after = await store.highlights(bookID: "book")
+        #expect(after == expected)
+        #expect(after.map(\.color) == [.blue, .green])
+    }
+
+    @Test func mergeKeepsTheColourAlreadyHere() async throws {
+        let folder = try positionsFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = HighlightStore(directory: folder)
+        await store.add(mark("epubcfi(/6/2!/4,/1:0,/1:4)", fraction: 0.1, color: .green), bookID: "book")
+        let incoming = mark("epubcfi(/6/2!/4,/1:0,/1:4)", fraction: 0.1, color: .pink)
+        #expect(await store.merge([incoming], bookID: "book") == 0)
+        #expect(await store.highlights(bookID: "book").map(\.color) == [.green])
+    }
+
+    @Test func aMoveKeepsTheColour() async throws {
+        let folder = try positionsFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = HighlightStore(directory: folder)
+        let free = "epubcfi(/6/2!/4/4/6,/1:0,/1:4)", taken = "epubcfi(/6/4!/4,/1:0,/1:4)"
+        await store.add(mark("epubcfi(/6/2!/4,/1:0,/1:4)", fraction: 0.1, color: .blue), bookID: "book")
+        await store.add(mark(taken, fraction: 0.2, color: .pink), bookID: "book")
+        await store.move(from: "epubcfi(/6/2!/4,/1:0,/1:4)", to: free, bookID: "book")
+        #expect(await store.highlights(bookID: "book").map(\.color) == [.blue, .pink])
+        await store.move(from: free, to: taken, bookID: "book")
+        #expect(await store.highlights(bookID: "book").map(\.color) == [.pink])
+    }
+
+    @Test func everyShadeIsItsOwn() {
+        for theme in [Theme.paper, .sepia, .night] {
+            #expect(Set(HighlightColor.allCases.map { $0.hex(theme) }).count == 4)
+        }
+        #expect(HighlightColor.yellow.hex(.sepia) == "#e39a00")
+        #expect(HighlightColor.allCases.map(\.title) == ["Yellow", "Green", "Blue", "Pink"])
+    }
+
     @MainActor
     @Test func removingABookDeletesItsHighlights() async throws {
         let folder = try positionsFolder()
@@ -115,13 +203,47 @@ private func mark(_ cfi: String, fraction: Double, text: String = "some words") 
     @MainActor
     @Test func barStaysInsideAndAboveTheWords() {
         let bounds = CGRect(x: 0, y: 0, width: 1000, height: 700)
-        let above = HighlightBar.frame(for: CGRect(x: 400, y: 300, width: 100, height: 20), in: bounds)
-        #expect(above.minY > 320)
-        #expect(abs(above.midX - 450) < 1)
-        let nearEdge = HighlightBar.frame(for: CGRect(x: 0, y: 300, width: 10, height: 20), in: bounds)
-        #expect(nearEdge.minX >= 0)
-        let nearTop = HighlightBar.frame(for: CGRect(x: 400, y: 660, width: 100, height: 20), in: bounds)
-        #expect(nearTop.maxY <= 700)
-        #expect(nearTop.maxY <= 660)
+        for mode in [HighlightBar.Mode.add, .edit(.green)] {
+            func frame(_ x: CGFloat, _ y: CGFloat, width: CGFloat = 100) -> CGRect {
+                HighlightBar.frame(for: CGRect(x: x, y: y, width: width, height: 20), in: bounds, mode: mode)
+            }
+            let above = frame(400, 300)
+            #expect(above.size == HighlightBar.size(mode))
+            #expect(above.minY > 320)
+            #expect(abs(above.midX - 450) < 1)
+            #expect(frame(0, 300, width: 10).minX == 8)
+            #expect(frame(990, 300, width: 10).maxX == 992)
+            #expect(frame(400, 660).maxY <= 660)
+        }
+        #expect(HighlightBar.size(.add) == NSSize(width: 120, height: 30))
+        #expect(HighlightBar.size(.edit(.blue)) == NSSize(width: 192, height: 30))
+    }
+
+    @MainActor
+    @Test func keysOneToFourPickAColour() {
+        #expect(["1", "2", "3", "4"].map { HighlightBar.color(forKey: $0, modifiers: []) }
+                == [.yellow, .green, .blue, .pink])
+        #expect(HighlightBar.color(forKey: "4", modifiers: [.capsLock, .numericPad]) == .pink)
+        #expect(HighlightBar.color(forKey: "5", modifiers: []) == nil)
+        #expect(HighlightBar.color(forKey: "0", modifiers: []) == nil)
+        #expect(HighlightBar.color(forKey: "", modifiers: []) == nil)
+        #expect(HighlightBar.color(forKey: "2", modifiers: [.command]) == nil)
+        // On an AZERTY keyboard the top row's digits need Shift.
+        #expect(HighlightBar.color(forKey: "2", modifiers: [.shift]) == .green)
+        #expect(HighlightBar.color(forKey: "2", modifiers: [.shift, .command]) == nil)
+    }
+
+    /// The dots say what they are and which is the highlight's own.
+    @MainActor
+    @Test func theBarRingsTheHighlightsColour() {
+        let bar = HighlightBar(frame: .zero)
+        bar.show(.edit(.blue))
+        #expect(bar.dots.map(\.isRinged) == [false, false, true, false])
+        #expect(bar.dots.map { $0.accessibilityLabel() } == ["Yellow", "Green", "Blue", "Pink"])
+        #expect(bar.dots.map(\.toolTip) == ["Yellow", "Green", "Blue", "Pink"])
+        #expect(bar.isRemoveShown)
+        bar.show(.add)
+        #expect(bar.dots.allSatisfy { !$0.isRinged })
+        #expect(!bar.isRemoveShown)
     }
 }

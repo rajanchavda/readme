@@ -190,6 +190,8 @@ public static class ShortcutsHelp
                 RowFor(ReaderCommand.SmallerText),
                 RowFor(ReaderCommand.FitPage),
                 RowFor(ReaderCommand.FitWidth),
+                // While the highlight bar shows, over selected words or a highlight.
+                new(["1", "4"], "Pick a highlight colour, 1 to 4"),
             ]),
             new("Moving Around", [
                 RowFor(ReaderCommand.GoToStart),
@@ -257,23 +259,47 @@ public static class ShortcutsHelp
     };
 }
 
+/// <summary>The keys that pick a colour while the highlight bar shows: 1 to 4, in the dots' order
+/// (HighlightBar.color). Shift is let through, as an AZERTY keyboard needs it for a digit.</summary>
+public static class HighlightKeys
+{
+    public static HighlightColor? ColorOf(string key, Modifiers modifiers) =>
+        (modifiers & ~Modifiers.Shift) != Modifiers.None ? null : key switch
+        {
+            "1" => HighlightColor.Yellow,
+            "2" => HighlightColor.Green,
+            "3" => HighlightColor.Blue,
+            "4" => HighlightColor.Pink,
+            _ => null,
+        };
+}
+
 /// <summary>The reading tools' colours (from ReaderWindowController.swift and ReaderToolbar.swift).</summary>
 public static class ToolColors
 {
-    /// <summary>A warm yellow, deeper on the night page; yellow vanishes into sepia, so that one's a soft blue.</summary>
-    public static string Highlight(Theme theme) => theme switch
+    /// <summary>A highlight colour's shade on the theme's page, drawn there at 30% strength (HighlightColor.swift).</summary>
+    public static string Highlight(HighlightColor color, Theme theme) => (color, theme) switch
     {
-        Theme.Sepia => "#4f9fd0",
-        Theme.Night => "#d9a63a",
+        (HighlightColor.Green, Theme.Sepia) => "#3f9e58",
+        (HighlightColor.Green, Theme.Night) => "#4fae6a",
+        (HighlightColor.Green, _) => "#4fb36a",
+        (HighlightColor.Blue, Theme.Sepia) => "#3a86c8",
+        (HighlightColor.Blue, Theme.Night) => "#4a9be0",
+        (HighlightColor.Blue, _) => "#3d8fd1",
+        (HighlightColor.Pink, Theme.Sepia) => "#d9487a",
+        (HighlightColor.Pink, Theme.Night) => "#e0668f",
+        (HighlightColor.Pink, _) => "#e8618c",
+        (_, Theme.Sepia) => "#e39a00",
+        (_, Theme.Night) => "#d9a63a",
         _ => "#f2c744",
     };
 
-    /// <summary>A picked search match's glow, which no highlight has, so it's never taken for one.</summary>
+    /// <summary>A picked search match's glow: a purple, which no highlight can have, so it's never taken for one.</summary>
     public static string Glow(Theme theme) => theme switch
     {
-        Theme.Sepia => "#e0703c",
-        Theme.Night => "#5aa9e6",
-        _ => "#3d8fd1",
+        Theme.Sepia => "#7a3fc4",
+        Theme.Night => "#a87bf0",
+        _ => "#8a4fd0",
     };
 
     static byte Channel(double share) => (byte)Math.Round(share * 255);
@@ -295,19 +321,22 @@ public static class ToolColors
 /// <summary>Where the floating pieces go (HighlightBar.frame and MarkerRibbon.frame), from the top left.</summary>
 public static class ToolPlacement
 {
-    public const double BarWidth = 104, BarHeight = 30, BarGap = 8;
+    /// <summary>The bar's width over selected words, and over a highlight, which adds Remove.</summary>
+    public const double AddBarWidth = 120, EditBarWidth = 192;
+    public const double BarHeight = 30, BarGap = 8;
     public const double RibbonWidth = 14, RibbonHeight = 36, RibbonInset = 34, RibbonNotch = 6;
 
     /// <summary>The highlight bar for words at <paramref name="target"/>: centred above them, or below if there's no room, kept inside.</summary>
-    public static Box HighlightBar(Box target, Box bounds)
+    public static Box HighlightBar(Box target, Box bounds, bool isEditing)
     {
         const double inset = 8;
-        var x = target.X + target.Width / 2 - BarWidth / 2;
-        x = Math.Min(Math.Max(x, bounds.X + inset), bounds.Right - BarWidth - inset);
+        var width = isEditing ? EditBarWidth : AddBarWidth;
+        var x = target.X + target.Width / 2 - width / 2;
+        x = Math.Min(Math.Max(x, bounds.X + inset), bounds.Right - width - inset);
         var y = target.Y - BarGap - BarHeight;
         if (y < bounds.Y + inset) y = target.Bottom + BarGap;
         y = Math.Min(Math.Max(y, bounds.Y + inset), bounds.Bottom - BarHeight - inset);
-        return new Box(x, y, BarWidth, BarHeight);
+        return new Box(x, y, width, BarHeight);
     }
 
     /// <summary>The ribbon hangs from the top of the right-hand page, or the one page, <see cref="RibbonInset"/> in from its outer edge.</summary>

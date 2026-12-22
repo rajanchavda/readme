@@ -49,7 +49,8 @@ final class SpreadCache {
         var columns: Int
         var columnWidth: Double?
         var highlights: [String]
-        var highlightColor: String
+        /// Their shades, by CFI.
+        var highlightColors: [String: String]
         var zoom: PageZoom
     }
 
@@ -275,7 +276,7 @@ final class SpreadCache {
             columns: visible.columns,
             columnWidth: visible.columnWidth,
             highlights: visible.highlightCFIs,
-            highlightColor: visible.highlightColor,
+            highlightColors: visible.highlightColors,
             zoom: visible.zoom)
     }
 
@@ -373,8 +374,8 @@ final class SpreadCache {
                 css: layout.css, columns: layout.columns, columnWidth: layout.columnWidth, theme: layout.theme)
             guard !Task.isCancelled else { return false }
         }
-        if offscreen.highlightCFIs != layout.highlights || offscreen.highlightColor != layout.highlightColor {
-            await offscreen.setHighlights(layout.highlights, color: layout.highlightColor)
+        if offscreen.highlightCFIs != layout.highlights || offscreen.highlightColors != layout.highlightColors {
+            await offscreen.setHighlights(layout.highlights, colors: layout.highlightColors)
             guard !Task.isCancelled else { return false }
         }
         if offscreen.bookURL != book || !offscreen.isBookOpen {

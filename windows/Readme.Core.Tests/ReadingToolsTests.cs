@@ -272,6 +272,30 @@ public sealed class ShortcutsHelpTests
     }
 }
 
+[TestClass]
+public sealed class HighlightKeysTests
+{
+    [TestMethod]
+    public void KeysOneToFourPickAColour()
+    {
+        CollectionAssert.AreEqual(
+            new HighlightColor?[] { HighlightColor.Yellow, HighlightColor.Green, HighlightColor.Blue, HighlightColor.Pink },
+            new[] { "1", "2", "3", "4" }.Select(k => HighlightKeys.ColorOf(k, Modifiers.None)).ToArray());
+        Assert.IsNull(HighlightKeys.ColorOf("5", Modifiers.None));
+        Assert.IsNull(HighlightKeys.ColorOf("0", Modifiers.None));
+        Assert.IsNull(HighlightKeys.ColorOf("", Modifiers.None));
+        Assert.IsNull(HighlightKeys.ColorOf("2", Modifiers.Ctrl));
+        // On an AZERTY keyboard the top row's digits need Shift.
+        Assert.AreEqual(HighlightColor.Green, HighlightKeys.ColorOf("2", Modifiers.Shift));
+        Assert.IsNull(HighlightKeys.ColorOf("2", Modifiers.Shift | Modifiers.Ctrl));
+    }
+
+    [TestMethod]
+    public void PickingAColourIsInThePanel() =>
+        CollectionAssert.Contains(ShortcutsHelp.Sections.Single(s => s.Title == "Reading").Rows,
+            new ShortcutsHelp.Row(["1", "4"], "Pick a highlight colour, 1 to 4"));
+}
+
 /// <summary>Ported from HighlightBar.frame and MarkerRibbon.frame, measured from the top left.</summary>
 [TestClass]
 public sealed class ToolPlacementTests
@@ -281,22 +305,26 @@ public sealed class ToolPlacementTests
     [TestMethod]
     public void TheBarSitsCentredAboveTheWords()
     {
-        var bar = ToolPlacement.HighlightBar(new Box(400, 300, 200, 20), Desk);
-        Assert.AreEqual(new Box(448, 262, 104, 30), bar);
+        var bar = ToolPlacement.HighlightBar(new Box(400, 300, 200, 20), Desk, isEditing: false);
+        Assert.AreEqual(new Box(440, 262, 120, 30), bar);
+        Assert.AreEqual(new Box(404, 262, 192, 30), ToolPlacement.HighlightBar(new Box(400, 300, 200, 20), Desk, isEditing: true));
     }
 
     [TestMethod]
     public void WithNoRoomAboveItGoesBelow()
     {
-        var bar = ToolPlacement.HighlightBar(new Box(400, 10, 200, 20), Desk);
+        var bar = ToolPlacement.HighlightBar(new Box(400, 10, 200, 20), Desk, isEditing: true);
         Assert.AreEqual(38, bar.Y);
     }
 
     [TestMethod]
     public void TheBarStaysInside()
     {
-        Assert.AreEqual(8, ToolPlacement.HighlightBar(new Box(0, 300, 20, 20), Desk).X);
-        Assert.AreEqual(1000 - 104 - 8, ToolPlacement.HighlightBar(new Box(990, 300, 10, 20), Desk).X);
+        foreach (var isEditing in new[] { false, true })
+        {
+            Assert.AreEqual(8, ToolPlacement.HighlightBar(new Box(0, 300, 20, 20), Desk, isEditing).X);
+            Assert.AreEqual(992, ToolPlacement.HighlightBar(new Box(990, 300, 10, 20), Desk, isEditing).Right);
+        }
     }
 
     [TestMethod]
@@ -307,6 +335,7 @@ public sealed class ToolPlacementTests
     public void HighlightsAndGlowNeverShareAColour()
     {
         foreach (var theme in Enum.GetValues<Theme>())
-            Assert.AreNotEqual(ToolColors.Highlight(theme), ToolColors.Glow(theme), theme.ToString());
+            foreach (var color in Enum.GetValues<HighlightColor>())
+                Assert.AreNotEqual(ToolColors.Highlight(color, theme), ToolColors.Glow(theme), $"{color} {theme}");
     }
 }

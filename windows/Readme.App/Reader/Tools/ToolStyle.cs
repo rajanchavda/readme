@@ -45,6 +45,18 @@ static class ToolStyle
     }
 
     /// <summary>
+    /// A quiet button on the page's own colour, where a white fill wouldn't show: a faint wash of the
+    /// ink under the pointer, and a stronger one when pressed.
+    /// </summary>
+    public static T QuietOnPage<T>(T button, Rgba ink) where T : ButtonBase
+    {
+        Quiet(button, ink);
+        button.Resources["ButtonBackgroundPointerOver"] = Brush(ink.WithAlpha(0.06));
+        button.Resources["ButtonBackgroundPressed"] = Brush(ink.WithAlpha(0.12));
+        return button;
+    }
+
+    /// <summary>
     /// The mockup's buttons: no border, a faint white fill under the pointer and a stronger one when
     /// chosen or pressed, in the ink given. The template's own looks are replaced through its resources.
     /// </summary>
