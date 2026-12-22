@@ -535,6 +535,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
         closeHighlights()
         hideHighlightBar()
         bookHighlights = []
+        highlightsPanel.resetFilter()
         setBookMarker(nil)
         turnWatch?.cancel()
         isTurning = false
@@ -2019,6 +2020,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     var isShowingPageField: Bool { isPageFieldShown }
     var isShowingHighlights: Bool { isHighlightsShown }
     var highlightsShown: [Highlight] { highlightsPanel.highlights }
+    var highlightFilter: HighlightColor? { highlightsPanel.filter }
+    func filterHighlights(by color: HighlightColor?) { highlightsPanel.choose(filter: color) }
     func pressHighlightBar(_ action: HighlightBar.Action = .color(.yellow)) { highlightBar.press(action) }
     var highlightBarMode: HighlightBar.Mode? { highlightBar.isHidden ? nil : highlightBar.mode }
     var contentsEntries: [TOCEntry] { contents.entries }

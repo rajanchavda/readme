@@ -29,6 +29,77 @@ private func fixture(_ name: String) throws -> URL {
         sidebar.choose(row: 5)
         #expect(chosen == two)
     }
+
+    private func marks(_ colors: [HighlightColor]) -> [Highlight] {
+        colors.enumerated().map { place, color in
+            Highlight(cfi: "epubcfi(/6/\(place * 2 + 2)!/4,/1:0,/1:4)", text: "words \(place)", chapterTitle: "Loomings",
+                      fraction: Double(place) / 10, color: color)
+        }
+    }
+
+    private func sidebar(showing marks: [Highlight]) -> HighlightsSidebar {
+        let sidebar = HighlightsSidebar(frame: NSRect(x: 0, y: 0, width: 280, height: 600))
+        sidebar.show(marks)
+        return sidebar
+    }
+
+    @Test func theFilterOffersOnlyColoursInUse() {
+        #expect(HighlightFilter.used(in: marks([.pink, .yellow, .pink])) == [.yellow, .pink])
+        let sidebar = sidebar(showing: marks([.pink, .yellow, .pink]))
+        #expect(sidebar.isFilterShown)
+        #expect(sidebar.filterColors == [.yellow, .pink])
+    }
+
+    @Test func oneColourNeedsNoFilter() {
+        #expect(!sidebar(showing: marks([.yellow, .yellow])).isFilterShown)
+        #expect(!sidebar(showing: []).isFilterShown)
+    }
+
+    @Test func aColourShowsOnlyItsRows() {
+        let all = marks([.yellow, .pink, .green, .pink])
+        let sidebar = sidebar(showing: all)
+        var chosen: Highlight?
+        var removed: Highlight?
+        sidebar.onChoose = { chosen = $0 }
+        sidebar.onRemove = { removed = $0 }
+        sidebar.choose(filter: .pink)
+        #expect(sidebar.highlights == [all[1], all[3]])
+        sidebar.choose(row: 0)
+        sidebar.remove(row: 0)
+        #expect(chosen == all[1])
+        #expect(removed == all[1])
+        sidebar.choose(filter: nil)
+        #expect(sidebar.highlights == all)
+    }
+
+    /// Review focus 5 of the highlight colours plan.
+    @Test func losingTheLastOfAColourShowsAll() {
+        let all = marks([.yellow, .pink, .green])
+        let sidebar = sidebar(showing: all)
+        sidebar.choose(filter: .pink)
+        sidebar.show([all[0], all[2]])
+        #expect(sidebar.filter == nil)
+        #expect(sidebar.highlights == [all[0], all[2]])
+    }
+
+    @Test func theFilterStaysWhenTheListChanges() {
+        let sidebar = sidebar(showing: marks([.yellow, .pink]))
+        sidebar.choose(filter: .pink)
+        let more = marks([.yellow, .pink, .pink])
+        sidebar.show(more)
+        #expect(sidebar.filter == .pink)
+        #expect(sidebar.highlights == [more[1], more[2]])
+        // Only pink is left: there's nothing to filter, and nothing hidden.
+        sidebar.show(marks([.pink]))
+        #expect(!sidebar.isFilterShown)
+        #expect(sidebar.filter == nil)
+        #expect(sidebar.highlights.count == 1)
+    }
+
+    @Test func aRowSaysItsColour() {
+        let sidebar = sidebar(showing: marks([.pink]))
+        #expect(sidebar.rowLabel(0) == "Pink highlight, words 0, Loomings")
+    }
 }
 
 /// Selecting words in the window, highlighting them, and finding them again.
@@ -289,6 +360,27 @@ private func fixture(_ name: String) throws -> URL {
             await reader.settled()
             #expect(Array(book.highlightColors.values) == [HighlightColor.yellow.hex(.sepia)])
             #expect(try await fills(book) == [HighlightColor.yellow.hex(.sepia)])
+        }
+    }
+
+    @Test func anotherBookStartsAtAll() async throws {
+        try await withReader { reader, book, store, bookID in
+            let first = try await mark(.pink, in: reader, store, bookID)
+            await store.add(Highlight(cfi: "epubcfi(/6/8!/4,/1:0,/1:4)", text: "more", fraction: 0.5, color: .blue),
+                            bookID: bookID)
+            reader.perform(.toggleHighlights)
+            await waitFor { reader.highlightsShown.count == 2 }
+            reader.filterHighlights(by: .pink)
+            #expect(reader.highlightsShown.map(\.id) == [first.id])
+            // Closing and showing it again keeps the choice.
+            reader.perform(.toggleHighlights)
+            reader.perform(.toggleHighlights)
+            await waitFor { reader.isShowingHighlights }
+            await reader.settled()
+            #expect(reader.highlightFilter == .pink)
+            await reader.open(try fixture("search.epub"), at: nil)
+            await reader.settled()
+            #expect(reader.highlightFilter == nil)
         }
     }
 
