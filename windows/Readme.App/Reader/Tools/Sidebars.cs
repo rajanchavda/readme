@@ -267,7 +267,7 @@ sealed class HighlightsSidebar() : Sidebar("Highlights")
             VerticalAlignment = VerticalAlignment.Top,
         };
         var every = new Button { Content = "All", Height = FilterHeight, MinWidth = 0, MinHeight = 0 };
-        ToolStyle.Quiet(every, Ink.WithAlpha(Filter == null ? 1 : 0.5));
+        ToolStyle.QuietOnPage(every, Ink.WithAlpha(Filter == null ? 1 : 0.5));
         every.Padding = new Thickness(8, 0, 8, 0);
         AutomationProperties.SetName(every, "All colours");
         if (Filter == null) AutomationProperties.SetItemStatus(every, "Selected");

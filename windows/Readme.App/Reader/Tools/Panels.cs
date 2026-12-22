@@ -387,7 +387,7 @@ sealed class HighlightBar
             Width = 1, Height = 16, Margin = new Thickness(5, 0, 0, 0), Background = ToolStyle.Brush(ink.WithAlpha(0.15)),
         });
         var remove = new Button { Content = "Remove", Height = ToolPlacement.BarHeight - 2, MinHeight = 0, Padding = new Thickness(10, 0, 10, 0) };
-        ToolStyle.Quiet(remove, ink);
+        ToolStyle.QuietOnPage(remove, ink);
         remove.CornerRadius = new CornerRadius(ToolPlacement.BarHeight / 2);
         remove.FontWeight = FontWeights.Medium;
         AutomationProperties.SetName(remove, "Remove this highlight");
@@ -419,7 +419,7 @@ static class ColorDot
         {
             Content = face, Width = 26, Height = ToolPlacement.BarHeight - 2, MinWidth = 0, MinHeight = 0,
         };
-        ToolStyle.Quiet(dot, ink);
+        ToolStyle.QuietOnPage(dot, ink);
         dot.Padding = new Thickness(0);
         ToolTipService.SetToolTip(dot, color.ToString());
         AutomationProperties.SetName(dot, color.ToString());

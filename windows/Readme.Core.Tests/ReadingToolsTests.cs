@@ -285,6 +285,9 @@ public sealed class HighlightKeysTests
         Assert.IsNull(HighlightKeys.ColorOf("0", Modifiers.None));
         Assert.IsNull(HighlightKeys.ColorOf("", Modifiers.None));
         Assert.IsNull(HighlightKeys.ColorOf("2", Modifiers.Ctrl));
+        // On an AZERTY keyboard the top row's digits need Shift.
+        Assert.AreEqual(HighlightColor.Green, HighlightKeys.ColorOf("2", Modifiers.Shift));
+        Assert.IsNull(HighlightKeys.ColorOf("2", Modifiers.Shift | Modifiers.Ctrl));
     }
 
     [TestMethod]

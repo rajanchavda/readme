@@ -125,6 +125,9 @@ final class HighlightsSidebar: NSVisualEffectView, NSTableViewDataSource, NSTabl
         choice.update(for: all)
         showFilter()
         showRows()
+        // Its first row is the one selected, so it's the one to see.
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: -scroll.contentInsets.top))
+        scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     /// Another book's list starts at all.
@@ -180,6 +183,9 @@ final class HighlightsSidebar: NSVisualEffectView, NSTableViewDataSource, NSTabl
     /// For tests.
     func choose(row: Int) { chooseRow(row) }
     func remove(row: Int) { removeRow(row) }
+    func scroll(toRow row: Int) { table.scrollRowToVisible(row) }
+    /// Whether the first row sits just under the filter or the title bar's strip.
+    var isAtTop: Bool { abs(scroll.contentView.bounds.minY + scroll.contentInsets.top) < 0.5 }
     func rowLabel(_ row: Int) -> String? { HighlightRow.label(of: highlights[row]) }
 
     private func chooseRow(_ row: Int) {

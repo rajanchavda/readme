@@ -96,6 +96,38 @@ private func fixture(_ name: String) throws -> URL {
         #expect(sidebar.highlights.count == 1)
     }
 
+    @Test func aNewFilterStartsAtTheTopOfTheList() {
+        let many = marks((0..<60).map { $0.isMultiple(of: 2) ? .yellow : .pink })
+        let sidebar = sidebar(showing: many)
+        sidebar.scroll(toRow: 55)
+        #expect(!sidebar.isAtTop)
+        sidebar.choose(filter: .pink)
+        #expect(sidebar.isAtTop)
+        sidebar.scroll(toRow: 25)
+        sidebar.choose(filter: nil)
+        #expect(sidebar.isAtTop)
+    }
+
+    @Test func theListStartsAtTheTopWhenTheFilterComesOrGoes() {
+        let mixed = marks((0..<40).map { $0 == 0 ? .pink : .yellow })
+        let sidebar = sidebar(showing: mixed)
+        #expect(sidebar.isAtTop)
+        sidebar.show(Array(mixed.dropFirst()))
+        #expect(!sidebar.isFilterShown)
+        #expect(sidebar.isAtTop)
+        sidebar.show(mixed)
+        #expect(sidebar.isFilterShown)
+        #expect(sidebar.isAtTop)
+    }
+
+    @Test func aChangedListStaysWhereItWasScrolled() {
+        let many = marks((0..<60).map { $0.isMultiple(of: 2) ? .yellow : .pink })
+        let sidebar = sidebar(showing: many)
+        sidebar.scroll(toRow: 40)
+        sidebar.show(Array(many.dropLast()))
+        #expect(!sidebar.isAtTop)
+    }
+
     @Test func aRowSaysItsColour() {
         let sidebar = sidebar(showing: marks([.pink]))
         #expect(sidebar.rowLabel(0) == "Pink highlight, words 0, Loomings")

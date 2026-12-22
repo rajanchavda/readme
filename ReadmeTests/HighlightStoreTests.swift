@@ -228,6 +228,9 @@ private final class HighlightFixtures {}
         #expect(HighlightBar.color(forKey: "0", modifiers: []) == nil)
         #expect(HighlightBar.color(forKey: "", modifiers: []) == nil)
         #expect(HighlightBar.color(forKey: "2", modifiers: [.command]) == nil)
+        // On an AZERTY keyboard the top row's digits need Shift.
+        #expect(HighlightBar.color(forKey: "2", modifiers: [.shift]) == .green)
+        #expect(HighlightBar.color(forKey: "2", modifiers: [.shift, .command]) == nil)
     }
 
     /// The dots say what they are and which is the highlight's own.

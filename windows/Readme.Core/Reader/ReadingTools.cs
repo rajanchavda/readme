@@ -259,11 +259,12 @@ public static class ShortcutsHelp
     };
 }
 
-/// <summary>The keys that pick a colour while the highlight bar shows: 1 to 4, in the dots' order (HighlightBar.color).</summary>
+/// <summary>The keys that pick a colour while the highlight bar shows: 1 to 4, in the dots' order
+/// (HighlightBar.color). Shift is let through, as an AZERTY keyboard needs it for a digit.</summary>
 public static class HighlightKeys
 {
     public static HighlightColor? ColorOf(string key, Modifiers modifiers) =>
-        modifiers != Modifiers.None ? null : key switch
+        (modifiers & ~Modifiers.Shift) != Modifiers.None ? null : key switch
         {
             "1" => HighlightColor.Yellow,
             "2" => HighlightColor.Green,

@@ -97,8 +97,9 @@ final class HighlightBar: NSVisualEffectView {
     }
 
     /// The colour a key picks while the bar shows: 1 to 4, in the dots' order.
+    /// Shift is let through, as an AZERTY keyboard needs it for a digit.
     static func color(forKey key: String, modifiers: NSEvent.ModifierFlags) -> HighlightColor? {
-        guard modifiers.isDisjoint(with: KeyShortcut.relevantModifiers),
+        guard modifiers.isDisjoint(with: KeyShortcut.relevantModifiers.subtracting(.shift)),
               let place = ["1", "2", "3", "4"].firstIndex(of: key) else { return nil }
         return HighlightColor.allCases[place]
     }
