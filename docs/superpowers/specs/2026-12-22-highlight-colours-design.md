@@ -2,7 +2,7 @@
 
 Mark passages in one of four colours, and filter the Highlights sidebar by colour. Mac and Windows.
 
-Status: approved Dec 22, 2026. Not built yet. Branch `feat/highlight-colours`.
+Status: approved and built Dec 22, 2026. Branch `feat/highlight-colours`.
 
 ## Why
 
