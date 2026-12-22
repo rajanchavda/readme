@@ -91,11 +91,12 @@ public sealed class BookWebView
     /// </summary>
     public event Action<string, string>? HighlightMoved;
 
-    /// <summary>The highlights drawn, and their colour, as last set.</summary>
+    /// <summary>The highlights drawn, as last set.</summary>
     public IReadOnlyList<string> HighlightCfis { get; private set; } = [];
     /// <summary>The words each highlight was made on, by CFI, so the page can find one again by them.</summary>
     public IReadOnlyDictionary<string, string> HighlightTexts { get; private set; } = new Dictionary<string, string>();
-    public string HighlightColor { get; private set; } = "";
+    /// <summary>The shade each highlight is drawn in, by CFI.</summary>
+    public IReadOnlyDictionary<string, string> HighlightColors { get; private set; } = new Dictionary<string, string>();
 
     /// <summary>
     /// One environment for every view in the app: the user data folder in app data, and the book scheme
@@ -188,6 +189,7 @@ public sealed class BookWebView
         // A new page has none drawn.
         HighlightCfis = [];
         HighlightTexts = new Dictionary<string, string>();
+        HighlightColors = new Dictionary<string, string>();
         if (!System.IO.File.Exists(file)) throw new BookWebViewException("The book's file can't be read");
         await LoadReaderAsync();
         if (generation != _openGeneration) throw new OperationCanceledException();
@@ -291,30 +293,36 @@ public sealed class BookWebView
     public Task FlashAsync(string cfi, string color) => TryAsync($"readmeBridge.flash({Js(cfi)}, {Js(color)})");
 
     /// <summary>
-    /// Draws exactly <paramref name="cfis"/> as highlights, in <paramref name="color"/>.
-    /// <paramref name="texts"/> are their words, by CFI.
+    /// Draws exactly <paramref name="cfis"/> as highlights. <paramref name="colors"/> are their shades
+    /// and <paramref name="texts"/> their words, by CFI.
     /// </summary>
-    public async Task SetHighlightsAsync(IReadOnlyList<string> cfis, string color, IReadOnlyDictionary<string, string>? texts = null)
+    public async Task SetHighlightsAsync(IReadOnlyList<string> cfis, IReadOnlyDictionary<string, string> colors,
+        IReadOnlyDictionary<string, string>? texts = null)
     {
         HighlightCfis = cfis;
         HighlightTexts = (texts ?? new Dictionary<string, string>())
             .Where(pair => cfis.Contains(pair.Key)).ToDictionary(pair => pair.Key, pair => pair.Value);
-        HighlightColor = color;
-        if (IsOpen) await TryAsync($"readmeBridge.setHighlights({Js(cfis)}, {Js(color)}, {Js(HighlightTexts)})");
+        HighlightColors = colors.Where(pair => cfis.Contains(pair.Key)).ToDictionary(pair => pair.Key, pair => pair.Value);
+        if (IsOpen) await TryAsync($"readmeBridge.setHighlights({Js(cfis)}, {Js(HighlightColors)}, {Js(HighlightTexts)})");
     }
 
-    /// <summary>Draws a highlight on <paramref name="cfi"/>, made on the words <paramref name="text"/>.</summary>
-    public async Task AddHighlightAsync(string cfi, string? text = null)
+    /// <summary>
+    /// Draws a highlight on <paramref name="cfi"/> in the shade <paramref name="color"/>, made on the
+    /// words <paramref name="text"/>. One there already changes to <paramref name="color"/>.
+    /// </summary>
+    public async Task AddHighlightAsync(string cfi, string? text, string color)
     {
         HighlightCfis = [.. HighlightCfis.Where(c => c != cfi), cfi];
+        HighlightColors = new Dictionary<string, string>(HighlightColors) { [cfi] = color };
         if (text != null) HighlightTexts = new Dictionary<string, string>(HighlightTexts) { [cfi] = text };
-        await TryAsync($"readmeBridge.addHighlight({Js(cfi)}, {Js(text)})");
+        await TryAsync($"readmeBridge.addHighlight({Js(cfi)}, {Js(text)}, {Js(color)})");
     }
 
     public async Task RemoveHighlightAsync(string cfi)
     {
         HighlightCfis = [.. HighlightCfis.Where(c => c != cfi)];
         HighlightTexts = HighlightTexts.Where(pair => pair.Key != cfi).ToDictionary(pair => pair.Key, pair => pair.Value);
+        HighlightColors = HighlightColors.Where(pair => pair.Key != cfi).ToDictionary(pair => pair.Key, pair => pair.Value);
         await TryAsync($"readmeBridge.removeHighlight({Js(cfi)})");
     }
 
@@ -497,6 +505,7 @@ public sealed class BookWebView
         IsOpen = false;
         CurrentLocation = null;
         HighlightCfis = [];
+        HighlightColors = new Dictionary<string, string>();
         if (!System.IO.File.Exists(file)) throw new BookWebViewException("The book's file can't be read");
         await LoadReaderAsync();
         if (generation != _openGeneration) throw new OperationCanceledException();
@@ -710,6 +719,13 @@ public sealed class BookWebView
     void MovedHighlight(string from, string to)
     {
         if (!HighlightCfis.Contains(from)) return;
+        if (HighlightColors.TryGetValue(from, out var color))
+        {
+            // It takes its colour along, unless the words it's found on are marked already.
+            var colors = HighlightColors.Where(pair => pair.Key != from).ToDictionary(pair => pair.Key, pair => pair.Value);
+            if (!HighlightCfis.Contains(to)) colors[to] = color;
+            HighlightColors = colors;
+        }
         HighlightCfis = HighlightCfis.Contains(to)
             ? [.. HighlightCfis.Where(c => c != from)]
             : [.. HighlightCfis.Select(c => c == from ? to : c)];

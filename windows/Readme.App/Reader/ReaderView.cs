@@ -503,6 +503,12 @@ public sealed partial class ReaderView
             CloseShortcuts();
             return true;
         }
+        // 1 to 4 pick a colour while the highlight bar shows.
+        if (_bar.IsShown && !_shortcutsShown && HighlightKeys.ColorOf(key.Key, key.Modifiers) is { } color)
+        {
+            if (!key.IsRepeat) PressedColor(color);
+            return true;
+        }
         var action = KeyAction.Of(key.Key, key.Modifiers, key.IsRepeat, _isFullscreen, isTyping: false,
             isInContents: _contentsShown || _highlightsShown);
         if (action == null && isEscape && _bar.IsShown)

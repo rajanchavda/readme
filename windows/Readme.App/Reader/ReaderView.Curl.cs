@@ -56,7 +56,11 @@ public sealed partial class ReaderView
 
     /// <summary>Everything that changes how a spread looks, as the reader's book shows it now.</summary>
     SpreadLayout SpreadLook() => new(_book.File, _book.Control.Width, _book.Control.Height, Scale, _book.Css, _book.Columns,
-        _book.ColumnWidth, string.Join("\n", _book.HighlightCfis), _book.HighlightColor, _book.Theme, _zoom.Factor);
+        _book.ColumnWidth, string.Join("\n", _book.HighlightCfis), ShadesOf(_book), _book.Theme, _zoom.Factor);
+
+    /// <summary>The shades of the book's highlights, in their order, as <see cref="SpreadLayout.HighlightColors"/> has them.</summary>
+    static string ShadesOf(BookWebView book) => string.Join("\n", book.HighlightCfis.Select(cfi =>
+        book.HighlightColors.GetValueOrDefault(cfi, ToolColors.Highlight(HighlightColor.Yellow, Theme.Paper))));
 
     /// <summary>The pictures for where the book is now, after it opens, zooms or its look changes.</summary>
     void RefreshSpreads()

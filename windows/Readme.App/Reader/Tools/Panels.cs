@@ -6,6 +6,8 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
+using Readme.Core.Model;
 using Readme.Core.Reader;
 using Windows.System;
 
@@ -322,18 +324,18 @@ sealed class SearchBox
 }
 
 /// <summary>
-/// The small bar that floats by words the reader selected (HighlightBar.swift), with one button:
-/// Highlight, or Remove over a highlight already there. It lives in the window, never in the page.
+/// The small bar that floats by words the reader selected (HighlightBar.swift): a dot for each
+/// colour, and one click marks them in it. Over a highlight already there its own colour is ringed,
+/// another changes it, and there's a Remove. It lives in the window, never in the page.
 /// </summary>
 sealed class HighlightBar
 {
-    public enum Mode { Add, Remove }
-
-    readonly Button _button = new() { HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
+    readonly StackPanel _row = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+    Theme _theme = Theme.Paper;
 
     public Border Root { get; } = new()
     {
-        Width = ToolPlacement.BarWidth,
+        Width = ToolPlacement.AddBarWidth,
         Height = ToolPlacement.BarHeight,
         CornerRadius = new CornerRadius(ToolPlacement.BarHeight / 2),
         Visibility = Visibility.Collapsed,
@@ -341,44 +343,89 @@ sealed class HighlightBar
         Shadow = new ThemeShadow(),
     };
 
-    public Mode Shown { get; private set; }
+    /// <summary>The colour of the highlight it's over, or null over words not marked yet.</summary>
+    public HighlightColor? Current { get; private set; }
     public bool IsShown => Root.Visibility == Visibility.Visible;
-    public event Action<Mode>? Pressed;
+    public event Action<HighlightColor>? ColorPressed;
+    public event Action? RemovePressed;
 
-    public HighlightBar()
-    {
-        Root.Child = _button;
-        _button.Click += (_, _) => Pressed?.Invoke(Shown);
-    }
+    public HighlightBar() => Root.Child = _row;
 
     public void SetTheme(Theme theme)
     {
+        _theme = theme;
         var colors = ReadingCss.Colors(theme);
         Root.Background = ToolStyle.Brush(colors.Page);
         Root.BorderBrush = ToolStyle.Brush(colors.Ink.WithAlpha(0.15));
         Root.BorderThickness = new Thickness(1);
-        ToolStyle.Quiet(_button, colors.Ink);
-        _button.CornerRadius = new CornerRadius(ToolPlacement.BarHeight / 2);
-        _button.FontWeight = FontWeights.Medium;
-        _button.Resources["ButtonBackgroundPointerOver"] = ToolStyle.Brush(colors.Ink.WithAlpha(0.06));
-        _button.Resources["ButtonBackgroundPressed"] = ToolStyle.Brush(colors.Ink.WithAlpha(0.12));
+        Fill();
     }
 
-    public void Show(Mode mode, Box frame)
+    public void Show(HighlightColor? current, Box frame)
     {
-        Shown = mode;
-        var title = mode == Mode.Add ? "Highlight" : "Remove";
-        _button.Content = title;
-        AutomationProperties.SetName(_button, mode == Mode.Add ? "Highlight the selected words" : "Remove this highlight");
+        Current = current;
+        Fill();
+        Root.Width = frame.Width;
         Canvas.SetLeft(Root, frame.X);
         Canvas.SetTop(Root, frame.Y);
         Root.Visibility = Visibility.Visible;
     }
 
+    void Fill()
+    {
+        var ink = ReadingCss.Colors(_theme).Ink;
+        _row.Children.Clear();
+        foreach (var color in Enum.GetValues<HighlightColor>())
+        {
+            var dot = ColorDot.Create(color, _theme, isRinged: color == Current);
+            dot.Click += (_, _) => ColorPressed?.Invoke(color);
+            _row.Children.Add(dot);
+        }
+        if (Current == null) return;
+        _row.Children.Add(new Border
+        {
+            Width = 1, Height = 16, Margin = new Thickness(5, 0, 0, 0), Background = ToolStyle.Brush(ink.WithAlpha(0.15)),
+        });
+        var remove = new Button { Content = "Remove", Height = ToolPlacement.BarHeight - 2, MinHeight = 0, Padding = new Thickness(10, 0, 10, 0) };
+        ToolStyle.Quiet(remove, ink);
+        remove.CornerRadius = new CornerRadius(ToolPlacement.BarHeight / 2);
+        remove.FontWeight = FontWeights.Medium;
+        AutomationProperties.SetName(remove, "Remove this highlight");
+        remove.Click += (_, _) => RemovePressed?.Invoke();
+        _row.Children.Add(remove);
+    }
+
     public void Hide() => Root.Visibility = Visibility.Collapsed;
 
     /// <summary>For the self-checks.</summary>
-    public void Press() => Pressed?.Invoke(Shown);
+    public void Press(HighlightColor color) => ColorPressed?.Invoke(color);
+    public void PressRemove() => RemovePressed?.Invoke();
+}
+
+/// <summary>
+/// A round button in one of the highlight colours, ringed when it's the one in use (ColorDot.swift).
+/// The highlight bar and the Highlights sidebar's filter are rows of them.
+/// </summary>
+static class ColorDot
+{
+    public static Button Create(HighlightColor color, Theme theme, bool isRinged)
+    {
+        var ink = ReadingCss.Colors(theme).Ink;
+        var shade = Rgba.Hex(Convert.ToInt32(ToolColors.Highlight(color, theme)[1..], 16));
+        var face = new Grid();
+        face.Children.Add(new Ellipse { Width = 14, Height = 14, Fill = ToolStyle.Brush(shade) });
+        if (isRinged) face.Children.Add(new Ellipse { Width = 21, Height = 21, Stroke = ToolStyle.Brush(ink), StrokeThickness = 1.5 });
+        var dot = new Button
+        {
+            Content = face, Width = 26, Height = ToolPlacement.BarHeight - 2, MinWidth = 0, MinHeight = 0,
+        };
+        ToolStyle.Quiet(dot, ink);
+        dot.Padding = new Thickness(0);
+        ToolTipService.SetToolTip(dot, color.ToString());
+        AutomationProperties.SetName(dot, color.ToString());
+        if (isRinged) AutomationProperties.SetItemStatus(dot, "Selected");
+        return dot;
+    }
 }
 
 /// <summary>
