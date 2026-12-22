@@ -131,6 +131,9 @@ struct LibraryView: View {
         .sheet(item: $collections.sheet) { sheet in
             CollectionNameSheet(sheet: sheet, library: library)
         }
+        .sheet(item: $collections.editing) { book in
+            BookDetailsSheet(book: book, library: library)
+        }
         .alert(
             deleteText?.title ?? "", isPresented: confirmingDelete, presenting: collections.confirmingDelete
         ) { id in

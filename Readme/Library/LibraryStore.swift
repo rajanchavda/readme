@@ -223,6 +223,16 @@ final class LibraryStore: ObservableObject {
         save()
     }
 
+    /// The title and author the reader typed. False, changing nothing, for a title with nothing in it.
+    @discardableResult
+    func editDetails(id: String, title: String, author: String) -> Bool {
+        guard let details = EditedDetails(title: title, author: author), let book = book(id: id) else { return false }
+        if details != EditedDetails(title: book.title, author: book.author ?? "") {
+            setDetails(id: id, title: details.title, author: details.author)
+        }
+        return true
+    }
+
     // MARK: Collections
 
     func collection(id: UUID) -> BookCollection? {

@@ -1478,6 +1478,27 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
         await Task.Delay(500);
         Record("dialogs", new { emptyCanCreate, canCreate, conflict, asked, stillThere = library.Collection(selfHelp.Id) != null });
 
+        // Edit Details: no title can't be saved, and the shelf takes new ones.
+        _ = shelf.EditDetailsAsync(longId);
+        await Task.Delay(900);
+        var details = shelf.DetailsDialog;
+        details?.Type("  ", "Someone");
+        await Task.Delay(200);
+        var emptyCanSave = details?.CanSave;
+        details?.Type("A Longer Title", "Someone Else");
+        await Task.Delay(200);
+        await Shot("k6b-edit-details");
+        var filledCanSave = details?.CanSave;
+        details?.Dialog.Hide();
+        await Task.Delay(500);
+        var before = library.Book(longId)!;
+        library.EditDetails(longId, "A Longer Title", "Someone Else");
+        await Task.Delay(600);
+        Record("editDetails", new { opened = details != null, emptyCanSave, filledCanSave, shown = shelf.ShownTitles() });
+        await Shot("k6c-details-edited");
+        library.SetDetails(longId, before.Title, before.Author);
+        await Task.Delay(600);
+
         // A book dropped while a collection shows joins it.
         await shelf.AddAsync([Fixture("wide-content.epub")]);
         await Task.Delay(600);

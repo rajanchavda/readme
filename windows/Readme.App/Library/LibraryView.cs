@@ -41,6 +41,7 @@ sealed class LibraryView
     readonly CollectionChips _chips;
     StackPanel _searchPanel = null!;
     CollectionNameDialog? _nameDialog;
+    BookDetailsDialog? _detailsDialog;
     ContentDialog? _deleteDialog;
     readonly Grid _root = new() { AllowDrop = true };
     readonly ScrollViewer _scroller = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
@@ -209,6 +210,16 @@ sealed class LibraryView
         }
     }
 
+    /// <summary>Asks for the book's title and author. One dialog shows at a time.</summary>
+    internal async Task EditDetailsAsync(string id)
+    {
+        if (_library.Book(id) is not { } book || _detailsDialog != null || _nameDialog != null || _deleteDialog != null || _root.XamlRoot == null) return;
+        _detailsDialog = new BookDetailsDialog(_library, book, _root.XamlRoot);
+        try { await _detailsDialog.ShowAsync(); }
+        catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+        finally { _detailsDialog = null; }
+    }
+
     /// <summary>"Delete Self-Help? The 12 books in it stay in your library."</summary>
     async Task ConfirmDeleteAsync(Guid id)
     {
@@ -327,7 +338,7 @@ sealed class LibraryView
 
     /// <summary>
     /// The book's menu, as on Mac: Remove from the collection showing and a separator, Add to
-    /// Collection, Export, Pin to Front, Mark as Finished, a separator and Remove. Each acts on the
+    /// Collection, Edit Details (for one book), Export, Pin to Front, Mark as Finished, a separator and Remove. Each acts on the
     /// selection if the book right-clicked is in it, else on that book.
     /// </summary>
     void FillMenu(MenuFlyout menu, Book book)
@@ -343,6 +354,10 @@ sealed class LibraryView
             menu.Items.Add(new MenuFlyoutSeparator());
         }
         menu.Items.Add(CollectionMenu(targets));
+        // Each book has its own, so it isn't for several.
+        var details = new MenuFlyoutItem { Text = "Edit Details…", IsEnabled = targets.Count == 1 };
+        details.Click += async (_, _) => await EditDetailsAsync(book.Id);
+        menu.Items.Add(details);
         var export = new MenuFlyoutItem { Text = _selection.ExportTitle(book.Id) };
         export.Click += async (_, _) =>
         {
@@ -528,6 +543,7 @@ sealed class LibraryView
     internal bool ShowsChipRow => _chips.Root.Visibility == Visibility.Visible;
     internal DropDownButton? MoreChip => _chips.MoreButton;
     internal CollectionNameDialog? NameDialog => _nameDialog;
+    internal BookDetailsDialog? DetailsDialog => _detailsDialog;
     internal ContentDialog? DeleteDialog => _deleteDialog;
     internal string? QuietLine => _noMatch.Visibility == Visibility.Visible ? _noMatch.Text : null;
     internal BookCoverView? CoverOf(string id) => _covers.GetValueOrDefault(id);
