@@ -12,15 +12,30 @@ struct Highlight: Codable, Identifiable, Equatable, Sendable {
     /// How far into the book it is, 0...1, for keeping the list in reading order.
     var fraction: Double
     var created: Date
+    /// The colour's name as saved: nil from before there were colours. A later version's name, which
+    /// this one doesn't know, is kept.
+    var colorName: String?
+
+    /// The colour it's drawn in: yellow for one without a colour, or with one this version doesn't know.
+    var color: HighlightColor {
+        get { colorName.flatMap(HighlightColor.init) ?? .yellow }
+        set { colorName = newValue.rawValue }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, cfi, text, chapterTitle, fraction, created
+        case colorName = "color"
+    }
 
     init(id: UUID = UUID(), cfi: String, text: String, chapterTitle: String? = nil,
-         fraction: Double, created: Date = Date()) {
+         fraction: Double, created: Date = Date(), color: HighlightColor? = nil) {
         self.id = id
         self.cfi = cfi
         self.text = text
         self.chapterTitle = chapterTitle
         self.fraction = fraction
         self.created = created
+        colorName = color?.rawValue
     }
 }
 
@@ -80,6 +95,14 @@ actor HighlightStore {
         } else {
             all[place].cfi = to
         }
+        write(all, bookID: bookID)
+    }
+
+    /// Marks it in another colour.
+    func recolor(id: UUID, to color: HighlightColor, bookID: String) {
+        var all = highlights(bookID: bookID)
+        guard let place = all.firstIndex(where: { $0.id == id }), all[place].color != color else { return }
+        all[place].color = color
         write(all, bookID: bookID)
     }
 

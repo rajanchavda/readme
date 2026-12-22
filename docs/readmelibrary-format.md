@@ -52,7 +52,9 @@ decoder refuses fractional seconds, so none are written. A UUID is written in up
 | `finishedAt` | date, optional | When it was finished. Absent when it isn't, and in bundles from before reading progress. An import never unfinishes a book, and a book finished in both keeps the date it has |
 
 **`highlights.json`**: an array of highlights, as each app keeps them: `id` (UUID), `cfi`, `text`,
-`chapterTitle` (optional), `fraction` (0 to 1), `created` (date). Possibly empty.
+`chapterTitle` (optional), `fraction` (0 to 1), `created` (date), and `color` (optional: `yellow`,
+`green`, `blue` or `pink`). Possibly empty. `color` is absent in bundles from before there were
+colours. Absent, or a name the app doesn't know, is drawn yellow, and an unknown name is kept as it is.
 
 **`marker.json`**: `cfi`, `fraction`, `page`, `chapterTitle` (optional), `created` (date).
 
