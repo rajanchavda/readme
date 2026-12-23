@@ -2,7 +2,7 @@
 
 Turn a passage into a picture to share, set in the reader's font and theme, with the book's title and author. Mac and Windows.
 
-Status: look approved from the mockup Dec 23, 2026. Branch `feat/quote-picture`, for v1.12.
+Status: look approved from the mockup and built Dec 23, 2026; the Mac build tried by the owner. Branch `feat/quote-picture`, for v1.12.
 
 ## Why
 
@@ -82,6 +82,6 @@ The owner approved the look, not this choice; it's mine to be corrected.
 
 The mockup asked two questions that weren't answered in words. This design assumes: no "Readme" on the picture, and yes to words not highlighted yet.
 
-## Risk
+## Risk, settled
 
-Nothing in the Windows app makes a picture from its own drawing yet. The plan proves that on a real Windows machine (the Actions workflow) before building the dialog on it.
+Nothing in the Windows app made a picture from its own drawing before this. It was proved on GitHub's Windows machine, Dec 23, 2026, before the dialog was built on it.

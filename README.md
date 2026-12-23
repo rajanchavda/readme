@@ -22,6 +22,8 @@ turns with a page curl, set in a proper book typeface, with highlights, a page m
 - **Themes.** Paper, Sepia and Night, or Auto to follow the Mac's light or dark appearance.
 - **Highlights.** Select text to highlight it in yellow, green, blue or pink, and see them all in the
   Highlights sidebar. Click a highlight to change its colour or remove it.
+- **Quote pictures.** Turn a passage into a picture to copy, save or share, with the book's title and
+  author, in the theme, shape, font and text size you choose.
 - **Page marker.** Mark a page with a ribbon and jump back to it later.
 - **Search.** Find any word or phrase in the book, and go straight to a result.
 - **Contents and Go to Page.** Jump to a chapter or a page number.
