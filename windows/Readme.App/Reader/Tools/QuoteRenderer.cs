@@ -49,6 +49,10 @@ static class QuoteRenderer
         return QuotePicture.LayoutFor(quote, look.Shape, faces.Passage.Measure, faces.Title.Measure, faces.Author.Measure, look.Size);
     }
 
+    /// <summary>The largest size, in units, that the whole passage fits at.</summary>
+    public static double Largest(Quote quote, QuoteLook look) =>
+        QuotePicture.Largest(quote, look.Shape, Faces(look.Font).Passage.Measure);
+
     /// <summary>
     /// The picture as a PNG. XAML only draws what's in a window, so it's put in <paramref name="host"/>
     /// for a moment, far off to the side.

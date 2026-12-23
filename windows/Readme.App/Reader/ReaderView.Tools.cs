@@ -113,6 +113,7 @@ public sealed partial class ReaderView
         _search.Closed += CloseSearch;
         _bar.ColorPressed += PressedColor;
         _bar.RemovePressed += PressedRemove;
+        _bar.QuotePressed += () => _ = PressedQuoteAsync();
         _book.SelectionChanged += SelectionChanged;
         _book.HighlightClicked += HighlightClicked;
         _book.HighlightMoved += HighlightMoved;
@@ -127,6 +128,7 @@ public sealed partial class ReaderView
         CloseSearch();
         CloseShortcuts();
         HideBar();
+        _quote?.Close();
         _toc = null;
         _bookHighlights = [];
         _highlightsPanel.ResetFilter();
@@ -558,6 +560,32 @@ public sealed partial class ReaderView
         else HideBar();
     }
 
+    QuoteDialog? _quote;
+
+    /// <summary>The window's handle, which the save and share dialogs open over.</summary>
+    internal Func<nint>? WindowHandle { get; set; }
+
+    /// <summary>The dialog that makes a picture of the highlight the bar is over, or of the words selected.</summary>
+    async Task PressedQuoteAsync()
+    {
+        if (_quote != null || BookId is not { } id || _root.XamlRoot == null) return;
+        var highlight = _targetedHighlight is { } cfi ? _bookHighlights.FirstOrDefault(h => h.Cfi == cfi) : null;
+        var text = highlight?.Text ?? _selection?.Text;
+        HideBar();
+        if (text == null) return;
+        // The library's own record, as the reader's is from before any edit to its details.
+        var record = _library.Books.FirstOrDefault(b => b.Id == id) ?? Record;
+        QuoteExport.EmptyFolder();
+        _quote = new QuoteDialog(
+            Quote.Create(text, record?.Title ?? "", record?.Author, highlight?.Color), Theme, _settings.Font, _root,
+            WindowHandle?.Invoke() ?? 0);
+        try { await _quote.ShowAsync(); }
+        // Another dialog is up, and only one can be.
+        catch (System.Runtime.InteropServices.COMException) { }
+        finally { _quote = null; }
+        _book.Control.Focus(FocusState.Programmatic);
+    }
+
     void AddHighlight(SelectionInfo info, HighlightColor color)
     {
         if (BookId is not { } id) return;
@@ -697,6 +725,8 @@ public sealed partial class ReaderView
     internal bool IsShowingHighlights => _highlightsShown;
     internal HighlightsSidebar HighlightsPanel => _highlightsPanel;
     internal HighlightBar Bar => _bar;
+    /// <summary>The Quote Picture dialog, while it's up.</summary>
+    internal QuoteDialog? QuoteDialog => _quote;
     internal IReadOnlyList<Highlight> BookHighlights => _bookHighlights;
 
     // MARK: Reading marker

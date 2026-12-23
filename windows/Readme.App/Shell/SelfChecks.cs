@@ -117,6 +117,7 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
         await PictureAsync(many, tall, "quote-long");
         Record("longPassageMilliseconds", started.ElapsedMilliseconds);
         if (!Reader.Tools.QuoteRenderer.LayoutFor(many, tall).IsCut) failures.Add("A passage too long doesn't say it's cut");
+        await QuoteDialogAsync(failures);
 
         async Task<Decoded> PictureAsync(Quote what, QuoteLook look, string? name)
         {
@@ -124,6 +125,100 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
             if (name != null) await File.WriteAllBytesAsync(Path.Combine(outDir, name + ".png"), png);
             return await Decoded.OfAsync(png);
         }
+    }
+
+    /// <summary>The bar's button and the dialog, used as a person would.</summary>
+    async Task QuoteDialogAsync(List<string> failures)
+    {
+        void Expect(bool holds, string what) { if (!holds) failures.Add(what); }
+
+        await SelectWordsAsync();
+        await Task.Delay(800);
+        Expect(reader.Bar.IsShown, "The bar isn't there for words selected");
+        Expect(reader.Bar.ContentWidth <= reader.Bar.Root.Width, $"The bar's buttons are {reader.Bar.ContentWidth} wide, in {reader.Bar.Root.Width}");
+        await Shot("q1-bar");
+        var page = reader.Location?.Cfi;
+        var font = reader.Settings.Font;
+        reader.Bar.PressQuote();
+        await Task.Delay(1500);
+        if (reader.QuoteDialog is not { } dialog)
+        {
+            failures.Add("Quote Picture didn't open");
+            return;
+        }
+        await dialog.DrawnAsync();
+        await Shot("q2-dialog");
+        Expect(!reader.Bar.IsShown, "The bar is still there");
+        Expect(dialog.Quote is { Text.Length: > 0, Color: null }, "Words not highlighted have a colour, or no text");
+        Expect(dialog.Note == "", $"The dialog opened with \"{dialog.Note}\"");
+
+        foreach (var key in new[] { "ArrowRight", " ", "2" }) app.HandleKey(new PageKey(key, Modifiers.None, false));
+        await Task.Delay(800);
+        Expect(reader.Location?.Cfi == page, "A key turned the page behind the dialog");
+        Expect(reader.BookId is { } id && library.Highlights.Highlights(id).Count == 0, "A highlight was added");
+
+        // On the clipboard, as another app would find it.
+        dialog.PressCopy();
+        await Task.Delay(1200);
+        Expect(dialog.Note == "Copied", $"Copy said \"{dialog.Note}\"");
+        var clipboard = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
+        if (clipboard.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Bitmap))
+        {
+            using var copied = await (await clipboard.GetBitmapAsync()).OpenReadAsync();
+            var decoder = await BitmapDecoder.CreateAsync(copied);
+            Expect((decoder.PixelWidth, decoder.PixelHeight) == (1080, 1080), $"Copied {decoder.PixelWidth}x{decoder.PixelHeight}");
+        }
+        else failures.Add("There's no picture on the clipboard");
+
+        // Text size, dragged: every step but the last can be passed over.
+        var before = dialog.Png;
+        Expect(dialog.CanResize && dialog.LargestSize > 20, $"The size can't be changed, up to {dialog.LargestSize}");
+        for (var size = 30.0; size >= 20; size--) dialog.Drag(size);
+        await dialog.DrawnAsync();
+        Expect(Math.Abs(dialog.TextSize - 20) < 0.01, $"The text size is {dialog.TextSize}, not 20");
+        Expect(dialog.Png is { } small && !small.AsSpan().SequenceEqual(before), "A smaller size left the picture as it was");
+        before = dialog.Png;
+        dialog.Pick(dialog.Look with { Font = Core.Layout.BookFont.Literata, Theme = Theme.Night, Shape = QuoteShape.Tall });
+        await dialog.DrawnAsync();
+        Expect(dialog.Png is { } other && !other.AsSpan().SequenceEqual(before), "Another font and theme left the picture as it was");
+        var tall = await Decoded.OfAsync(dialog.Png!);
+        Expect((tall.Width, tall.Height) == (1080, 1350), $"Tall is {tall.Width}x{tall.Height}");
+        Expect(reader.Settings.Font == font, "The reader's own font changed");
+        await Shot("q3-choices");
+
+        // The smallest window there can be.
+        Resize(640, 420);
+        await Task.Delay(1200);
+        await Shot("q4-small");
+        var room = reader.Root.XamlRoot.Size;
+        foreach (var button in dialog.Buttons)
+        {
+            var box = button.TransformToVisual(null).TransformBounds(new Windows.Foundation.Rect(0, 0, button.ActualWidth, button.ActualHeight));
+            Expect(box.Left >= 0 && box.Top >= 0 && box.Right <= room.Width && box.Bottom <= room.Height && box.Width > 0,
+                $"{button.Content} is outside a small window: {box} in {room}");
+        }
+        dialog.Close();
+        await Task.Delay(800);
+        Expect(reader.QuoteDialog == null, "The dialog didn't close");
+        Resize(1048, 620);
+        await Task.Delay(1500);
+
+        // Over a highlight, it has its colour.
+        await SelectWordsAsync();
+        await Task.Delay(800);
+        reader.Bar.Press(HighlightColor.Pink);
+        await reader.MarkedAsync();
+        await Task.Delay(800);
+        await SelectWordsAsync();
+        await Task.Delay(800);
+        Expect(reader.Bar.ContentWidth <= reader.Bar.Root.Width, $"The edit bar's buttons are {reader.Bar.ContentWidth} wide, in {reader.Bar.Root.Width}");
+        await Shot("q5-edit-bar");
+        reader.Bar.PressQuote();
+        await Task.Delay(1500);
+        Expect(reader.QuoteDialog?.Quote.Color == HighlightColor.Pink, "The highlight's picture isn't pink");
+        await Shot("q6-highlight");
+        reader.QuoteDialog?.Close();
+        await Task.Delay(800);
     }
 
     /// <summary>A PNG read back: four bytes a pixel, blue first.</summary>

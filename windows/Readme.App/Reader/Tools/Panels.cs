@@ -326,7 +326,7 @@ sealed class SearchBox
 /// <summary>
 /// The small bar that floats by words the reader selected (HighlightBar.swift): a dot for each
 /// colour, and one click marks them in it. Over a highlight already there its own colour is ringed,
-/// another changes it, and there's a Remove. It lives in the window, never in the page.
+/// another changes it, and there's a Remove. Either way there's Quote Picture. It lives in the window, never in the page.
 /// </summary>
 sealed class HighlightBar
 {
@@ -347,6 +347,7 @@ sealed class HighlightBar
     public HighlightColor? Current { get; private set; }
     public bool IsShown => Root.Visibility == Visibility.Visible;
     public event Action<HighlightColor>? ColorPressed;
+    public event Action? QuotePressed;
     public event Action? RemovePressed;
 
     public HighlightBar() => Root.Child = _row;
@@ -381,18 +382,27 @@ sealed class HighlightBar
             dot.Click += (_, _) => ColorPressed?.Invoke(color);
             _row.Children.Add(dot);
         }
-        if (Current == null) return;
-        _row.Children.Add(new Border
+        var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        label.Children.Add(new FontIcon { Glyph = "\uE91B", FontSize = 12, Foreground = ToolStyle.Brush(ink) });
+        label.Children.Add(new TextBlock { Text = "Quote Picture…" });
+        AddButton(label, "Quote Picture", () => QuotePressed?.Invoke());
+        if (Current != null) AddButton("Remove", "Remove this highlight", () => RemovePressed?.Invoke());
+
+        void AddButton(object content, string name, Action press)
         {
-            Width = 1, Height = 16, Margin = new Thickness(5, 0, 0, 0), Background = ToolStyle.Brush(ink.WithAlpha(0.15)),
-        });
-        var remove = new Button { Content = "Remove", Height = ToolPlacement.BarHeight - 2, MinHeight = 0, Padding = new Thickness(10, 0, 10, 0) };
-        ToolStyle.QuietOnPage(remove, ink);
-        remove.CornerRadius = new CornerRadius(ToolPlacement.BarHeight / 2);
-        remove.FontWeight = FontWeights.Medium;
-        AutomationProperties.SetName(remove, "Remove this highlight");
-        remove.Click += (_, _) => RemovePressed?.Invoke();
-        _row.Children.Add(remove);
+            _row.Children.Add(new Border
+            {
+                Width = 1, Height = 16, Margin = new Thickness(2, 0, 0, 0), Background = ToolStyle.Brush(ink.WithAlpha(0.15)),
+            });
+            var button = new Button { Content = content, Height = ToolPlacement.BarHeight - 2, MinHeight = 0 };
+            ToolStyle.QuietOnPage(button, ink);
+            button.Padding = new Thickness(9, 0, 9, 0);
+            button.CornerRadius = new CornerRadius(ToolPlacement.BarHeight / 2);
+            button.FontWeight = FontWeights.Medium;
+            AutomationProperties.SetName(button, name);
+            button.Click += (_, _) => press();
+            _row.Children.Add(button);
+        }
     }
 
     public void Hide() => Root.Visibility = Visibility.Collapsed;
@@ -400,6 +410,16 @@ sealed class HighlightBar
     /// <summary>For the self-checks.</summary>
     public void Press(HighlightColor color) => ColorPressed?.Invoke(color);
     public void PressRemove() => RemovePressed?.Invoke();
+    public void PressQuote() => QuotePressed?.Invoke();
+    /// <summary>How wide what's in it is, which has to be within <see cref="Root"/>.</summary>
+    public double ContentWidth
+    {
+        get
+        {
+            _row.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            return _row.DesiredSize.Width;
+        }
+    }
 }
 
 /// <summary>
