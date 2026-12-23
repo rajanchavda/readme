@@ -8,6 +8,8 @@ struct QuoteLook: Equatable {
     /// Whether the highlight's colour is behind the words.
     var showsColor: Bool
     var font: BookFont
+    /// The passage's size in units (QuotePicture), or nil for as large as fits.
+    var size: CGFloat?
 }
 
 /// Draws a picture of a passage, at the shape's own size whatever the screen's scale.
@@ -28,7 +30,7 @@ enum QuoteRenderer {
 
         let colors = ReadingCSS.colors(look.theme)
         let unit = look.shape.unit
-        let layout = QuotePicture.layout(quote, shape: look.shape, font: look.font)
+        let layout = QuotePicture.layout(quote, shape: look.shape, font: look.font, size: look.size)
         context.setFillColor(colors.page.cgColor)
         context.fill(CGRect(origin: .zero, size: size))
 

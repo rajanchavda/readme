@@ -46,7 +46,7 @@ static class QuoteRenderer
     public static QuotePicture.Layout LayoutFor(Quote quote, QuoteLook look)
     {
         var faces = Faces(look.Font);
-        return QuotePicture.LayoutFor(quote, look.Shape, faces.Passage.Measure, faces.Title.Measure, faces.Author.Measure);
+        return QuotePicture.LayoutFor(quote, look.Shape, faces.Passage.Measure, faces.Title.Measure, faces.Author.Measure, look.Size);
     }
 
     /// <summary>

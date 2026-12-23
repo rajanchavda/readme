@@ -27,6 +27,39 @@ import Testing
         #expect(model.image?.width == 1080 && model.image?.height == 1350)
     }
 
+    @Test func theSizeStartsAutomaticAndFollowsTheSlider() {
+        let model = model()
+        #expect(model.look.size == nil)
+        #expect(abs(model.textSize - 36) < 0.001)
+        #expect(model.sizes.lowerBound == 14 && model.sizes.upperBound > 36)
+        #expect(model.canResize)
+        let before = model.png
+        model.textSize = 22
+        #expect(abs(model.textSize - 22) < 0.001)
+        #expect(model.png != before)
+        // It holds through the other choices.
+        model.look.font = .newYork
+        model.look.shape = .wide
+        #expect(abs(model.textSize - 22) < 0.001)
+    }
+
+    @Test func aSizeTooLargeForAnotherShapeComesDown() {
+        let model = model(String(repeating: "never mind how long precisely ", count: 14))
+        model.look.shape = .tall
+        model.textSize = model.sizes.upperBound
+        let tall = model.textSize
+        model.look.shape = .wide
+        #expect(model.textSize < tall)
+        #expect(model.textSize <= model.sizes.upperBound)
+        #expect(!model.isCut)
+    }
+
+    @Test func aPassageTooLongHasNoSizeToChoose() {
+        let model = model(String(repeating: "whale ", count: 4_000))
+        #expect(!model.canResize)
+        #expect(abs(model.textSize - 14) < 0.001)
+    }
+
     @Test func wordsNotHighlightedOfferNoColour() {
         #expect(!model(color: nil).offersColor)
         #expect(model().offersColor)

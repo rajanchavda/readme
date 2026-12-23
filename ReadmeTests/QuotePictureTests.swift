@@ -68,6 +68,31 @@ import Testing
         }
     }
 
+    @Test func aChosenSizeIsUsedIfItFits() {
+        let unit = QuoteShape.square.unit
+        func size(_ text: String, _ chosen: CGFloat) -> CGFloat {
+            QuotePicture.layout(quote(text), shape: .square, font: .ebGaramond, size: chosen).passage.size / unit
+        }
+        #expect(abs(size("Call me Ishmael.", 20) - 20) < 0.001)
+        #expect(abs(size("Call me Ishmael.", 60) - 60) < 0.001)
+        // Outside the slider's ends.
+        #expect(abs(size("Call me Ishmael.", 5) - 14) < 0.001)
+        #expect(abs(size("Go.", 500) - 72) < 0.001)
+        let long = QuotePicture.layout(quote(words(90)), shape: .square, font: .ebGaramond, size: 60)
+        #expect(!long.isCut && long.passage.size < 60 * unit)
+    }
+
+    @Test func theLargestSizeIsTheLargestThatFits() {
+        #expect(abs(QuotePicture.largest(quote("Go."), shape: .square, font: .ebGaramond) - 72) < 0.001)
+        #expect(abs(QuotePicture.largest(quote(words(4_000)), shape: .square, font: .ebGaramond) - 14) < 0.001)
+        let some = quote(words(90))
+        let largest = QuotePicture.largest(some, shape: .square, font: .ebGaramond)
+        #expect(largest > 14 && largest < 36)
+        for size in stride(from: 14, through: largest, by: 0.5) {
+            #expect(!QuotePicture.layout(some, shape: .square, font: .ebGaramond, size: size).isCut)
+        }
+    }
+
     @Test func everythingIsInsideTheMargins() {
         for shape in QuoteShape.allCases {
             for font in BookFont.allCases {

@@ -37,8 +37,8 @@ public static class QuoteShapes
     public static string SizeLine(QuoteShape shape) => $"{Pixels(shape).Width} × {Pixels(shape).Height} pixels";
 }
 
-/// <summary>The choices in the Quote Picture dialog.</summary>
-public sealed record QuoteLook(Theme Theme, QuoteShape Shape, bool ShowsColor, BookFont Font);
+/// <summary>The choices in the Quote Picture dialog. <c>Size</c> is the passage's in units, or null for as large as fits.</summary>
+public sealed record QuoteLook(Theme Theme, QuoteShape Shape, bool ShowsColor, BookFont Font, double? Size = null);
 
 /// <summary>Where everything goes on a picture of a passage. The same rules as on Mac (QuotePicture.swift).</summary>
 public static class QuotePicture
@@ -51,17 +51,27 @@ public static class QuotePicture
     public const double Margin = 38;
     public const double TitleSize = 17, TitleLineHeight = 1.25;
     public const double AuthorSize = 15, AuthorLineHeight = 1.3;
-    const double Largest = 36, Smallest = 14, Gap = 16;
+    const double Gap = 16;
+
+    /// <summary>As large as a passage is set by itself.</summary>
+    const double Automatic = 36;
+
+    /// <summary>The ends of the size slider.</summary>
+    public const double Smallest = 14, Most = 72;
 
     /// <summary>The passage's, as a share of its size.</summary>
     public const double LineHeight = 1.42;
 
     /// <summary>More than any shape holds at the smallest size, in characters as a reader sees them.</summary>
-    const int Most = 3_000;
+    const int Characters = 3_000;
 
+    /// <summary>
+    /// The passage is set at <paramref name="size"/>, in units, or as near under it as fits. With none
+    /// it's as large as fits, within reason.
+    /// </summary>
     public static Layout LayoutFor(
         Quote quote, QuoteShape shape, GeneratedCover.Measure passageFont, GeneratedCover.Measure titleFont,
-        GeneratedCover.Measure authorFont)
+        GeneratedCover.Measure authorFont, double? size = null)
     {
         var unit = QuoteShapes.Unit(shape);
         var (width, height) = QuoteShapes.Pixels(shape);
@@ -72,7 +82,7 @@ public static class QuotePicture
         var room = titleTop - Gap * unit - top;
 
         var passage = GeneratedCover.Fit(
-            First(quote.Text, Most), inner, room, Largest * unit, Smallest * unit, passageFont, LineHeight, isProse: true);
+            First(quote.Text, Characters), inner, room, Math.Clamp(size ?? Automatic, Smallest, Most) * unit, Smallest * unit, passageFont, LineHeight, isProse: true);
         var isCut = Letters(string.Concat(passage.Text)) != Letters(quote.Text);
         if (isCut && !passage.Text[^1].EndsWith('…'))
             passage = passage with { Text = [.. passage.Text.SkipLast(1), passage.Text[^1] + "…"] };
@@ -82,6 +92,10 @@ public static class QuotePicture
             Line(quote.Title, inner, TitleSize * unit, titleFont), titleTop,
             quote.Author == null ? null : Line(quote.Author, inner, AuthorSize * unit, authorFont), authorTop, isCut);
     }
+
+    /// <summary>The largest size, in units, that the whole passage fits at.</summary>
+    public static double Largest(Quote quote, QuoteShape shape, GeneratedCover.Measure passageFont) =>
+        LayoutFor(quote, shape, passageFont, (_, _) => 0, (_, _) => 0, Most).Passage.Size / QuoteShapes.Unit(shape);
 
     /// <summary>The text on one line, ending in an ellipsis if it's too wide.</summary>
     static string Line(string text, double width, double size, GeneratedCover.Measure font) =>

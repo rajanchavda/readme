@@ -11,27 +11,48 @@ final class QuoteModel {
         didSet {
             guard look != oldValue else { return }
             note = nil
+            if look.shape != oldValue.shape || look.font != oldValue.font { measure() }
             draw()
         }
     }
     private(set) var image: CGImage?
     /// The passage doesn't all fit.
     private(set) var isCut = false
+    /// What the text size can be: up to the largest that fits, so sizing it never cuts it off.
+    private(set) var sizes = QuotePicture.smallest...QuotePicture.smallest
+    private var shownSize = QuotePicture.smallest
     /// What came of the last button, such as "Copied".
     var note: String?
 
     init(quote: Quote, theme: Theme, font: BookFont) {
         self.quote = quote
         look = QuoteLook(theme: theme, shape: .square, showsColor: true, font: font)
+        measure()
         draw()
     }
 
     var offersColor: Bool { quote.color != nil }
     var png: Data? { image.flatMap(QuoteRenderer.png) }
 
+    /// The passage's size as it's drawn, which is what the slider shows.
+    var textSize: CGFloat {
+        get { shownSize }
+        set { look.size = newValue }
+    }
+
+    /// Whether there's more than one size it fits at.
+    var canResize: Bool { sizes.upperBound - sizes.lowerBound >= 1 }
+
+    private func measure() {
+        let largest = QuotePicture.largest(quote, shape: look.shape, font: look.font)
+        sizes = QuotePicture.smallest...max(largest, QuotePicture.smallest)
+    }
+
     private func draw() {
         image = QuoteRenderer.image(quote, look: look)
-        isCut = QuotePicture.layout(quote, shape: look.shape, font: look.font).isCut
+        let layout = QuotePicture.layout(quote, shape: look.shape, font: look.font, size: look.size)
+        isCut = layout.isCut
+        shownSize = min(max(layout.passage.size / look.shape.unit, sizes.lowerBound), sizes.upperBound)
     }
 }
 
@@ -60,20 +81,20 @@ struct QuoteSheet: View {
                     .font(ShelfStyle.title(26))
                     .foregroundStyle(ShelfStyle.text)
                 choice("Theme", [("Paper", Theme.paper), ("Sepia", .sepia), ("Night", .night)], $model.look.theme)
-                choice("Shape", QuoteShape.allCases.map { ($0.name, $0) }, $model.look.shape)
+                choice(
+                    "Shape", QuoteShape.allCases.map { ($0.name, $0) }, $model.look.shape,
+                    detail: model.look.shape.sizeLine)
+                fontMenu
+                sizeSlider
                 if model.offersColor {
                     choice("Highlight colour", [("Show", true), ("Hide", false)], $model.look.showsColor)
                 }
-                Text(model.look.shape.sizeLine)
-                    .font(ShelfStyle.body(15, italic: true))
-                    .foregroundStyle(ShelfStyle.muted)
-                    .padding(.top, 18)
                 if model.isCut {
                     Text("This passage is too long to fit, so the picture ends early.")
                         .font(ShelfStyle.body(15))
                         .foregroundStyle(ShelfStyle.soft)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 8)
+                        .padding(.top, 14)
                 }
                 Spacer(minLength: 0)
                 Text(model.note ?? " ")
@@ -105,12 +126,18 @@ struct QuoteSheet: View {
     }
 
     private func choice<Value: Hashable>(
-        _ name: String, _ options: [(String, Value)], _ value: Binding<Value>
+        _ name: String, _ options: [(String, Value)], _ value: Binding<Value>, detail: String? = nil
     ) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(name)
-                .font(ShelfStyle.body(14))
-                .foregroundStyle(ShelfStyle.muted)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                label(name)
+                Spacer()
+                if let detail {
+                    Text(detail)
+                        .font(ShelfStyle.body(14, italic: true))
+                        .foregroundStyle(ShelfStyle.muted)
+                }
+            }
             HStack(spacing: 6) {
                 ForEach(options, id: \.1) { option in
                     Button(option.0) { value.wrappedValue = option.1 }
@@ -121,7 +148,47 @@ struct QuoteSheet: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(name)
-        .padding(.top, 20)
+        .padding(.top, 15)
+    }
+
+    private func label(_ name: String) -> some View {
+        Text(name)
+            .font(ShelfStyle.body(14))
+            .foregroundStyle(ShelfStyle.muted)
+    }
+
+    private var fontMenu: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            label("Font").accessibilityHidden(true)
+            Picker("Font", selection: $model.look.font) {
+                ForEach(BookFont.allCases, id: \.self) { Text(ReaderToolbar.name(of: $0)).tag($0) }
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .tint(ShelfStyle.soft)
+            .frame(height: CollectionChips.height)
+        }
+        .padding(.top, 15)
+    }
+
+    private var sizeSlider: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            label("Text size").accessibilityHidden(true)
+            HStack(spacing: 10) {
+                Text("A").font(ShelfStyle.body(13))
+                // A range with nothing in it isn't one a slider takes.
+                Slider(value: $model.textSize, in: model.canResize ? model.sizes : 0...QuotePicture.most)
+                    .tint(ShelfStyle.soft)
+                    .accessibilityLabel("Text size")
+                    .accessibilityValue("\(Int(model.textSize.rounded()))")
+                Text("A").font(ShelfStyle.body(22))
+            }
+            .foregroundStyle(ShelfStyle.soft)
+            .frame(height: CollectionChips.height)
+            .disabled(!model.canResize)
+            .opacity(model.canResize ? 1 : 0.4)
+        }
+        .padding(.top, 15)
     }
 
     var buttons: some View {

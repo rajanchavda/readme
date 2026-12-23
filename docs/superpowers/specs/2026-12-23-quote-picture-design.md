@@ -9,7 +9,7 @@ Status: look approved from the mockup Dec 23, 2026. Branch `feat/quote-picture`,
 People share lines they like. Today that means a screenshot, with half a page and the toolbar in it, or typing the line out.
 
 **Goals:** two clicks from a passage to a picture on the clipboard; it looks like the book as it's being read; the same picture on both platforms.
-**Not in this:** the app's name on the picture, custom fonts, colours or backgrounds, cover art, several passages in one picture, opening it from the Highlights sidebar, remembering the last shape.
+**Not in this:** the app's name on the picture, fonts other than the reader's, custom colours or backgrounds, cover art, several passages in one picture, opening it from the Highlights sidebar, remembering the last shape.
 **It would be a failure if** words were lost without a sign, or anything left the computer without the reader choosing where.
 
 ## The bar
@@ -32,12 +32,16 @@ Clicking a highlight:  ( ◉ ● ● ● | Quote Picture… | Remove )
 | --- | --- | --- |
 | Theme | Paper, Sepia, Night | The reader's theme |
 | Shape | Square 1080×1080, Tall 1080×1350, Wide 1920×1080 | Square |
+| Font | The reader's three, in a dropdown | The reader's font |
+| Text size | A slider, from 14 units to the largest that fits, 72 at most | As large as fits, up to 36 |
 | Highlight colour | Show, Hide | Show. The row isn't there for words that aren't highlighted |
 
-- Under the choices: the size, such as "1080 × 1080 pixels".
+- Beside "Shape": the size, such as "1080 × 1080 pixels".
+- Text size never cuts a passage off, as the slider ends where it stops fitting. A size too large for another shape or font comes down, and comes back when there's room. For a passage too long at 14, the slider is off.
+- Font and text size were asked for by the owner after trying the first build.
 - Buttons: Done, Save…, Share…, Copy. Copy is the main one (Return). Esc is Done.
 - After Copy: "Copied". After Save: "Saved". If either fails, the reason, and the sheet stays open.
-- Changing the sheet's theme doesn't change the reader's.
+- Changing the sheet's theme, font or size doesn't change the reader's.
 - On Windows a dialog can't be larger than its window, which can be as small as 640×420. There the picture shrinks and the choices scroll. The buttons are always in view.
 
 ## The picture
@@ -46,7 +50,7 @@ Sizes are in units. One unit is the picture's width divided by 440 (Square), 384
 
 | Part | Set in | Size |
 | --- | --- | --- |
-| Passage | The reader's font, regular, page ink | 36 down to 14, line height 1.42 |
+| Passage | The chosen font, regular, page ink | The chosen size, or 36 down to 14, line height 1.42 |
 | Title | The same font, semibold, page ink | 17, line height 1.25, one line |
 | Author | The same font, italic, the theme's soft ink | 15, line height 1.3, one line |
 

@@ -90,6 +90,30 @@ public sealed class QuotePictureTests
     }
 
     [TestMethod]
+    public void AChosenSizeIsUsedIfItFits()
+    {
+        double Size(string text, double chosen) =>
+            QuotePicture.LayoutFor(Of(text), QuoteShape.Square, Mono, Mono, Mono, chosen).Passage.Size / Unit;
+        Assert.AreEqual(20, Size("Call me Ishmael.", 20), 1e-9);
+        Assert.AreEqual(40, Size("Call me Ishmael.", 40), 1e-9);
+        Assert.AreEqual(14, Size("Call me Ishmael.", 5), 1e-9);
+        Assert.AreEqual(72, Size("Go.", 500), 1e-9);
+        var both = QuotePicture.LayoutFor(Of(Words(90)), QuoteShape.Square, Mono, Mono, Mono, 60);
+        Assert.IsTrue(!both.IsCut && both.Passage.Size < 60 * Unit);
+    }
+
+    [TestMethod]
+    public void TheLargestSizeIsTheLargestThatFits()
+    {
+        Assert.AreEqual(72, QuotePicture.Largest(Of("Go."), QuoteShape.Square, Mono), 1e-9);
+        Assert.AreEqual(14, QuotePicture.Largest(Of(Words(4_000)), QuoteShape.Square, Mono), 1e-9);
+        var largest = QuotePicture.Largest(Of(Words(90)), QuoteShape.Square, Mono);
+        Assert.IsTrue(largest is > 14 and < 36);
+        for (var size = 14.0; size <= largest; size += 0.5)
+            Assert.IsFalse(QuotePicture.LayoutFor(Of(Words(90)), QuoteShape.Square, Mono, Mono, Mono, size).IsCut);
+    }
+
+    [TestMethod]
     public void EverythingIsInsideTheMargins()
     {
         foreach (var shape in Enum.GetValues<QuoteShape>())

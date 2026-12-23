@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Names shown: "Quote Picture…" (bar), "Quote Picture" (sheet), "Theme", "Shape", "Highlight colour", "Show", "Hide", "Done", "Save…", "Share…", "Copy".
+- Names shown: "Quote Picture…" (bar), "Quote Picture" (sheet), "Theme", "Shape", "Font", "Text size", "Highlight colour", "Show", "Hide", "Done", "Save…", "Share…", "Copy".
 - Shapes: Square 1080×1080 (440 units wide), Tall 1080×1350 (384), Wide 1920×1080 (512).
 - Units: margin 38; passage 36 down to 14 at line height 1.42; title 17 at 1.25; author 15 at 1.3; gap over the title 16.
 - Colours come from `ReadingCSS.colors` / `ReadingCss.Colors` and `HighlightColor.hex` / `ToolColors.Highlight`. No new shades. The wash is 30%.
@@ -237,8 +237,9 @@ public void FileNamesAreOnesWindowsAllows(string title) => Assert.EndsWith(" quo
 - Consumes: Tasks 5, 6; `BookDetailsDialog` as the pattern for a dark dialog; `AppCoordinator.Hwnd`.
 - Produces: `sealed class QuoteDialog(Quote quote, Theme theme, BookFont font, nint hwnd)` with `Task ShowAsync(XamlRoot root)`; `static class QuoteExport` with `Task CopyAsync(byte[] png)`, `Task<bool> SaveAsync(byte[] png, string title, nint hwnd)`, `Task ShareAsync(byte[] png, string title, nint hwnd)`, `void EmptyFolder()`; `HighlightBar.QuotePressed` event; `PressedQuote()` on `ReaderView`.
 
-- [ ] **Step 1: Extend the `quote` check first.** With a book open: select words, press Quote Picture, and expect the dialog open, the bar gone and no highlight added; press Right, Space and 2, and expect the same page and no highlight; press Copy, and expect a 1080×1080 bitmap on the clipboard; choose Tall, and expect the size line to follow; at a 640×420 window, expect all four buttons inside it.
+- [ ] **Step 1: Extend the `quote` check first.** With a book open: select words, press Quote Picture, and expect the dialog open, the bar gone and no highlight added; press Right, Space and 2, and expect the same page and no highlight; press Copy, and expect a 1080×1080 bitmap on the clipboard; choose Tall, and expect the size line to follow; choose another font and a smaller size, and expect the picture to change and the reader's font not to; at a 640×420 window, expect all four buttons inside it.
 - [ ] **Step 2: Implement.**
+  - Font is a `ComboBox` of the reader's three. Text size is a `Slider` from `QuotePicture.Smallest` to `QuotePicture.Largest(...)`, off when they're less than 1 apart, showing the size in the layout. `QuoteLook.Size` is null until it's moved. A drag draws the latest value only.
   - The dialog raises `ContentDialogMaxWidth` to 860 for itself only. The preview takes what width is left beside a 300-wide column of choices, which scrolls; the buttons are below, outside the scrolling part.
   - Copy: `DataPackage.SetBitmap`, then `Clipboard.Flush()`.
   - Save: `FileSavePicker` in Pictures, started with `InitializeWithWindow` as in `AppCoordinator.cs:630`.

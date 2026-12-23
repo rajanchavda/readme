@@ -80,15 +80,20 @@ enum QuotePicture {
     static let authorSize: CGFloat = 15
     static let titleLineHeight: CGFloat = 1.25
     static let authorLineHeight: CGFloat = 1.3
-    private static let largest: CGFloat = 36
-    private static let smallest: CGFloat = 14
+    /// As large as a passage is set by itself.
+    private static let automatic: CGFloat = 36
+    static let smallest: CGFloat = 14
+    /// As large as the slider goes.
+    static let most: CGFloat = 72
     private static let gap: CGFloat = 16
     /// The passage's, as a share of its size.
     static let lineHeight: CGFloat = 1.42
     /// More characters than any shape holds at the smallest size.
-    private static let most = 3_000
+    private static let characters = 3_000
 
-    static func layout(_ quote: Quote, shape: QuoteShape, font: BookFont) -> Layout {
+    /// The passage is set at `size`, in units, or as near under it as fits. With none it's as large as
+    /// fits, within reason.
+    static func layout(_ quote: Quote, shape: QuoteShape, font: BookFont, size: CGFloat? = nil) -> Layout {
         let unit = shape.unit
         let inner = shape.pixels.width - 2 * margin * unit
         let bottom = shape.pixels.height - margin * unit
@@ -97,8 +102,9 @@ enum QuotePicture {
         let top = margin * unit
         let room = titleTop - gap * unit - top
 
+        let start = min(max(size ?? automatic, smallest), most)
         var passage = GeneratedCover.fit(
-            String(quote.text.prefix(most)), width: inner, height: room, start: largest * unit, smallest: smallest * unit,
+            String(quote.text.prefix(characters)), width: inner, height: room, start: start * unit, smallest: smallest * unit,
             lineHeight: lineHeight, isProse: true, font: { self.font(font, .passage, size: $0) })
         let isCut = letters(passage.lines.joined()) != letters(quote.text)
         if isCut, let last = passage.lines.last, !last.hasSuffix("…") {
@@ -113,6 +119,11 @@ enum QuotePicture {
                 line($0, width: inner, size: authorSize * unit) { self.font(font, .author, size: $0) }
             },
             authorTop: authorTop, isCut: isCut)
+    }
+
+    /// The largest size, in units, that the whole passage fits at.
+    static func largest(_ quote: Quote, shape: QuoteShape, font: BookFont) -> CGFloat {
+        layout(quote, shape: shape, font: font, size: most).passage.size / shape.unit
     }
 
     /// The text on one line, ending in an ellipsis if it's too wide.
