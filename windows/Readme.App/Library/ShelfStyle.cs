@@ -21,6 +21,9 @@ static class BundledFonts
     public static readonly FontFamily EbGaramond = Font("EBGaramond.ttf", "EB Garamond");
     public static readonly FontFamily EbGaramondItalic = Font("EBGaramond-Italic.ttf", "EB Garamond");
 
+    public static readonly FontFamily Literata = Font("Literata.ttf", "Literata");
+    public static readonly FontFamily LiterataItalic = Font("Literata-Italic.ttf", "Literata");
+
     static readonly Dictionary<(string, double), double> Widths = [];
     static TextBlock? s_ruler;
 

@@ -52,6 +52,7 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
             else if (mode == "edges") await EdgesAsync(rest[1]);
             else if (mode == "enterfullscreen") await EnterFullscreenAsync(rest[1]);
             else if (mode == "updates") await UpdatesAsync();
+            else if (mode == "quote") await QuoteAsync(rest[1]);
             else await ReadAsync(rest.ElementAtOrDefault(1) ?? throw new ArgumentException("read needs a book"));
         }
         catch (Exception error)
@@ -61,6 +62,101 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
         Record("done", true);
         Save(mode);
         app.CloseAsUser();
+    }
+
+    /// <summary>
+    /// Quote pictures: one for each theme and shape, saved to look at, and checked for size and colour.
+    /// What's wrong goes in <c>failures</c>.
+    /// </summary>
+    async Task QuoteAsync(string epub)
+    {
+        await app.ImportAndOpenAsync([epub]);
+        await Task.Delay(800);
+        var failures = new List<string>();
+        Record("failures", failures);
+        var host = (Panel)reader.Root;
+        Record("scale", host.XamlRoot.RasterizationScale);
+        const string passage = "Whenever I find myself growing grim about the mouth; whenever it is a damp, drizzly November in my soul, "
+            + "then, I account it high time to get to sea as soon as I can.";
+        var fonts = Enum.GetValues<Core.Layout.BookFont>();
+        var quote = Quote.Create(passage, "Moby-Dick", "Herman Melville", HighlightColor.Pink);
+        foreach (var theme in Enum.GetValues<Theme>())
+            foreach (var shape in Enum.GetValues<QuoteShape>())
+            {
+                var look = new QuoteLook(theme, shape, true, fonts[(int)shape % fonts.Length]);
+                var name = $"quote-{theme}-{shape}".ToLowerInvariant();
+                var shown = await PictureAsync(quote, look, name);
+                var hidden = await PictureAsync(quote, look with { ShowsColor = false }, null);
+
+                var (width, height) = QuoteShapes.Pixels(shape);
+                foreach (var picture in new[] { shown, hidden })
+                    if ((picture.Width, picture.Height) != (width, height))
+                        failures.Add($"{name}: {picture.Width}x{picture.Height}, not {width}x{height}");
+                var page = ReadingCss.Colors(theme).Page;
+                foreach (var (x, y) in new[] { (0, 0), (shown.Width - 1, 0), (0, shown.Height - 1), (shown.Width - 1, shown.Height - 1) })
+                    if (!shown.IsNear(x, y, page.R, page.G, page.B)) failures.Add($"{name}: the corner at {x},{y} isn't the page's colour");
+                var pink = Convert.ToUInt32(ToolColors.Highlight(HighlightColor.Pink, theme)[1..], 16);
+                double Mixed(double under, uint over) => under * 0.7 + (over & 0xFF) * 0.3;
+                var wash = (Mixed(page.R, pink >> 16), Mixed(page.G, pink >> 8), Mixed(page.B, pink));
+                var ink = ReadingCss.Colors(theme).Ink;
+                var (washed, unwashed) = (shown.Count(wash), hidden.Count(wash));
+                var inked = hidden.Count((ink.R, ink.G, ink.B));
+                if (washed < 5_000) failures.Add($"{name}: only {washed} pixels of the highlight's colour");
+                if (unwashed > washed / 20) failures.Add($"{name}: {unwashed} pixels of a colour that's hidden");
+                if (inked < 1_000) failures.Add($"{name}: only {inked} pixels of ink");
+            }
+
+        // Another script, and more than fits.
+        await PictureAsync(Quote.Create("مرحبا بكم في المكتبة", "كتاب", null, HighlightColor.Green),
+            new(Theme.Paper, QuoteShape.Square, true, Core.Layout.BookFont.EbGaramond), "quote-arabic");
+        await PictureAsync(Quote.Create("白鲸，又名莫比·迪克。\n叫我以实玛利吧。", "白鲸", "赫尔曼·梅尔维尔", HighlightColor.Blue),
+            new(Theme.Paper, QuoteShape.Square, true, Core.Layout.BookFont.EbGaramond), "quote-chinese");
+        var many = Quote.Create(string.Join(' ', Enumerable.Repeat(passage, 200)), "Moby-Dick", "Herman Melville", HighlightColor.Yellow);
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        var tall = new QuoteLook(Theme.Paper, QuoteShape.Tall, true, Core.Layout.BookFont.EbGaramond);
+        await PictureAsync(many, tall, "quote-long");
+        Record("longPassageMilliseconds", started.ElapsedMilliseconds);
+        if (!Reader.Tools.QuoteRenderer.LayoutFor(many, tall).IsCut) failures.Add("A passage too long doesn't say it's cut");
+
+        async Task<Decoded> PictureAsync(Quote what, QuoteLook look, string? name)
+        {
+            var png = await Reader.Tools.QuoteRenderer.PngAsync(what, look, host);
+            if (name != null) await File.WriteAllBytesAsync(Path.Combine(outDir, name + ".png"), png);
+            return await Decoded.OfAsync(png);
+        }
+    }
+
+    /// <summary>A PNG read back: four bytes a pixel, blue first.</summary>
+    sealed record Decoded(int Width, int Height, byte[] Pixels)
+    {
+        public static async Task<Decoded> OfAsync(byte[] png)
+        {
+            using var stream = new InMemoryRandomAccessStream();
+            using (var writer = new DataWriter(stream.GetOutputStreamAt(0)))
+            {
+                writer.WriteBytes(png);
+                await writer.StoreAsync();
+            }
+            var decoder = await BitmapDecoder.CreateAsync(stream);
+            var data = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, new BitmapTransform(),
+                ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
+            return new Decoded((int)decoder.PixelWidth, (int)decoder.PixelHeight, data.DetachPixelData());
+        }
+
+        public bool IsNear(int x, int y, double red, double green, double blue)
+        {
+            var i = (y * Width + x) * 4;
+            return Math.Abs(Pixels[i + 2] - red) <= 3 && Math.Abs(Pixels[i + 1] - green) <= 3 && Math.Abs(Pixels[i] - blue) <= 3;
+        }
+
+        public int Count((double Red, double Green, double Blue) color)
+        {
+            var count = 0;
+            for (var y = 0; y < Height; y++)
+                for (var x = 0; x < Width; x++)
+                    if (IsNear(x, y, color.Red, color.Green, color.Blue)) count++;
+            return count;
+        }
     }
 
     async Task ReadAsync(string epub)
