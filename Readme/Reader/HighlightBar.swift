@@ -60,6 +60,7 @@ final class HighlightBar: NSVisualEffectView {
         quoteButton.image = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
         quoteButton.imagePosition = .imageLeading
+        quoteButton.imageHugsTitle = true
         quoteButton.toolTip = "Make a picture of these words to share"
         quoteButton.action = #selector(quotePressed)
         quoteButton.frame = NSRect(x: end + 6, y: 0, width: Self.size(.add).width - end - 10, height: 30)

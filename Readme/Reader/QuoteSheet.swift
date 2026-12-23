@@ -44,13 +44,16 @@ struct QuoteSheet: View {
     let onShare: (NSView) -> Void
     let onDone: () -> Void
 
+    static let choicesWidth: CGFloat = 332
+    static let padding: CGFloat = 24
+
     @State private var shareAnchor = NSView()
 
     var body: some View {
         HStack(spacing: 0) {
             picture
                 .padding(20)
-                .frame(width: 552, height: 560)
+                .frame(width: 860 - Self.choicesWidth, height: 560)
                 .background(ShelfStyle.field)
             VStack(alignment: .leading, spacing: 0) {
                 Text("Quote Picture")
@@ -80,8 +83,8 @@ struct QuoteSheet: View {
                     .padding(.bottom, 10)
                 buttons
             }
-            .padding(24)
-            .frame(width: 308, height: 560, alignment: .topLeading)
+            .padding(Self.padding)
+            .frame(width: Self.choicesWidth, height: 560, alignment: .topLeading)
         }
         .frame(width: 860, height: 560)
         .background(ShelfStyle.top)
@@ -121,7 +124,7 @@ struct QuoteSheet: View {
         .padding(.top, 20)
     }
 
-    private var buttons: some View {
+    var buttons: some View {
         HStack(spacing: 6) {
             Button("Done", action: onDone)
                 .buttonStyle(ChipStyle(isActive: false))

@@ -70,6 +70,15 @@ public sealed class QuotePictureTests
         StringAssert.EndsWith(layout.Passage.Text[^1], "whale…");
     }
 
+    [TestMethod]
+    [DataRow("."), DataRow(","), DataRow(";"), DataRow("。")]
+    public void ACutAfterAFullStopHasOnlyTheEllipsis(string mark)
+    {
+        var layout = Lay(Of(Repeat($"whale{mark} ", 1_000)));
+        Assert.IsTrue(layout.IsCut);
+        StringAssert.EndsWith(layout.Passage.Text[^1], "whale…");
+    }
+
     /// <summary>A real font's measuring is slow, so what a long passage costs is how often it's measured.</summary>
     [TestMethod]
     public void ALongPassageIsMeasuredNoMoreThanItMustBe()

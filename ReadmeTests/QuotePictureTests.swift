@@ -59,6 +59,15 @@ import Testing
         #expect(layout.passage.lines.last?.hasSuffix("whale…") == true)
     }
 
+    @Test func aCutAfterAFullStopHasOnlyTheEllipsis() {
+        for mark in [".", ",", ";", "。"] {
+            let text = String(repeating: "whale\(mark) ", count: 1_000)
+            let layout = QuotePicture.layout(quote(text), shape: .square, font: .ebGaramond)
+            #expect(layout.isCut)
+            #expect(layout.passage.lines.last?.hasSuffix("whale…") == true)
+        }
+    }
+
     @Test func everythingIsInsideTheMargins() {
         for shape in QuoteShape.allCases {
             for font in BookFont.allCases {

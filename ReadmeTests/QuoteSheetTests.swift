@@ -79,4 +79,9 @@ import Testing
             #expect(view.fittingSize == CGSize(width: 860, height: 560))
         }
     }
+
+    @Test func theButtonsFitTheirColumn() {
+        let sheet = QuoteSheet(model: model(), onCopy: {}, onSave: {}, onShare: { _ in }, onDone: {})
+        #expect(NSHostingView(rootView: sheet.buttons).fittingSize.width <= QuoteSheet.choicesWidth - 2 * QuoteSheet.padding)
+    }
 }

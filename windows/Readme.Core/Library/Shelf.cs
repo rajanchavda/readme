@@ -302,6 +302,7 @@ public static class GeneratedCover
             var last = final[room - 1];
             while (last.Length > 0 && font(last + "…", size) > width)
                 last = isProse && last.LastIndexOf(' ') is > 0 and var space ? last[..space] : last[..^ElementLength(last)];
+            if (isProse) last = last.TrimEnd(' ', '.', ',', ';', ':', '、', '。', '，', '；', '：', '…');
             final[room - 1] = last.TrimEnd() + "…";
         }
         return new Lines(size, final);

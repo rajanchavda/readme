@@ -111,6 +111,9 @@ enum GeneratedCover {
                     last.removeLast()
                 }
             }
+            if isProse {
+                while let end = last.last, " .,;:、。，；：…".contains(end) { last.removeLast() }
+            }
             lines[room - 1] = last.trimmingCharacters(in: .whitespaces) + "…"
         }
         return Lines(size: size, lines: lines)
