@@ -25,22 +25,28 @@ static class BundledFonts
     public static readonly FontFamily LiterataItalic = Font("Literata-Italic.ttf", "Literata");
 
     static readonly Dictionary<(string, double), double> Widths = [];
-    static TextBlock? s_ruler;
+    static TextBlock? s_ruler, s_exactRuler;
 
-    /// <summary>How wide a run of text is set, measured by XAML itself, so covers wrap where they draw.</summary>
-    public static GeneratedCover.Measure Measurer(FontFamily family, Windows.UI.Text.FontWeight weight, Windows.UI.Text.FontStyle style) => (text, size) =>
+    /// <summary>
+    /// How wide a run of text is set, measured by XAML itself, so covers wrap where they draw. An exact
+    /// one leaves out the reader's text size in Windows' settings, for what's drawn without it.
+    /// </summary>
+    public static GeneratedCover.Measure Measurer(
+        FontFamily family, Windows.UI.Text.FontWeight weight, Windows.UI.Text.FontStyle style, bool isExact = false) => (text, size) =>
     {
-        var key = ($"{family.Source}|{weight.Weight}|{style}|{text}", size);
+        var key = ($"{family.Source}|{weight.Weight}|{style}|{isExact}|{text}", size);
         if (Widths.TryGetValue(key, out var width)) return width;
-        s_ruler ??= new TextBlock();
-        s_ruler.FontFamily = family;
-        s_ruler.FontWeight = weight;
-        s_ruler.FontStyle = style;
-        s_ruler.FontSize = size;
-        s_ruler.Text = text;
-        s_ruler.TextWrapping = Microsoft.UI.Xaml.TextWrapping.NoWrap;
-        s_ruler.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-        width = s_ruler.DesiredSize.Width;
+        var ruler = isExact
+            ? s_exactRuler ??= new TextBlock { IsTextScaleFactorEnabled = false }
+            : s_ruler ??= new TextBlock();
+        ruler.FontFamily = family;
+        ruler.FontWeight = weight;
+        ruler.FontStyle = style;
+        ruler.FontSize = size;
+        ruler.Text = text;
+        ruler.TextWrapping = Microsoft.UI.Xaml.TextWrapping.NoWrap;
+        ruler.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        width = ruler.DesiredSize.Width;
         if (Widths.Count > 20_000) Widths.Clear();
         Widths[key] = width;
         return width;

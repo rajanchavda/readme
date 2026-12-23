@@ -105,8 +105,9 @@ enum GeneratedCover {
             lines = Array(lines.prefix(room))
             var last = lines[room - 1]
             while !last.isEmpty, measure(last + "…", size) > width {
-                if isProse, let space = last.lastIndex(of: " ") {
-                    last = String(last[..<space])
+                let words = isProse ? proseWords(of: last) : []
+                if words.count > 1 {
+                    last = words.dropLast().reduce("") { $0.isEmpty ? $1.word : $0 + $1.joiner + $1.word }
                 } else {
                     last.removeLast()
                 }

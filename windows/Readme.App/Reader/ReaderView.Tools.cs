@@ -562,6 +562,13 @@ public sealed partial class ReaderView
 
     QuoteDialog? _quote;
 
+    /// <summary>Puts the Quote Picture dialog away, and waits until another can open.</summary>
+    internal async Task CloseQuoteAsync()
+    {
+        _quote?.Close();
+        while (_quote != null) await Task.Delay(20);
+    }
+
     /// <summary>The window's handle, which the save and share dialogs open over.</summary>
     internal Func<nint>? WindowHandle { get; set; }
 

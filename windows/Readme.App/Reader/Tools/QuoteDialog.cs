@@ -139,6 +139,13 @@ sealed class QuoteDialog
         if (_quote.Color != null)
             AddChips("Highlight colour", [("Show", true), ("Hide", false)], () => Look.ShowsColor, shows => Look with { ShowsColor = shows });
         _choices.Children.Add(_tooLong);
+        // Return is Copy from anywhere among the choices, before a chip takes it as a press.
+        _choices.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Windows.System.VirtualKey.Enter || _fonts.IsDropDownOpen) return;
+            e.Handled = true;
+            if (!e.KeyStatus.WasKeyDown) Copy();
+        };
 
         var scroll = new ScrollViewer
         {
@@ -205,6 +212,10 @@ sealed class QuoteDialog
                 var isOn = Equals(current(), value);
                 CollectionChips.Styled(chip, isOn);
                 AutomationProperties.SetItemStatus(chip, isOn ? "selected" : "");
+                // The template reads its colours again only when the theme changes, and the pointer is on
+                // the chip just pressed.
+                chip.RequestedTheme = ElementTheme.Light;
+                chip.RequestedTheme = ElementTheme.Dark;
             });
             row.Children.Add(chip);
         }
@@ -217,7 +228,7 @@ sealed class QuoteDialog
     {
         if (look == Look) return;
         Look = look;
-        _note.Text = "";
+        Say("");
         Refresh();
         Draw();
     }
@@ -247,11 +258,11 @@ sealed class QuoteDialog
     async Task DrawAsync()
     {
         _isDrawing = true;
-        try
+        for (var done = 0; done != _wanted && !_isClosed;)
         {
-            for (var done = 0; done != _wanted && !_isClosed;)
+            done = _wanted;
+            try
             {
-                done = _wanted;
                 var png = await QuoteRenderer.PngAsync(_quote, Look, _host);
                 using var stream = new InMemoryRandomAccessStream();
                 using (var writer = new DataWriter(stream.GetOutputStreamAt(0)))
@@ -264,16 +275,20 @@ sealed class QuoteDialog
                 _image.Source = bitmap;
                 _png = png;
             }
+            catch (Exception error) when (IsExpected(error))
+            {
+                _png = null;
+                Say("The picture couldn’t be made.");
+            }
         }
-        catch (Exception error) when (IsExpected(error))
-        {
-            _png = null;
-            _note.Text = "The picture couldn’t be made.";
-        }
-        finally
-        {
-            _isDrawing = false;
-        }
+        _isDrawing = false;
+    }
+
+    /// <summary>Puts it in the note, and has Narrator read it.</summary>
+    void Say(string note)
+    {
+        _note.Text = note;
+        if (note != "") FrameworkElementAutomationPeer.CreatePeerForElement(_note)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
     static bool IsExpected(Exception error) =>
@@ -303,11 +318,11 @@ sealed class QuoteDialog
         try
         {
             await _drawn;
-            if (_png is { } png) _note.Text = await send(png);
+            if (_png is { } png) Say(await send(png));
         }
         catch (Exception error) when (IsExpected(error))
         {
-            _note.Text = error.Message;
+            Say(error.Message);
         }
         finally
         {

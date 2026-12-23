@@ -157,11 +157,14 @@ enum QuotePicture {
 
     /// "<title> quote.png", without what a file name can't have on either platform.
     nonisolated static func fileName(for title: String) -> String {
-        let bad = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters).union(.newlines)
-        let spaced = String(String.UnicodeScalarView(title.unicodeScalars.map { bad.contains($0) ? " " : $0 }))
+        // Not `.controlCharacters`, which has the joiners inside emoji and Persian words in it too.
+        let spaced = String(String.UnicodeScalarView(title.unicodeScalars.map {
+            $0.properties.generalCategory == .control || "/\\:*?\"<>|".unicodeScalars.contains($0) ? " " : $0
+        }))
         var name = spaced.split(separator: " ").joined(separator: " ")
         name = String(name.drop { $0 == "." || $0 == " " })
-        while name.utf8.count > 200 { name.removeLast() }
+        // Well short of the 260 characters Windows' share menu takes for a whole path.
+        while name.utf8.count > 120 { name.removeLast() }
         name = name.trimmingCharacters(in: .whitespaces)
         return name.isEmpty ? "Quote.png" : "\(name) quote.png"
     }

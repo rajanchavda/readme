@@ -145,6 +145,17 @@ import Testing
         #expect(chinese.passage.lines.last?.hasSuffix("鲸…") == true)
     }
 
+    /// The last line is where two paragraphs met, so there's one space in it.
+    @Test func aCutChineseLineKeepsWhatFits() {
+        for first in 360...392 {
+            let text = String(repeating: "鲸", count: first) + " " + String(repeating: "海", count: 2_000)
+            let layout = QuotePicture.layout(quote(text), shape: .square, font: .literata)
+            let counts = layout.passage.lines.map(\.count)
+            #expect(layout.isCut)
+            #expect(counts.last! >= counts.max()! - 3)
+        }
+    }
+
     /// Two paragraphs become one with a space in it. The space must not make each a word too wide to break.
     @Test func chineseInParagraphsIsStillSetLarge() {
         let paragraph = String(repeating: "鲸", count: 17) + "，海。"
@@ -160,7 +171,10 @@ import Testing
         #expect(QuotePicture.fileName(for: "///") == "Quote.png")
         #expect(QuotePicture.fileName(for: ".hidden") == "hidden quote.png")
         let long = QuotePicture.fileName(for: String(repeating: "鲸", count: 300))
-        #expect(long.utf8.count <= 255 && long.hasSuffix("鲸 quote.png"))
+        // Short enough that Windows' whole path to it is one its share menu takes.
+        #expect(long.utf8.count <= 130 && long.hasSuffix("鲸 quote.png"))
+        // The joiners inside a character or a word aren't spaces.
+        #expect(QuotePicture.fileName(for: "👩‍👩‍👧 می‌خواهم") == "👩‍👩‍👧 می‌خواهم quote.png")
     }
 
     @Test func coversAreUnchanged() {

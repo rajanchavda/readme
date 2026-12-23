@@ -127,7 +127,8 @@ public static class QuotePicture
         // Path.GetInvalidFileNameChars would do on Windows only.
         var spaced = new string(title.Select(c => char.IsControl(c) || "/\\:*?\"<>|".Contains(c) ? ' ' : c).ToArray());
         var name = string.Join(' ', spaced.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).TrimStart('.', ' ');
-        while (Encoding.UTF8.GetByteCount(name) > 200)
+        // Well short of the 260 characters the share menu takes for a whole path.
+        while (Encoding.UTF8.GetByteCount(name) > 120)
             name = name[..System.Globalization.StringInfo.ParseCombiningCharacters(name)[^1]];
         name = name.Trim();
         return name.Length == 0 ? "Quote.png" : $"{name} quote.png";

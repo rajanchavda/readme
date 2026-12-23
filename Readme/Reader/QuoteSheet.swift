@@ -109,6 +109,9 @@ struct QuoteSheet: View {
         }
         .frame(width: 860, height: 560)
         .background(ShelfStyle.top)
+        .onChange(of: model.note) { _, note in
+            if let note { AccessibilityNotification.Announcement(note).post() }
+        }
         .environment(\.colorScheme, .dark)
     }
 

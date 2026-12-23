@@ -522,6 +522,7 @@ sealed class AppCoordinator
     /// </summary>
     public async Task ImportBundlesAsync(IReadOnlyList<string> paths, Func<PreparedImport, ImportChoice?>? answer = null)
     {
+        await _reader.CloseQuoteAsync();
         foreach (var path in paths)
         {
             ShowLibrary();

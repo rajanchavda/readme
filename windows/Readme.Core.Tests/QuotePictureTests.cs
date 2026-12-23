@@ -164,6 +164,18 @@ public sealed class QuotePictureTests
     }
 
     [TestMethod]
+    public void ACutChineseLineKeepsWhatFits()
+    {
+        // Wherever in the last line two paragraphs met.
+        for (var first = 700; first < 900; first++)
+        {
+            var layout = Lay(Of(Repeat("鲸", first) + " " + Repeat("海", 2_000)));
+            Assert.IsTrue(layout.IsCut);
+            Assert.IsTrue(layout.Passage.Text[^1].Length >= layout.Passage.Text.Max(l => l.Length) - 3, $"{first}: {layout.Passage.Text[^1]}");
+        }
+    }
+
+    [TestMethod]
     public void ChineseInParagraphsIsStillSetLarge()
     {
         var paragraph = Repeat("鲸", 17) + "，海。";
@@ -191,7 +203,7 @@ public sealed class QuotePictureTests
         Assert.AreEqual("hidden quote.png", QuotePicture.FileName(".hidden"));
         Assert.AreEqual("CON quote.png", QuotePicture.FileName("CON"));
         var chinese = QuotePicture.FileName(Repeat("鲸", 300));
-        Assert.IsTrue(System.Text.Encoding.UTF8.GetByteCount(chinese) <= 255);
+        Assert.IsTrue(System.Text.Encoding.UTF8.GetByteCount(chinese) <= 130);
         StringAssert.EndsWith(chinese, "鲸 quote.png");
         // Never half a character.
         Assert.IsFalse(QuotePicture.FileName(Repeat("🐋", 300)).Contains('\ufffd'));

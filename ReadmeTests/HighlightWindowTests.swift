@@ -504,6 +504,23 @@ private func fixture(_ name: String) throws -> URL {
         }
     }
 
+    /// An import that has a question to ask isn't dropped because the sheet is up.
+    @Test func anImportsQuestionTakesTheSheetsPlace() async throws {
+        try await withReader { reader, book, store, bookID in
+            try await select(0, 20, in: reader)
+            reader.pressHighlightBar(.quote)
+            let sheet = try #require(reader.window?.attachedSheet)
+            let asking = Task { await reader.askImportChoice(existing: 1, total: 2) }
+            await waitFor { reader.window?.attachedSheet.map { $0 !== sheet } ?? false }
+            #expect(reader.quoteModel == nil)
+            let question = try #require(reader.window?.attachedSheet)
+            #expect(question !== sheet)
+            if question === sheet { reader.closeQuote() }
+            else { reader.window?.endSheet(question, returnCode: .alertFirstButtonReturn) }
+            #expect(await asking.value == .keepMine)
+        }
+    }
+
     @Test func thePictureUsesEditedDetails() async throws {
         let folder = try positionsFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

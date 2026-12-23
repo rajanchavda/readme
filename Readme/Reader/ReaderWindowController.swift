@@ -467,6 +467,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     /// Asks what to do with the books of an import that are here already: Keep Mine, Combine, or
     /// Cancel, which is nil.
     func askImportChoice(existing: Int, total: Int) async -> ImportChoice? {
+        closeQuote()
         guard let window, window.attachedSheet == nil else { return nil }
         let alert = NSAlert()
         alert.messageText = ImportQuestion.message(existing: existing, total: total)

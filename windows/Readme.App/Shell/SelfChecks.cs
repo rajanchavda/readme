@@ -116,6 +116,7 @@ sealed class SelfChecks(AppCoordinator app, ReaderView reader, LibraryStore libr
         var tall = new QuoteLook(Theme.Paper, QuoteShape.Tall, true, Core.Layout.BookFont.EbGaramond);
         await PictureAsync(many, tall, "quote-long");
         Record("longPassageMilliseconds", started.ElapsedMilliseconds);
+        if (started.ElapsedMilliseconds > 5_000) failures.Add($"A long passage took {started.ElapsedMilliseconds} ms");
         if (!Reader.Tools.QuoteRenderer.LayoutFor(many, tall).IsCut) failures.Add("A passage too long doesn't say it's cut");
         await QuoteDialogAsync(failures);
 

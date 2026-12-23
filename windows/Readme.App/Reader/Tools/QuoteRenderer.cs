@@ -27,7 +27,7 @@ static class QuoteRenderer
 
     sealed record Face(FontFamily Family, FontWeight Weight, FontStyle Style)
     {
-        public GeneratedCover.Measure Measure => BundledFonts.Measurer(Family, Weight, Style);
+        public GeneratedCover.Measure Measure => BundledFonts.Measurer(Family, Weight, Style, isExact: true);
     }
 
     static (Face Passage, Face Title, Face Author) Faces(BookFont font)
@@ -115,7 +115,12 @@ static class QuoteRenderer
         var colors = ReadingCss.Colors(look.Theme);
         var faces = Faces(look.Font);
         var layout = LayoutFor(quote, look);
-        var canvas = new Canvas { Width = width / scale, Height = height / scale, Background = ShelfStyle.Brush(colors.Page) };
+        var canvas = new Canvas
+        {
+            Width = width / scale, Height = height / scale, Background = ShelfStyle.Brush(colors.Page),
+            // The picture is for others, so this reader's own high contrast isn't in it.
+            HighContrastAdjustment = ElementHighContrastAdjustment.None,
+        };
 
         void Draw(string text, Face face, double size, Rgba ink, double top, double lineHeight, Color? wash, bool isRightToLeft)
         {
@@ -123,6 +128,8 @@ static class QuoteRenderer
             {
                 Text = content, FontFamily = face.Family, FontWeight = face.Weight, FontStyle = face.Style, FontSize = size / scale,
                 Foreground = ShelfStyle.Brush(ink), TextWrapping = TextWrapping.NoWrap,
+                // Nor is the text size in Windows' settings, which would push words off the edge.
+                IsTextScaleFactorEnabled = false,
                 FlowDirection = isRightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight,
             };
             var unlimited = new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity);
