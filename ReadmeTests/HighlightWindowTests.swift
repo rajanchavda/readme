@@ -434,4 +434,95 @@ private func fixture(_ name: String) throws -> URL {
             #expect(await store.highlights(bookID: bookID).map(\.color) == [.blue])
         }
     }
+
+    // MARK: Quote pictures
+
+    @Test func selectedWordsMakeAPicture() async throws {
+        try await withReader { reader, book, store, bookID in
+            try await select(0, 20, in: reader)
+            reader.pressHighlightBar(.quote)
+            let model = try #require(reader.quoteModel)
+            #expect(reader.window?.attachedSheet != nil)
+            #expect(model.quote.text == "sail turned that men")
+            #expect(model.quote.color == nil)
+            #expect(reader.highlightBarMode == nil)
+            // A second press can't put a second sheet up.
+            reader.pressHighlightBar(.quote)
+            #expect(reader.quoteModel === model)
+            reader.closeQuote()
+            #expect(reader.quoteModel == nil)
+            #expect(reader.window?.attachedSheet == nil)
+            #expect(await store.highlights(bookID: bookID).isEmpty)
+        }
+    }
+
+    @Test func aHighlightMakesAPictureInTheReadersThemeAndFont() async throws {
+        try await withReader { reader, book, store, bookID in
+            let kept = try await mark(.green, in: reader, store, bookID)
+            var settings = reader.settings
+            settings.theme = .sepia
+            settings.font = .literata
+            reader.change(settings)
+            await reader.settled()
+            book.onHighlightClicked?(kept.cfi, spot)
+            reader.pressHighlightBar(.quote)
+            let model = try #require(reader.quoteModel)
+            #expect(model.quote.text == kept.text)
+            #expect(model.quote.color == .green)
+            #expect(model.look == QuoteLook(theme: .sepia, shape: .square, showsColor: true, font: .literata))
+            // The sheet's theme is its own.
+            model.look.theme = .night
+            #expect(reader.theme == .sepia)
+            reader.closeQuote()
+            #expect(await store.highlights(bookID: bookID).map(\.color) == [.green])
+        }
+    }
+
+    /// Review focus 3 of the Quote Picture plan.
+    @Test func keysStayInTheQuoteSheet() async throws {
+        try await withReader { reader, book, store, bookID in
+            try await select(0, 20, in: reader)
+            reader.pressHighlightBar(.quote)
+            let sheet = try #require(reader.window?.attachedSheet)
+            let page = reader.location?.fraction
+            for (key, code) in [("\u{F703}", UInt16(124)), (" ", 49), ("2", 19)] {
+                for window in [try #require(reader.window), sheet] {
+                    let event = try #require(NSEvent.keyEvent(
+                        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                        windowNumber: window.windowNumber, context: nil, characters: key,
+                        charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
+                    #expect(!reader.handle(event))
+                }
+            }
+            // Nor does the menu bar reach the book.
+            reader.perform(.toggleTOC)
+            #expect(!reader.isShowingContents)
+            await reader.settled()
+            #expect(reader.location?.fraction == page)
+            #expect(await store.highlights(bookID: bookID).isEmpty)
+            reader.closeQuote()
+        }
+    }
+
+    @Test func thePictureUsesEditedDetails() async throws {
+        let folder = try positionsFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = LibraryStore(directory: folder)
+        let url = try fixture("long.epub")
+        let id = try await BookID.of(url)
+        library.add(Book(
+            id: id, title: "lng", author: nil, fileName: "\(id).epub", hasCover: false, addedAt: Date(),
+            lastReadAt: nil, chapterTitle: nil, chapterMinutesLeft: nil))
+        let reader = ReaderWindowController(
+            positions: PositionStore(directory: folder.appendingPathComponent("Positions")), library: library)
+        defer { reader.window?.close() }
+        await reader.open(url, at: nil)
+        await reader.settled()
+        #expect(library.editDetails(id: id, title: "The Long Book", author: "A. Writer"))
+        try await select(0, 20, in: reader)
+        reader.pressHighlightBar(.quote)
+        #expect(reader.quoteModel?.quote.title == "The Long Book")
+        #expect(reader.quoteModel?.quote.author == "A. Writer")
+        reader.closeQuote()
+    }
 }

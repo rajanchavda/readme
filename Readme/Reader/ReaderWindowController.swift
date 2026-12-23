@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import OSLog
+import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
 
@@ -105,6 +106,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     private let contentsScrim = ContentsScrim()
     private let highlightsPanel = HighlightsSidebar(frame: NSRect(x: 0, y: 0, width: TOCSidebar.width, height: 600))
     private let highlightBar = HighlightBar()
+    /// The Quote Picture sheet's, while it's up.
+    private(set) var quoteModel: QuoteModel?
     private var isHighlightsShown = false
     /// What the reader selected, which the bar offers to highlight, or the CFI of the highlight it
     /// offers to remove.
@@ -1020,6 +1023,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     // MARK: Commands and keys
 
     func perform(_ command: ReaderCommand) {
+        // The menu bar's shortcuts still work over the Quote Picture sheet, and the book is behind it.
+        if quoteModel != nil { return }
         // Over the library, only what's about the window does anything.
         if isShowingLibrary && command != .toggleFullscreen && command != .showLibrary { return }
         // Nor what the book's format doesn't offer.
@@ -1767,6 +1772,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func pressedBar(_ action: HighlightBar.Action) {
+        if action == .quote { return showQuote() }
         guard let cfi = targetedHighlight else {
             guard case let .color(color) = action, let info = selection else { return }
             return addHighlight(from: info, in: color)
@@ -1777,6 +1783,77 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate {
             recolor(highlight, to: color)
         case .remove:
             remove(highlight)
+        case .quote:
+            break
+        }
+    }
+
+    // MARK: Quote pictures
+
+    /// The sheet that makes a picture of the highlight the bar is over, or of the words selected.
+    private func showQuote() {
+        guard let window, window.attachedSheet == nil, let bookID = session?.bookID else { return }
+        let highlight = targetedHighlight.flatMap { cfi in bookHighlights.first { $0.cfi == cfi } }
+        guard let text = highlight?.text ?? selection?.text else { return hideHighlightBar() }
+        hideHighlightBar()
+        // The library's own record, as the session's is from before any edit to its details.
+        let record = library?.books.first { $0.id == bookID }
+        let model = QuoteModel(
+            quote: Quote(
+                passage: text, title: record?.title ?? window.title, author: record?.author, color: highlight?.color),
+            theme: theme, font: settings.font)
+        QuoteExport.emptyFolder()
+        let sheet = NSWindow(contentViewController: NSHostingController(rootView: QuoteSheet(
+            model: model,
+            onCopy: { [weak self] in self?.copyQuote() },
+            onSave: { [weak self] in self?.saveQuote() },
+            onShare: { [weak self] button in self?.shareQuote(from: button) },
+            onDone: { [weak self] in self?.closeQuote() })))
+        sheet.styleMask = [.titled]
+        quoteModel = model
+        window.beginSheet(sheet) { [weak self] _ in self?.quoteModel = nil }
+    }
+
+    func closeQuote() {
+        guard quoteModel != nil, let window, let sheet = window.attachedSheet else { return }
+        quoteModel = nil
+        window.endSheet(sheet)
+    }
+
+    private static let quoteFailed = "The picture couldn’t be made."
+
+    private func copyQuote() {
+        guard let model = quoteModel else { return }
+        guard let png = model.png else { return model.note = Self.quoteFailed }
+        model.note = QuoteExport.copy(png) ? "Copied" : "The picture couldn’t be copied."
+    }
+
+    private func saveQuote() {
+        guard let model = quoteModel, let sheet = window?.attachedSheet, sheet.attachedSheet == nil else { return }
+        guard let png = model.png else { return model.note = Self.quoteFailed }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = QuotePicture.fileName(for: model.quote.title)
+        panel.canCreateDirectories = true
+        panel.beginSheetModal(for: sheet) { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try png.write(to: url, options: .atomic)
+                model.note = "Saved"
+            } catch {
+                model.note = error.localizedDescription
+            }
+        }
+    }
+
+    private func shareQuote(from button: NSView) {
+        guard let model = quoteModel else { return }
+        guard let png = model.png else { return model.note = Self.quoteFailed }
+        do {
+            let file = try QuoteExport.shareFile(png, title: model.quote.title)
+            NSSharingServicePicker(items: [file]).show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        } catch {
+            model.note = error.localizedDescription
         }
     }
 

@@ -215,8 +215,8 @@ private final class HighlightFixtures {}
             #expect(frame(990, 300, width: 10).maxX == 992)
             #expect(frame(400, 660).maxY <= 660)
         }
-        #expect(HighlightBar.size(.add) == NSSize(width: 120, height: 30))
-        #expect(HighlightBar.size(.edit(.blue)) == NSSize(width: 192, height: 30))
+        #expect(HighlightBar.size(.add) == NSSize(width: 258, height: 30))
+        #expect(HighlightBar.size(.edit(.blue)) == NSSize(width: 330, height: 30))
     }
 
     @MainActor
@@ -245,5 +245,21 @@ private final class HighlightFixtures {}
         bar.show(.add)
         #expect(bar.dots.allSatisfy { !$0.isRinged })
         #expect(!bar.isRemoveShown)
+    }
+
+    @MainActor
+    @Test func bothBarsOfferAQuotePicture() {
+        let bar = HighlightBar(frame: .zero)
+        var pressed: [HighlightBar.Action] = []
+        bar.onPress = { pressed.append($0) }
+        for mode in [HighlightBar.Mode.add, .edit(.pink)] {
+            bar.show(mode)
+            #expect(!bar.quoteButton.isHidden)
+            #expect(bar.quoteButton.frame.maxX <= HighlightBar.size(mode).width)
+            #expect(bar.quoteButton.intrinsicContentSize.width <= bar.quoteButton.frame.width)
+            bar.quoteButton.performClick(nil)
+        }
+        #expect(pressed == [.quote, .quote])
+        #expect(bar.quoteButton.title == "Quote Picture…")
     }
 }
