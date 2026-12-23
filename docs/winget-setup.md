@@ -9,7 +9,7 @@ Tick each step as you go.
 
 - [x] Done: the Release workflow on `main` has the `winget` job.
 
-winget needs the first version by hand (step 4), which is v1.10. Releases after it are automatic.
+winget needs the first version by hand (step 4), which is v1.11. Releases after it are automatic.
 
 ## 2. Make a GitHub token for winget
 
@@ -28,12 +28,15 @@ The workflow uses it to open the winget pull request from your account.
       repository secret**.
 - [ ] Name: `WINGET_TOKEN`. Secret: the token from step 2. Click **Add secret**.
 
-## 4. Submit v1.10 by hand (on a Windows PC)
+## 4. Submit v1.11 by hand (on a Windows PC)
 
-The v1.10 installers are already on the release:
+The v1.11 installers are already on the release:
 
-- x64: https://github.com/rajanchavda/readme/releases/download/v1.10/Readme-Setup-1.10-x64.exe
-- arm64: https://github.com/rajanchavda/readme/releases/download/v1.10/Readme-Setup-1.10-arm64.exe
+- x64: https://github.com/rajanchavda/readme/releases/download/v1.11/Readme-Setup-1.11-x64.exe
+- arm64: https://github.com/rajanchavda/readme/releases/download/v1.11/Readme-Setup-1.11-arm64.exe
+
+- [ ] Before submitting, install the x64 one on the PC and try highlight colours, Edit Details and
+      Quote Picture. If something needs a fix, release that and submit the fixed version instead.
 
 In PowerShell:
 
@@ -41,14 +44,14 @@ In PowerShell:
       window.
 - [ ] Start the submission:
 
-      wingetcreate new https://github.com/rajanchavda/readme/releases/download/v1.10/Readme-Setup-1.10-x64.exe https://github.com/rajanchavda/readme/releases/download/v1.10/Readme-Setup-1.10-arm64.exe
+      wingetcreate new https://github.com/rajanchavda/readme/releases/download/v1.11/Readme-Setup-1.11-x64.exe https://github.com/rajanchavda/readme/releases/download/v1.11/Readme-Setup-1.11-arm64.exe
 
 - [ ] Answer its questions:
 
   | Question | Answer |
   | --- | --- |
   | PackageIdentifier | `rajanchavda.Readme` (exactly this; the workflow looks for it) |
-  | PackageVersion | `1.10` |
+  | PackageVersion | `1.11` |
   | Publisher | `Rajan Chavda` |
   | PackageName | `Readme` |
   | License | `Proprietary` (the repo has no LICENSE file; use the real one if you add it) |
@@ -76,7 +79,7 @@ In PowerShell:
 - [ ] If a bot asks you to accept Microsoft's contributor agreement, follow the instructions in its
       comment. It's asked once.
 - [ ] If a bot labels it `Needs-Author-Feedback` or comments on a problem, fix it with
-      `wingetcreate update rajanchavda.Readme --version 1.10 --urls "<x64 url>|x64" "<arm64 url>|arm64" --submit`
+      `wingetcreate update rajanchavda.Readme --version 1.11 --urls "<x64 url>|x64" "<arm64 url>|arm64" --submit`
       or by editing the files in your fork's branch.
 
 ## 6. After it's merged
@@ -91,7 +94,7 @@ In PowerShell:
 
 ## From now on
 
-Nothing to do per release. Tagging `v1.11`, say, builds the DMG, then the Windows installers, then the
+Nothing to do per release. Tagging `v1.12`, say, builds the DMG, then the Windows installers, then the
 `winget` job opens the winget pull request. Check that job in the run's summary on the **Actions**
 tab:
 

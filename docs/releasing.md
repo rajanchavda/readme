@@ -99,7 +99,7 @@ within a few days, and then `winget upgrade` offers it. Nothing to do per releas
 - **The first version submitted by hand, once** (step by step in `docs/winget-setup.md`). Until `manifests/r/rajanchavda/Readme` exists in
   winget-pkgs the job only warns. On Windows, after a release has its installers:
   1. `winget install Microsoft.WingetCreate`
-  2. `wingetcreate new https://github.com/rajanchavda/readme/releases/download/v1.10/Readme-Setup-1.10-x64.exe https://github.com/rajanchavda/readme/releases/download/v1.10/Readme-Setup-1.10-arm64.exe`
+  2. `wingetcreate new https://github.com/rajanchavda/readme/releases/download/v1.11/Readme-Setup-1.11-x64.exe https://github.com/rajanchavda/readme/releases/download/v1.11/Readme-Setup-1.11-arm64.exe`
   3. Answer its questions: identifier `rajanchavda.Readme`, publisher `Rajan Chavda`, name
      `Readme`, license `Proprietary` (the repo has no LICENSE file; change it if one is added), the short description from the README.
      If it asks per installer, the architectures are x64 and arm64, the type is `inno`, and the
