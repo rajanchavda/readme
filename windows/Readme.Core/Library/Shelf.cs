@@ -275,27 +275,39 @@ public static class GeneratedCover
     /// <summary>
     /// Sets text as large as it will go, down to <paramref name="smallest"/>, wrapped at words. A word
     /// wider than the line makes that size fail. Only at the smallest size is a word broken, and only if
-    /// it must; text that still won't fit ends in an ellipsis.
+    /// it must; text that still won't fit ends in an ellipsis. Prose, unlike a title, is cut after a whole
+    /// word, and Chinese and Japanese in it can break between characters even where there are spaces too.
     /// </summary>
-    public static Lines Fit(string text, double width, double height, double start, double smallest, Measure font)
+    public static Lines Fit(
+        string text, double width, double height, double start, double smallest, Measure font,
+        double lineHeight = LineHeight, bool isProse = false)
     {
-        bool Fits(List<string> lines, double size) => lines.Count * size * LineHeight <= height;
+        bool Fits(List<string> lines, double size) => lines.Count * size * lineHeight <= height;
         var size = start;
         while (size > smallest)
         {
             var s = size;
-            if (Wrap(text, width, false, t => font(t, s)) is { } lines && Fits(lines, size))
-                return new Lines(size, Balanced(lines, text, width, t => font(t, s)));
+            // One line over is enough to know it doesn't fit.
+            var limit = (int)(height / (size * lineHeight)) + 1;
+            if (Wrap(text, width, false, isProse, limit, t => font(t, s)) is { } lines && Fits(lines, size))
+                return new Lines(size, Balanced(lines, text, width, isProse, t => font(t, s)));
             size *= 0.95;
         }
         size = smallest;
-        var final = Wrap(text, width, true, t => font(t, smallest)) ?? [text];
-        var room = Math.Max(1, (int)(height / (size * LineHeight)));
+        var room = Math.Max(1, (int)(height / (size * lineHeight)));
+        var final = Wrap(text, width, true, isProse, room + 1, t => font(t, smallest)) ?? [text];
         if (final.Count > room)
         {
             final = final.Take(room).ToList();
             var last = final[room - 1];
-            while (last.Length > 0 && font(last + "…", size) > width) last = last[..^ElementLength(last)];
+            while (last.Length > 0 && font(last + "…", size) > width)
+            {
+                var words = isProse ? ProseWords(last) : [];
+                last = words.Count > 1
+                    ? string.Concat(words.SkipLast(1).Select((w, i) => i == 0 ? w.Word : w.Joiner + w.Word))
+                    : last[..^ElementLength(last)];
+            }
+            if (isProse) last = last.TrimEnd(' ', '.', ',', ';', ':', '、', '。', '，', '；', '：', '…');
             final[room - 1] = last.TrimEnd() + "…";
         }
         return new Lines(size, final);
@@ -309,7 +321,7 @@ public static class GeneratedCover
     }
 
     /// <summary>The same number of lines, as even as can be: the narrowest width that still wraps to that many.</summary>
-    static List<string> Balanced(List<string> lines, string text, double width, Func<string, double> measure)
+    static List<string> Balanced(List<string> lines, string text, double width, bool isProse, Func<string, double> measure)
     {
         if (lines.Count <= 1) return lines;
         var (low, high) = (width / 2, width);
@@ -317,7 +329,7 @@ public static class GeneratedCover
         for (var i = 0; i < 12; i++)
         {
             var middle = (low + high) / 2;
-            if (Wrap(text, middle, false, measure) is { } narrower && narrower.Count == lines.Count)
+            if (Wrap(text, middle, false, isProse, lines.Count + 1, measure) is { } narrower && narrower.Count == lines.Count)
             {
                 best = narrower;
                 high = middle;
@@ -327,16 +339,19 @@ public static class GeneratedCover
         return best;
     }
 
-    /// <summary>Greedy line breaking at spaces; null when a word is wider than a line and may not be broken.</summary>
-    static List<string>? Wrap(string text, double width, bool breakingWords, Func<string, double> measure)
+    /// <summary>
+    /// Greedy line breaking at spaces; null when a word is wider than a line and may not be broken. Stops
+    /// once there are <paramref name="limit"/> lines, so a long text costs no more than a short one.
+    /// </summary>
+    static List<string>? Wrap(string text, double width, bool breakingWords, bool isProse, int limit, Func<string, double> measure)
     {
         var lines = new List<string>();
         foreach (var paragraph in text.Split(['\n', '\r'], StringSplitOptions.RemoveEmptyEntries))
         {
             var current = "";
-            var (words, joiner) = Words(paragraph);
-            foreach (var word in words)
+            foreach (var (joiner, word) in isProse ? ProseWords(paragraph) : Words(paragraph))
             {
+                if (lines.Count >= limit) return lines;
                 var candidate = current.Length == 0 ? word : current + joiner + word;
                 if (measure(candidate) <= width)
                 {
@@ -372,15 +387,58 @@ public static class GeneratedCover
     }
 
     /// <summary>Words split at spaces; text with no spaces and some CJK in it splits between characters.</summary>
-    static (List<string> Words, string Joiner) Words(string paragraph)
+    static List<(string Joiner, string Word)> Words(string paragraph)
     {
-        var spaced = paragraph.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
-        if (spaced.Count != 1 || !spaced[0].EnumerateRunes().Any(IsCjk)) return (spaced, " ");
-        var characters = new List<string>();
-        var elements = StringInfo.GetTextElementEnumerator(spaced[0]);
-        while (elements.MoveNext()) characters.Add((string)elements.Current);
-        return (characters, "");
+        var spaced = paragraph.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return spaced.Length != 1 || !spaced[0].EnumerateRunes().Any(IsCjk)
+            ? spaced.Select(w => (" ", w)).ToList()
+            : Elements(spaced[0]).Select(c => ("", c)).ToList();
     }
+
+    static IEnumerable<string> Elements(string text)
+    {
+        var elements = StringInfo.GetTextElementEnumerator(text);
+        while (elements.MoveNext()) yield return (string)elements.Current;
+    }
+
+    /// <summary>
+    /// Words split at spaces, and at every Chinese or Japanese character inside them. A closing mark stays
+    /// with what it follows, and an opening one with what comes next.
+    /// </summary>
+    static List<(string Joiner, string Word)> ProseWords(string paragraph)
+    {
+        var words = new List<(string Joiner, string Word)>();
+        foreach (var spaced in paragraph.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var word = new System.Text.StringBuilder();
+            var joiner = " ";
+            bool isOpen = false, wasCjk = false;
+            foreach (var character in Elements(spaced))
+            {
+                var isCjk = character.EnumerateRunes().Any(IsCjk);
+                var isClosing = Closing.Contains(character);
+                if (word.Length > 0 && !isOpen && !isClosing && (isCjk || wasCjk))
+                {
+                    words.Add((joiner, word.ToString()));
+                    word.Clear();
+                    joiner = "";
+                }
+                word.Append(character);
+                isOpen = Opening.Contains(character);
+                wasCjk = isCjk || (isClosing && wasCjk);
+            }
+            words.Add((joiner, word.ToString()));
+        }
+        return words;
+    }
+
+    static readonly HashSet<string> Closing =
+    [
+        "、", "。", "，", "．", "！", "？", "：", "；", "」", "』", "）", "】", "》", "〉", "”", "’", "…", "ー",
+        ",", ".", "!", "?", ":", ";", ")",
+    ];
+
+    static readonly HashSet<string> Opening = ["「", "『", "（", "【", "《", "〈", "“", "‘", "("];
 
     static bool IsCjk(System.Text.Rune rune) => rune.Value is
         >= 0x3040 and <= 0x30FF or >= 0x3400 and <= 0x4DBF or >= 0x4E00 and <= 0x9FFF

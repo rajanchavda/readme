@@ -494,6 +494,8 @@ public sealed partial class ReaderView
     /// <summary>What a key does, from the page or from the window. Answers whether it was used.</summary>
     public bool HandleKey(PageKey key)
     {
+        // While the Quote Picture dialog is up, the book is behind it.
+        if (_quote != null) return true;
         // While the shelf covers the book, its keys are the shelf's, not page turns underneath.
         if (Intercept?.Invoke(key) is { } handled) return handled;
         var isEscape = key.Key == "Escape" && key.Modifiers == Modifiers.None;

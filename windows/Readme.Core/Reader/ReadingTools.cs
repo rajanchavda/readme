@@ -322,7 +322,7 @@ public static class ToolColors
 public static class ToolPlacement
 {
     /// <summary>The bar's width over selected words, and over a highlight, which adds Remove.</summary>
-    public const double AddBarWidth = 120, EditBarWidth = 192;
+    public const double AddBarWidth = 258, EditBarWidth = 330;
     public const double BarHeight = 30, BarGap = 8;
     public const double RibbonWidth = 14, RibbonHeight = 36, RibbonInset = 34, RibbonNotch = 6;
 

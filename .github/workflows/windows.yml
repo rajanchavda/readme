@@ -55,6 +55,21 @@ jobs:
           if (-not $result.opened -or -not $result.done) { throw 'The book did not open' }
           "Opened on page $($result.atOpen.Page) of $($result.atOpen.PageCount), left on page $($result.final.Page)"
 
+      - name: Make quote pictures in the app
+        working-directory: windows/Readme.App
+        run: |
+          $out = "$env:RUNNER_TEMP\checks"
+          $env:README_DATA_DIR = "$env:RUNNER_TEMP\data-quote"
+          $exe = Get-ChildItem bin\x64\Debug -Recurse -Filter Readme.exe | Select-Object -First 1
+          $book = Resolve-Path ..\..\ReadmeTests\Fixtures\long.epub
+          $app = Start-Process $exe.FullName -ArgumentList '--checks', $out, 'quote', $book -PassThru
+          if (-not $app.WaitForExit(300000)) { $app.Kill(); throw 'The app did not finish within 5 minutes' }
+          $result = Get-Content "$out\quote.json" -Raw | ConvertFrom-Json
+          if ($result.error) { throw $result.error }
+          if (-not $result.done) { throw 'The checks did not finish' }
+          if ($result.failures) { throw ($result.failures -join "`n") }
+          "A long passage took $($result.longPassageMilliseconds) ms"
+
       - name: Keep what the app saw
         if: always()
         uses: actions/upload-artifact@v5

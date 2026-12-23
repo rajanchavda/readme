@@ -2,7 +2,7 @@ import AppKit
 
 /// The small bar that floats by the words the reader selected: a dot for each colour, and one click
 /// marks them in it. Over a highlight already there its own colour is ringed, another changes it, and
-/// there's a Remove. It lives in the window, never in the page, so the curl's snapshots don't catch
+/// there's a Remove. Either way there's Quote Picture. It lives in the window, never in the page, so the curl's snapshots don't catch
 /// it. Its colours are the theme's ink, as in the sidebars.
 final class HighlightBar: NSVisualEffectView {
     enum Mode: Equatable {
@@ -13,13 +13,15 @@ final class HighlightBar: NSVisualEffectView {
 
     enum Action: Equatable {
         case color(HighlightColor)
+        /// A picture of the words, to share.
+        case quote
         case remove
     }
 
     static func size(_ mode: Mode) -> NSSize {
         switch mode {
-        case .add: NSSize(width: 120, height: 30)
-        case .edit: NSSize(width: 192, height: 30)
+        case .add: NSSize(width: 258, height: 30)
+        case .edit: NSSize(width: 330, height: 30)
         }
     }
 
@@ -31,7 +33,9 @@ final class HighlightBar: NSVisualEffectView {
     var onPress: ((Action) -> Void)?
     private(set) var mode = Mode.add
     let dots = HighlightColor.allCases.map { ColorDot(color: $0) }
+    let quoteButton = NSButton()
     private let divider = NSBox()
+    private let removeDivider = NSBox()
     private let removeButton = NSButton()
 
     override init(frame: NSRect) {
@@ -52,13 +56,28 @@ final class HighlightBar: NSVisualEffectView {
         divider.boxType = .separator
         divider.frame = NSRect(x: end + 5, y: 7, width: 1, height: 16)
         addSubview(divider)
+        quoteButton.title = "Quote Picture…"
+        quoteButton.image = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
+        quoteButton.imagePosition = .imageLeading
+        quoteButton.imageHugsTitle = true
+        quoteButton.toolTip = "Make a picture of these words to share"
+        quoteButton.action = #selector(quotePressed)
+        quoteButton.frame = NSRect(x: end + 6, y: 0, width: Self.size(.add).width - end - 10, height: 30)
+        let quoteEnd = quoteButton.frame.maxX
+        removeDivider.boxType = .separator
+        removeDivider.frame = NSRect(x: quoteEnd + 1, y: 7, width: 1, height: 16)
+        addSubview(removeDivider)
         removeButton.title = "Remove"
-        removeButton.isBordered = false
-        removeButton.font = .systemFont(ofSize: 12, weight: .medium)
-        removeButton.target = self
         removeButton.action = #selector(removePressed)
-        removeButton.frame = NSRect(x: end + 6, y: 0, width: Self.size(.edit(.yellow)).width - end - 10, height: 30)
-        addSubview(removeButton)
+        removeButton.frame = NSRect(
+            x: quoteEnd + 2, y: 0, width: Self.size(.edit(.yellow)).width - quoteEnd - 6, height: 30)
+        for button in [quoteButton, removeButton] {
+            button.isBordered = false
+            button.font = .systemFont(ofSize: 12, weight: .medium)
+            button.target = self
+            addSubview(button)
+        }
         show(.add)
         isHidden = true
     }
@@ -71,13 +90,13 @@ final class HighlightBar: NSVisualEffectView {
     func show(_ mode: Mode) {
         self.mode = mode
         for dot in dots { dot.isRinged = mode == .edit(dot.color) }
-        divider.isHidden = mode == .add
+        removeDivider.isHidden = mode == .add
         removeButton.isHidden = mode == .add
     }
 
     func setTheme(_ theme: Theme) {
         appearance = NSAppearance(named: theme == .night ? .darkAqua : .aqua)
-        removeButton.contentTintColor = ReadingCSS.colors(theme).ink
+        for button in [quoteButton, removeButton] { button.contentTintColor = ReadingCSS.colors(theme).ink }
         for dot in dots { dot.setTheme(theme) }
     }
 
@@ -105,6 +124,7 @@ final class HighlightBar: NSVisualEffectView {
     }
 
     @objc private func dotPressed(_ dot: ColorDot) { onPress?(.color(dot.color)) }
+    @objc private func quotePressed() { onPress?(.quote) }
     @objc private func removePressed() { onPress?(.remove) }
 
     /// For tests.

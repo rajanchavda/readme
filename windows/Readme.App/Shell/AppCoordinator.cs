@@ -91,6 +91,7 @@ sealed class AppCoordinator
         {
             if (key.Key == "o" && key.Modifiers == Modifiers.Ctrl) _ = ChooseBookAsync();
         };
+        _reader.WindowHandle = () => Hwnd;
         _reader.Intercept = key => _isShowingLibrary ? HandleKey(key) : null;
         _shelf.FocusLeft += () => _content.Focus(FocusState.Programmatic);
         _shelf.Export = books => ExportAsync(books);
@@ -351,6 +352,8 @@ sealed class AppCoordinator
     /// <summary>Over the shelf only what's about the window, the shelf's search and Esc do anything.</summary>
     internal bool HandleKey(PageKey key)
     {
+        // The Quote Picture dialog has the keyboard, and the book is behind it.
+        if (_reader.QuoteDialog != null) return true;
         if (key.Key == "o" && key.Modifiers == Modifiers.Ctrl)
         {
             _ = ChooseBookAsync();
@@ -519,6 +522,7 @@ sealed class AppCoordinator
     /// </summary>
     public async Task ImportBundlesAsync(IReadOnlyList<string> paths, Func<PreparedImport, ImportChoice?>? answer = null)
     {
+        await _reader.CloseQuoteAsync();
         foreach (var path in paths)
         {
             ShowLibrary();

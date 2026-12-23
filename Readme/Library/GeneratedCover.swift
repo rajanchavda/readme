@@ -69,10 +69,13 @@ enum GeneratedCover {
     /// Sets `text` as large as it will go, down to `smallest`, wrapped at words. A word wider than the
     /// line makes that size fail, so a long word shrinks the lot. Only at the smallest size is a word
     /// broken, and only if it must; and text that still won't fit ends in an ellipsis.
+    ///
+    /// Prose, unlike a title, is cut after a whole word, and Chinese and Japanese in it can break
+    /// between characters even where there are spaces too.
     @MainActor
     static func fit(
         _ text: String, width: CGFloat, height: CGFloat, start: CGFloat, smallest: CGFloat,
-        font: (CGFloat) -> NSFont
+        lineHeight: CGFloat = lineHeight, isProse: Bool = false, font: (CGFloat) -> NSFont
     ) -> Lines {
         func measure(_ s: String, _ size: CGFloat) -> CGFloat {
             (s as NSString).size(withAttributes: [.font: font(size)]).width
@@ -82,19 +85,35 @@ enum GeneratedCover {
         }
         var size = start
         while size > smallest {
-            if let lines = wrap(text, width: width, breakingWords: false, measure: { measure($0, size) }), fits(lines, size) {
-                return Lines(size: size, lines: balanced(lines, text: text, width: width, measure: { measure($0, size) }))
+            // One line over is enough to know it doesn't fit.
+            let limit = Int(height / (size * lineHeight)) + 1
+            if let lines = wrap(
+                text, width: width, breakingWords: false, isProse: isProse, limit: limit, measure: { measure($0, size) }),
+                fits(lines, size)
+            {
+                return Lines(size: size, lines: balanced(
+                    lines, text: text, width: width, isProse: isProse, measure: { measure($0, size) }))
             }
             size *= 0.95
         }
         size = smallest
-        var lines = wrap(text, width: width, breakingWords: true, measure: { measure($0, size) }) ?? [text]
         let room = max(1, Int(height / (size * lineHeight)))
+        var lines = wrap(
+            text, width: width, breakingWords: true, isProse: isProse, limit: room + 1, measure: { measure($0, size) })
+            ?? [text]
         if lines.count > room {
             lines = Array(lines.prefix(room))
             var last = lines[room - 1]
             while !last.isEmpty, measure(last + "…", size) > width {
-                last.removeLast()
+                let words = isProse ? proseWords(of: last) : []
+                if words.count > 1 {
+                    last = words.dropLast().reduce("") { $0.isEmpty ? $1.word : $0 + $1.joiner + $1.word }
+                } else {
+                    last.removeLast()
+                }
+            }
+            if isProse {
+                while let end = last.last, " .,;:、。，；：…".contains(end) { last.removeLast() }
             }
             lines[room - 1] = last.trimmingCharacters(in: .whitespaces) + "…"
         }
@@ -103,13 +122,18 @@ enum GeneratedCover {
 
     /// The same number of lines, as even as can be, so the last isn't a word or a character left over:
     /// the narrowest line width that still wraps to that many.
-    private static func balanced(_ lines: [String], text: String, width: CGFloat, measure: (String) -> CGFloat) -> [String] {
+    private static func balanced(
+        _ lines: [String], text: String, width: CGFloat, isProse: Bool, measure: (String) -> CGFloat
+    ) -> [String] {
         guard lines.count > 1 else { return lines }
         var (low, high) = (width / 2, width)
         var best = lines
         for _ in 0..<12 {
             let middle = (low + high) / 2
-            if let narrower = wrap(text, width: middle, breakingWords: false, measure: measure), narrower.count == lines.count {
+            if let narrower = wrap(
+                text, width: middle, breakingWords: false, isProse: isProse, limit: lines.count + 1, measure: measure),
+                narrower.count == lines.count
+            {
                 best = narrower
                 high = middle
             } else {
@@ -120,13 +144,16 @@ enum GeneratedCover {
     }
 
     /// Greedy line breaking at spaces. Returns nil when a word is wider than a line and may not be broken.
-    /// Without spaces (Japanese, say) the "words" are single characters.
-    private static func wrap(_ text: String, width: CGFloat, breakingWords: Bool, measure: (String) -> CGFloat) -> [String]? {
+    /// Without spaces (Japanese, say) the "words" are single characters. Stops once there are `limit`
+    /// lines, so a long text costs no more than a short one.
+    private static func wrap(
+        _ text: String, width: CGFloat, breakingWords: Bool, isProse: Bool, limit: Int, measure: (String) -> CGFloat
+    ) -> [String]? {
         var lines: [String] = []
         for paragraph in text.split(whereSeparator: \.isNewline) {
             var current = ""
-            let (words, joiner) = words(of: String(paragraph))
-            for word in words {
+            for (joiner, word) in isProse ? proseWords(of: String(paragraph)) : words(of: String(paragraph)) {
+                if lines.count >= limit { return lines }
                 let candidate = current.isEmpty ? word : current + joiner + word
                 if measure(candidate) <= width {
                     current = candidate
@@ -159,13 +186,39 @@ enum GeneratedCover {
 
     /// Words split at spaces, and what joins them again. Text with no spaces and any CJK in it splits between characters, since
     /// those scripts break anywhere.
-    private static func words(of paragraph: String) -> (words: [String], joiner: String) {
+    private static func words(of paragraph: String) -> [(joiner: String, word: String)] {
         let spaced = paragraph.split(separator: " ").map(String.init)
         guard spaced.count == 1, let only = spaced.first, only.unicodeScalars.contains(where: isCJK) else {
-            return (spaced, " ")
+            return spaced.map { (" ", $0) }
         }
-        return (only.map(String.init), "")
+        return only.map { ("", String($0)) }
     }
+
+    /// Words split at spaces, and at every Chinese or Japanese character inside them. A closing mark
+    /// stays with what it follows, and an opening one with what comes next.
+    private static func proseWords(of paragraph: String) -> [(joiner: String, word: String)] {
+        paragraph.split(separator: " ").flatMap { spaced -> [(joiner: String, word: String)] in
+            var pieces: [(joiner: String, word: String)] = []
+            var isOpen = false, wasCJK = true
+            for character in spaced {
+                let isCJK = character.unicodeScalars.contains(where: isCJK)
+                if let last = pieces.indices.last, isOpen || closing.contains(character) || !(isCJK || wasCJK) {
+                    pieces[last].word.append(character)
+                } else {
+                    pieces.append((pieces.isEmpty ? " " : "", String(character)))
+                }
+                isOpen = opening.contains(character)
+                wasCJK = isCJK || closing.contains(character) && wasCJK
+            }
+            return pieces
+        }
+    }
+
+    private static let closing: Set<Character> = [
+        "、", "。", "，", "．", "！", "？", "：", "；", "」", "』", "）", "】", "》", "〉", "”", "’", "…", "ー",
+        ",", ".", "!", "?", ":", ";", ")",
+    ]
+    private static let opening: Set<Character> = ["「", "『", "（", "【", "《", "〈", "“", "‘", "("]
 
     private static func isCJK(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {
