@@ -306,8 +306,8 @@ public sealed class ToolPlacementTests
     public void TheBarSitsCentredAboveTheWords()
     {
         var bar = ToolPlacement.HighlightBar(new Box(400, 300, 200, 20), Desk, isEditing: false);
-        Assert.AreEqual(new Box(440, 262, 120, 30), bar);
-        Assert.AreEqual(new Box(404, 262, 192, 30), ToolPlacement.HighlightBar(new Box(400, 300, 200, 20), Desk, isEditing: true));
+        Assert.AreEqual(new Box(371, 262, 258, 30), bar);
+        Assert.AreEqual(new Box(335, 262, 330, 30), ToolPlacement.HighlightBar(new Box(400, 300, 200, 20), Desk, isEditing: true));
     }
 
     [TestMethod]
