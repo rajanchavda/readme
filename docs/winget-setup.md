@@ -63,6 +63,9 @@ In PowerShell:
   Optional fields worth filling when it offers them: PublisherUrl
   `https://github.com/rajanchavda`, PackageUrl `https://github.com/rajanchavda/readme`, Tags
   `epub`, `pdf`, `ebook`, `reader`.
+- [ ] When it asks whether to modify the optional installer fields, say **yes** and set
+      `MinimumOSVersion` to `10.0.22000.0`. The installer only runs on Windows 11, and this keeps
+      winget from offering Readme on Windows 10.
 - [ ] Optional: test it before submitting. In an administrator PowerShell, run
       `winget settings --enable LocalManifestFiles`, then
       `winget install --manifest <the folder wingetcreate saved the manifest in>`. Check that Readme
@@ -78,9 +81,9 @@ In PowerShell:
       installer is allowed but can take longer.
 - [ ] If a bot asks you to accept Microsoft's contributor agreement, follow the instructions in its
       comment. It's asked once.
-- [ ] If a bot labels it `Needs-Author-Feedback` or comments on a problem, fix it with
-      `wingetcreate update rajanchavda.Readme --version 1.11 --urls "<x64 url>|x64" "<arm64 url>|arm64" --submit`
-      or by editing the files in your fork's branch.
+- [ ] If a bot labels it `Needs-Author-Feedback` or comments on a problem, fix it by
+      editing the files in your fork's branch, within 10 days or the bot closes the pull request.
+      `wingetcreate update` can't do it: it needs a version that's already merged.
 
 ## 6. After it's merged
 
@@ -101,8 +104,11 @@ tab:
 - **Green, no warning:** the winget pull request is open; Microsoft merges it in a few days.
 - **Warning "WINGET_TOKEN is not set":** step 3 is missing, or the token was deleted.
 - **Warning "isn't in winget-pkgs yet":** step 5 hasn't been merged yet. Once it is, submit the
-  version that was skipped with the `wingetcreate update` command above.
+  version that was skipped with:
+
+      wingetcreate update rajanchavda.Readme --version <version> --urls "<x64 url>|x64" "<arm64 url>|arm64" --submit
+
 - **Red:** usually an expired token. Make a new one (step 2), replace the secret (step 3), and
-  submit that version by hand with the `wingetcreate update` command above.
+  submit that version by hand with the same `wingetcreate update` command.
 
 The release itself, Mac and Windows, is never held up by winget.
