@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Chocolatey package. scripts/windows-chocolatey.ps1 fills in {{version}} and packs it. -->
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <!-- Never change the id once it's published: it's what people type to install and upgrade. -->
+    <id>readme</id>
+    <version>{{version}}</version>
+    <title>Readme (EPUB and PDF reader)</title>
+    <authors>Rajan Chavda</authors>
+    <owners>rajanchavda</owners>
+    <copyright>Copyright 2026 Rajan Chavda</copyright>
+    <projectUrl>https://github.com/rajanchavda/readme</projectUrl>
+    <packageSourceUrl>https://github.com/rajanchavda/readme/tree/main/windows/chocolatey</packageSourceUrl>
+    <docsUrl>https://github.com/rajanchavda/readme/blob/main/docs/install-windows.md</docsUrl>
+    <bugTrackerUrl>https://github.com/rajanchavda/readme/issues</bugTrackerUrl>
+    <!-- Chocolatey refuses raw.githubusercontent.com for icons; jsDelivr serves the same file. -->
+    <iconUrl>https://cdn.jsdelivr.net/gh/rajanchavda/readme@v{{version}}/Readme/Assets.xcassets/AppIcon.appiconset/icon_256x256.png</iconUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <summary>A quiet EPUB and PDF reader with a two-page spread, page curl, highlights and search.</summary>
+    <description><![CDATA[Readme is a quiet EPUB and PDF reader for Windows 11. Drop books on the shelf and read them as a two-page spread that turns like paper.
+
+- Page curl you can drag, or turn with the keyboard or a touchpad swipe
+- Highlights in four colours, search, and a page marker
+- Paper, Sepia and Night themes, with adjustable type
+- Opens each book where you left off
+- No accounts and no tracking
+
+**Needs Windows 11** (x64 or ARM64). It doesn't install on Windows 10 or Windows Server 2019.
+
+Readme installs for the current user. Your library, in `Documents\Readme`, is kept when you uninstall. Readme can also update itself; the package never replaces a newer version with an older one.]]></description>
+    <releaseNotes>https://github.com/rajanchavda/readme/releases/tag/v{{version}}</releaseNotes>
+    <tags>readme epub pdf ebook reader books</tags>
+  </metadata>
+  <files>
+    <file src="tools\**" target="tools" />
+  </files>
+</package>

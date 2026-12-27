@@ -1,0 +1,158 @@
+name: Chocolatey
+
+# Packs a published release for Chocolatey, installs and uninstalls it on x64 and ARM64 Windows,
+# and, when asked, submits it to community.chocolatey.org. Runs:
+#   - from the Release workflow, after the Windows installers are on the release, or
+#   - Actions tab > Chocolatey > "Run workflow": the first submission, a resubmission after a
+#     moderator's comment, or just a test, or
+#   - adding the label "test-chocolatey" to a pull request: tests only, never submits.
+#
+# Submitting needs the repository secret CHOCOLATEY_API_KEY. See docs/chocolatey-setup.md.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version, such as 1.11 (empty: the latest release)'
+        type: string
+      submit:
+        description: 'Submit it to Chocolatey after the tests'
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      submit:
+        type: boolean
+        default: false
+      updates-only:
+        description: Submit only once Chocolatey has approved an earlier version
+        type: boolean
+        default: false
+    secrets:
+      CHOCOLATEY_API_KEY:
+        required: false
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    name: Pack
+    if: github.event_name != 'pull_request' || github.event.label.name == 'test-chocolatey'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Pack
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = $env:VERSION
+          if (-not $version) {
+            $version = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq .tag_name
+            if ($LASTEXITCODE -ne 0) { throw "Couldn't find the latest release" }
+          }
+          scripts/windows-chocolatey.ps1 -Version $version.TrimStart('v')
+
+      - name: Check the icon's address, and what Chocolatey has now
+        run: |
+          [xml]$nuspec = Get-Content windows/dist/chocolatey/readme.nuspec -Raw
+          Invoke-WebRequest $nuspec.package.metadata.iconUrl -Method Head | Out-Null
+          choco search readme --exact --all-versions --source https://community.chocolatey.org/api/v2/
+          exit 0
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: chocolatey-package
+          path: windows/dist/readme.*.nupkg
+          if-no-files-found: error
+
+  test:
+    name: Install and uninstall (${{ matrix.arch }})
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: windows-latest, machine: 0x8664 }
+          - { arch: arm64, runner: windows-11-arm, machine: 0xAA64 }
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: chocolatey-package
+          path: package
+
+      - name: Install
+        run: |
+          choco install readme --source "$PWD\package" --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "choco install failed with exit code $LASTEXITCODE" }
+          $exe = "$env:LOCALAPPDATA\Programs\Readme\Readme.exe"
+          if (-not (Test-Path $exe)) { throw "$exe isn't there" }
+          # The PE header says which architecture was installed.
+          $bytes = [IO.File]::ReadAllBytes($exe)
+          $machine = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3C) + 4)
+          if ($machine -ne ${{ matrix.machine }}) { throw ('Installed the wrong architecture: 0x{0:X}' -f $machine) }
+
+      - name: A newer Readme is left alone
+        run: |
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{C36E7616-CE4A-441A-9261-70C86AF100BA}_is1'
+          $version = (Get-ItemProperty $key).DisplayVersion
+          Set-ItemProperty $key DisplayVersion '999.0'
+          choco install readme --source "$PWD\package" --yes --no-progress --force
+          if ($LASTEXITCODE -ne 0) { throw "choco install failed with exit code $LASTEXITCODE" }
+          if ((Get-ItemProperty $key).DisplayVersion -ne '999.0') { throw 'The package installed over a newer Readme' }
+          Set-ItemProperty $key DisplayVersion $version
+
+      - name: Uninstall
+        run: |
+          choco uninstall readme --yes
+          if ($LASTEXITCODE -ne 0) { throw "choco uninstall failed with exit code $LASTEXITCODE" }
+          if (Test-Path "$env:LOCALAPPDATA\Programs\Readme\Readme.exe") { throw 'Readme is still installed' }
+
+  submit:
+    name: Submit
+    needs: test
+    if: inputs.submit
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: chocolatey-package
+          path: package
+
+      - name: Submit to Chocolatey
+        env:
+          CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
+          UPDATES_ONLY: ${{ inputs.updates-only }}
+        run: |
+          if (-not $env:CHOCOLATEY_API_KEY) {
+            $message = 'CHOCOLATEY_API_KEY is not set, so nothing was submitted. See docs/chocolatey-setup.md.'
+            if ($env:UPDATES_ONLY -eq 'true') { "::warning::$message"; exit 0 }
+            "::error::$message"; exit 1
+          }
+          if ($env:UPDATES_ONLY -eq 'true') {
+            $approved = choco search readme --exact --limit-output --source https://community.chocolatey.org/api/v2/
+            if ($LASTEXITCODE -notin 0, 2) { throw "choco search failed with exit code $LASTEXITCODE" }
+            if (-not $approved) {
+              '::warning::Chocolatey has not approved a first version of readme yet, so this one was not submitted. See docs/chocolatey-setup.md.'
+              exit 0
+            }
+          }
+          $package = Get-ChildItem package -Filter readme.*.nupkg | Select-Object -First 1
+          choco push $package.FullName --source https://push.chocolatey.org/ --api-key $env:CHOCOLATEY_API_KEY
+          if ($LASTEXITCODE -ne 0) { throw "choco push failed with exit code $LASTEXITCODE" }

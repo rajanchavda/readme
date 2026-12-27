@@ -3,12 +3,14 @@ name: Release
 # Pushing a tag v<version> builds the DMG, publishes it as a GitHub release and points the
 # Homebrew cask in rajanchavda/homebrew-tap at it. The Windows installers are built at the same time
 # (scripts/windows-installer.ps1) and added to that release once it exists, and then winget is
-# offered the new version.
+# offered the new version, and so is Chocolatey (chocolatey.yml).
 #
 # Needs the repository secrets:
 #   HOMEBREW_TAP_TOKEN   Token allowed to push to rajanchavda/homebrew-tap
 #   WINGET_TOKEN         Classic token with public_repo, for the winget-pkgs pull request
 #                        (optional: without it the winget job only warns)
+#   CHOCOLATEY_API_KEY   API key from community.chocolatey.org (optional: without it the chocolatey
+#                        job tests the package and only warns)
 
 on:
   push:
@@ -183,3 +185,16 @@ jobs:
             --urls "$base/Readme-Setup-$version-x64.exe|x64" "$base/Readme-Setup-$version-arm64.exe|arm64" `
             --submit --token $env:WINGET_TOKEN
           if ($LASTEXITCODE -ne 0) { throw "wingetcreate failed with exit code $LASTEXITCODE" }
+
+  chocolatey:
+    name: Chocolatey
+    # Packs, tries and submits this version. The first version is submitted by hand from the Actions
+    # tab (docs/chocolatey-setup.md); until Chocolatey approves one, or without the key, this only warns.
+    needs: windows-release
+    uses: ./.github/workflows/chocolatey.yml
+    with:
+      version: ${{ github.ref_name }}
+      submit: true
+      updates-only: true
+    secrets:
+      CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}

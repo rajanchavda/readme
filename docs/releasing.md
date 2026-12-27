@@ -113,6 +113,17 @@ within a few days, and then `winget upgrade` offers it. Nothing to do per releas
 If a winget pull request ever fails its checks, fix it by hand with
 `wingetcreate update rajanchavda.Readme --version <version> --urls "<x64 url>|x64" "<arm64 url>|arm64" --submit`.
 
+### Chocolatey
+
+Readme goes into Chocolatey as `readme`. The package (`windows/chocolatey/`) holds no installer: it
+downloads the GitHub one and checks its SHA-256. After a release has its installers, the Release
+workflow's `chocolatey` job packs it, installs and uninstalls it on x64 and ARM64, and submits it; a
+Chocolatey moderator then approves it. Nothing to do per release, but the first version is submitted
+once from the Actions tab, and it needs the `CHOCOLATEY_API_KEY` secret: `docs/chocolatey-setup.md`
+has both. To pack it on a PC, run `scripts\windows-chocolatey.ps1 -Version <version>`.
+
+### Building the installers yourself
+
 To build them yourself, install Inno Setup 6 (`winget install JRSoftware.InnoSetup`) and run
 `powershell -ExecutionPolicy Bypass -File scripts\windows-installer.ps1`. Try one before tagging:
 run it, open a book from the Start menu entry, double-click an EPUB, then uninstall from
