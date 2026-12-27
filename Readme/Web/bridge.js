@@ -127,12 +127,12 @@ const forwardInput = target => {
 }
 forwardInput(document)
 
-// Android only. A finger on the page either turns it, taps it or selects words, and only the page can
-// tell which, so it says so once it knows. A turn is the app's from there: it follows the finger
-// itself, as the page is busy turning, and the frame that was touched may be gone before the finger is.
-// foliate would drag its own columns along with the finger, so its touch handlers never hear of it:
-// these listen on the window, on the way down, ahead of foliate's on the document.
-const SWIPE_SLOP = 10
+// Android only. The app turns the page by a swipe, which it sees for itself and takes from the page, so
+// only what's left is the page's: a tap, which the app is told of with what's under it, and a long
+// press, which selects words. foliate would drag its own columns along with the finger, so its touch
+// handlers never hear of it: these listen on the window, on the way down, ahead of foliate's on the
+// document.
+const TAP_SLOP = 10
 const TAP_MS = 300
 const forwardTouch = target => {
     if (!androidHost()) return
@@ -157,13 +157,8 @@ const forwardTouch = target => {
         // Once words are selected, by a long press, the finger is choosing more of them.
         if (isSelecting()) touch = null
         else event.preventDefault()
-        if (!touch) return
         const { screenX, screenY } = event.changedTouches[0]
-        const dx = screenX - touch.screenX, dy = screenY - touch.screenY
-        if (Math.hypot(dx, dy) < SWIPE_SLOP) return
-        touch = null
-        // Up or down isn't a turn, nor a tap any more.
-        if (Math.abs(dx) > Math.abs(dy)) postToApp({ type: 'swipe', dx })
+        if (touch && Math.hypot(screenX - touch.screenX, screenY - touch.screenY) >= TAP_SLOP) touch = null
     })
     on('touchend', event => {
         if (touch && event.timeStamp - touch.start < TAP_MS && !isSelecting())

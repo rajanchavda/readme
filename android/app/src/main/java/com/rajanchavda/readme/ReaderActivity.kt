@@ -87,6 +87,8 @@ class ReaderActivity : Activity() {
             setPadding(dp(6f).toInt(), 0, dp(6f).toInt(), 0)
         }
         desk = DeskView(this).apply {
+            canSwipe = { selection == null }
+            onSwipe = { left -> byFinger = begin(forward = left) }
             onDrag = ::dragged
             onLift = ::lifted
             addView(book)
@@ -279,10 +281,6 @@ class ReaderActivity : Activity() {
     private fun hear(message: JSONObject) {
         when (message.optString("type")) {
             "relocate" -> { location = message.optJSONObject("location"); showInfo() }
-            "swipe" -> {
-                byFinger = begin(forward = message.getDouble("dx") < 0)
-                desk.takeFinger()
-            }
             "tap" -> tapped(message.getDouble("x"), message.getString("spot"))
             "selection" -> {
                 selection = message.takeIf { it.has("cfi") }
