@@ -1,7 +1,7 @@
-// Drives <foliate-view> for BookWebView.swift on Mac and BookWebView.cs on Windows. Every method on
-// `readmeBridge` is called from the app and answers with plain JSON-safe values. What differs between
-// formats is the format adapter's (formats/) and the renderer's (renderers/); this file talks only to
-// them. See docs/formats.md.
+// Drives <foliate-view> for BookWebView.swift on Mac, BookWebView.cs on Windows and BookWebView.kt on
+// Android. Every method on `readmeBridge` is called from the app and answers with plain JSON-safe
+// values. What differs between formats is the format adapter's (formats/) and the renderer's
+// (renderers/); this file talks only to them. See docs/formats.md.
 import './foliate/view.js'
 import { Overlayer } from './foliate/overlayer.js'
 import { collapse, compare } from './foliate/epubcfi.js'
@@ -54,14 +54,16 @@ const highlightTexts = new Map()
 // The reading marker: a point CFI at the start of the spread the reader marked, or null.
 let marker = null
 
-// Sends a message to the app as a JSON string: to WKWebView's `readme` handler on Mac, or to
-// WebView2's host on Windows.
+// Sends a message to the app as a JSON string: to WKWebView's `readme` handler on Mac, to WebView2's
+// host on Windows, or to the `readmeAndroid` listener on Android.
 const macHandler = () => globalThis.webkit?.messageHandlers?.readme
 const isWindowsHost = () => !macHandler() && !!globalThis.chrome?.webview
+const androidHost = () => globalThis.readmeAndroid
 const postToApp = message => {
     const json = JSON.stringify(message)
     const handler = macHandler()
     if (handler) handler.postMessage(json)
+    else if (androidHost()) androidHost().postMessage(json)
     else globalThis.chrome?.webview?.postMessage(json)
 }
 
@@ -124,6 +126,69 @@ const forwardInput = target => {
     })
 }
 forwardInput(document)
+
+// Android only. A finger on the page either turns it, taps it or selects words, and only the page can
+// tell which, so it says what the finger is doing and the app turns the page. foliate would drag its
+// own columns along with the finger, so its touch handlers never hear of it: these listen on the
+// window, on the way down, ahead of foliate's on the document.
+const SWIPE_SLOP = 10
+const TAP_MS = 300
+const forwardTouch = target => {
+    if (!androidHost()) return
+    const page = target.defaultView
+    const isSelecting = () => target.getSelection()?.isCollapsed === false
+    let touch = null
+    const swipe = (phase, extra) => postToApp({ type: 'swipe', phase, dx: touch.dx, ...extra })
+    const drop = () => {
+        if (touch?.swiping) swipe('cancel')
+        touch = null
+    }
+    const on = (type, listener) => page.addEventListener(type, event => {
+        // A zoomed page bigger than the view pans under the finger instead.
+        if (renderer?.pans) return drop()
+        event.stopImmediatePropagation()
+        listener(event)
+    }, { capture: true, passive: false })
+    on('touchstart', event => {
+        if (event.touches.length > 1) return drop()
+        const { clientX, clientY, screenX, screenY } = event.changedTouches[0]
+        const r = page.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 }
+        const x = clientX + r.left, y = clientY + r.top
+        // What's under it is found now, before the tap can follow a link or clear a selection.
+        touch = { x, y, screenX, screenY, spot: spotAt(x, y), start: event.timeStamp, swiping: false,
+            dx: 0, at: event.timeStamp, speed: 0 }
+    })
+    on('touchmove', event => {
+        // Once words are selected, by a long press, the finger is choosing more of them.
+        if (!touch || isSelecting()) return drop()
+        event.preventDefault()
+        const { screenX, screenY } = event.changedTouches[0]
+        const dx = screenX - touch.screenX, dy = screenY - touch.screenY
+        if (!touch.swiping) {
+            if (Math.hypot(dx, dy) < SWIPE_SLOP) return
+            // Up or down isn't a turn, nor a tap any more.
+            if (Math.abs(dx) <= Math.abs(dy)) { touch = null; return }
+        }
+        const elapsed = event.timeStamp - touch.at
+        if (elapsed > 0) touch.speed = (dx - touch.dx) / elapsed
+        touch.dx = dx
+        touch.at = event.timeStamp
+        const phase = touch.swiping ? 'move' : 'start'
+        touch.swiping = true
+        swipe(phase)
+    })
+    on('touchend', event => {
+        if (!touch) return
+        if (touch.swiping) {
+            // A finger that stopped before it lifted didn't flick.
+            swipe('end', { speed: event.timeStamp - touch.at > 100 ? 0 : touch.speed })
+        } else if (event.timeStamp - touch.start < TAP_MS && !isSelecting())
+            postToApp({ type: 'tap', x: touch.x, y: touch.y, spot: touch.spot })
+        touch = null
+    })
+    on('touchcancel', drop)
+}
+forwardTouch(document)
 
 // Whether the point `x`, `y` in a section's page is on a line of its text, where a double or triple
 // click selects a word or a paragraph: the empty end of a line too, as the browser selects from
@@ -688,6 +753,7 @@ const open = async (url, cfi, css, columns, width, theme) => {
     }
     view.addEventListener('load', ({ detail: { doc, index } }) => {
         forwardInput(doc)
+        forwardTouch(doc)
         const report = () => {
             const selection = doc.getSelection()
             const text = selection?.toString().trim()
@@ -704,10 +770,13 @@ const open = async (url, cfi, css, columns, width, theme) => {
         }
         let timer
         doc.addEventListener('selectionchange', () => {
-            // A selection still being made is reported when the pointer lets go.
-            if (!doc.getSelection()?.isCollapsed) return
+            // A selection still being made is reported when the pointer lets go. Android's selection
+            // handles are the system's, whose pointer the page never sees, so there it's reported
+            // once it stops changing.
+            const isCollapsed = doc.getSelection()?.isCollapsed
+            if (!isCollapsed && !androidHost()) return
             clearTimeout(timer)
-            timer = setTimeout(report, 50)
+            timer = setTimeout(report, isCollapsed ? 50 : 250)
         })
         doc.addEventListener('pointerup', () => { clearTimeout(timer); timer = setTimeout(report, 30) })
         doc.addEventListener('keyup', event => {

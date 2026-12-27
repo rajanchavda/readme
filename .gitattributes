@@ -10,6 +10,7 @@
 *.epub binary
 *.readmelibrary binary
 *.zip binary
+*.jar binary
 *.ttf binary
 *.otf binary
 *.woff binary
