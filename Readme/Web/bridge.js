@@ -128,9 +128,10 @@ const forwardInput = target => {
 forwardInput(document)
 
 // Android only. A finger on the page either turns it, taps it or selects words, and only the page can
-// tell which, so it says what the finger is doing and the app turns the page. foliate would drag its
-// own columns along with the finger, so its touch handlers never hear of it: these listen on the
-// window, on the way down, ahead of foliate's on the document.
+// tell which, so it says so once it knows. A turn is the app's from there: it follows the finger
+// itself, as the page is busy turning, and the frame that was touched may be gone before the finger is.
+// foliate would drag its own columns along with the finger, so its touch handlers never hear of it:
+// these listen on the window, on the way down, ahead of foliate's on the document.
 const SWIPE_SLOP = 10
 const TAP_MS = 300
 const forwardTouch = target => {
@@ -138,55 +139,38 @@ const forwardTouch = target => {
     const page = target.defaultView
     const isSelecting = () => target.getSelection()?.isCollapsed === false
     let touch = null
-    const swipe = (phase, extra) => postToApp({ type: 'swipe', phase, dx: touch.dx, ...extra })
-    const drop = () => {
-        if (touch?.swiping) swipe('cancel')
-        touch = null
-    }
     const on = (type, listener) => page.addEventListener(type, event => {
         // A zoomed page bigger than the view pans under the finger instead.
-        if (renderer?.pans) return drop()
+        if (renderer?.pans) { touch = null; return }
         event.stopImmediatePropagation()
         listener(event)
     }, { capture: true, passive: false })
     on('touchstart', event => {
-        if (event.touches.length > 1) return drop()
+        if (event.touches.length > 1) { touch = null; return }
         const { clientX, clientY, screenX, screenY } = event.changedTouches[0]
         const r = page.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 }
         const x = clientX + r.left, y = clientY + r.top
         // What's under it is found now, before the tap can follow a link or clear a selection.
-        touch = { x, y, screenX, screenY, spot: spotAt(x, y), start: event.timeStamp, swiping: false,
-            dx: 0, at: event.timeStamp, speed: 0 }
+        touch = { x, y, screenX, screenY, spot: spotAt(x, y), start: event.timeStamp }
     })
     on('touchmove', event => {
         // Once words are selected, by a long press, the finger is choosing more of them.
-        if (!touch || isSelecting()) return drop()
-        event.preventDefault()
+        if (isSelecting()) touch = null
+        else event.preventDefault()
+        if (!touch) return
         const { screenX, screenY } = event.changedTouches[0]
         const dx = screenX - touch.screenX, dy = screenY - touch.screenY
-        if (!touch.swiping) {
-            if (Math.hypot(dx, dy) < SWIPE_SLOP) return
-            // Up or down isn't a turn, nor a tap any more.
-            if (Math.abs(dx) <= Math.abs(dy)) { touch = null; return }
-        }
-        const elapsed = event.timeStamp - touch.at
-        if (elapsed > 0) touch.speed = (dx - touch.dx) / elapsed
-        touch.dx = dx
-        touch.at = event.timeStamp
-        const phase = touch.swiping ? 'move' : 'start'
-        touch.swiping = true
-        swipe(phase)
+        if (Math.hypot(dx, dy) < SWIPE_SLOP) return
+        touch = null
+        // Up or down isn't a turn, nor a tap any more.
+        if (Math.abs(dx) > Math.abs(dy)) postToApp({ type: 'swipe', dx })
     })
     on('touchend', event => {
-        if (!touch) return
-        if (touch.swiping) {
-            // A finger that stopped before it lifted didn't flick.
-            swipe('end', { speed: event.timeStamp - touch.at > 100 ? 0 : touch.speed })
-        } else if (event.timeStamp - touch.start < TAP_MS && !isSelecting())
+        if (touch && event.timeStamp - touch.start < TAP_MS && !isSelecting())
             postToApp({ type: 'tap', x: touch.x, y: touch.y, spot: touch.spot })
         touch = null
     })
-    on('touchcancel', drop)
+    on('touchcancel', () => { touch = null })
 }
 forwardTouch(document)
 

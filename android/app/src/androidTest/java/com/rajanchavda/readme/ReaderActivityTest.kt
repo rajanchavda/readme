@@ -11,6 +11,7 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import java.io.File
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -66,6 +67,17 @@ class ReaderActivityTest {
     private fun at(x: Double, y: Double): Point = read {
         val corner = IntArray(2).also(it.book::getLocationOnScreen)
         Point(corner[0] + (it.book.width * x).toInt(), corner[1] + (it.book.height * y).toInt())
+    }
+
+    /** The middle of a word about halfway down the page, where a long press is sure to select one. */
+    private fun word(): Point {
+        var share: Result<Any?>? = null
+        scenario.onActivity { activity ->
+            activity.book.call(WORD) { share = it }
+        }
+        waitFor("a word on the page", 5) { share != null }
+        val found = share!!.getOrThrow() as JSONObject
+        return at(found.getDouble("x"), found.getDouble("y"))
     }
 
     private fun swipe(from: Double, to: Double, steps: Int = 20) {
@@ -128,7 +140,7 @@ class ReaderActivityTest {
     @Test fun highlightsWordsPickedByALongPress() {
         repeat(3) { swipe(0.8, 0.2); settle() }
         val before = page()
-        val word = at(if (read { it.columns } == 2) 0.25 else 0.5, 0.5)
+        val word = word()
         device.swipe(word.x, word.y, word.x, word.y, 200)
         waitFor("words to be selected", 10) { it.selection != null }
         SystemClock.sleep(500)
@@ -176,5 +188,25 @@ class ReaderActivityTest {
         settle()
         assertEquals("and back", first, page())
         report("PDF swiped back")
+    }
+
+    private companion object {
+        /** The word nearest the middle of the page on show, as shares of the way across and down. */
+        const val WORD = """(() => {
+            const doc = readmeBridge.currentDocument()
+            const frame = doc.defaultView.frameElement.getBoundingClientRect()
+            const words = [...doc.querySelectorAll('p')].flatMap(p => {
+                const text = p.firstChild
+                if (text?.nodeType !== 3) return []
+                return [...text.data.matchAll(/\w{4,}/g)].map(match => {
+                    const range = doc.createRange()
+                    range.setStart(text, match.index)
+                    range.setEnd(text, match.index + match[0].length)
+                    const r = range.getBoundingClientRect()
+                    return { x: (r.left + r.width / 2 + frame.left) / innerWidth, y: (r.top + r.height / 2 + frame.top) / innerHeight }
+                })
+            }).filter(({ x, y }) => x > 0.1 && x < 0.9 && y > 0.4 && y < 0.7)
+            return words[Math.floor(words.length / 2)]
+        })()"""
     }
 }

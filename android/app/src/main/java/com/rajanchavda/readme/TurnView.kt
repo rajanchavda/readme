@@ -97,7 +97,7 @@ class TurnView(context: Context) : View(context) {
     private companion object {
         const val COLUMNS = 60
         const val RADIUS_SHARE = 0.07f
-        const val SHADOW = 0x55000000
+        const val SHADOW = 0x33000000
         const val OPAQUE = 0xFF000000.toInt()
     }
 }

@@ -42,7 +42,7 @@ import org.json.JSONObject
  */
 class ReaderActivity : Activity() {
     private lateinit var root: LinearLayout
-    private lateinit var desk: FrameLayout
+    private lateinit var desk: DeskView
     private lateinit var turnView: TurnView
     private lateinit var highlightBar: LinearLayout
     private lateinit var info: TextView
@@ -86,7 +86,9 @@ class ReaderActivity : Activity() {
             elevation = dp(6f)
             setPadding(dp(6f).toInt(), 0, dp(6f).toInt(), 0)
         }
-        desk = FrameLayout(this).apply {
+        desk = DeskView(this).apply {
+            onDrag = ::dragged
+            onLift = ::lifted
             addView(book)
             addView(turnView)
             addView(highlightBar, FrameLayout.LayoutParams(WRAP, WRAP))
@@ -277,7 +279,10 @@ class ReaderActivity : Activity() {
     private fun hear(message: JSONObject) {
         when (message.optString("type")) {
             "relocate" -> { location = message.optJSONObject("location"); showInfo() }
-            "swipe" -> swiped(message)
+            "swipe" -> {
+                byFinger = begin(forward = message.getDouble("dx") < 0)
+                desk.takeFinger()
+            }
             "tap" -> tapped(message.getDouble("x"), message.getString("spot"))
             "selection" -> {
                 selection = message.takeIf { it.has("cfi") }
@@ -325,18 +330,21 @@ class ReaderActivity : Activity() {
 
     fun turnPage(forward: Boolean) = begin(forward)?.let { release(it, goesOver = true) }
 
-    private fun swiped(message: JSONObject) {
-        val dx = (message.getDouble("dx") * density / book.width).toFloat()
-        when (message.getString("phase")) {
-            "start" -> begin(forward = dx < 0)?.let { follow(it, dx) }
-            "move" -> turn?.takeIf { it.goesOver == null }?.let { follow(it, dx) }
-            "end" -> turn?.takeIf { it.goesOver == null }?.let {
-                val way = if (it.forward) -1 else 1
-                val speed = message.optDouble("speed", 0.0) * way
-                release(it, goesOver = speed > FLICK_SPEED || (speed > -FLICK_SPEED && dx * way > TURN_SHARE))
-            }
-            "cancel" -> turn?.takeIf { it.goesOver == null }?.let { release(it, goesOver = false) }
-        }
+    /** The turn the finger is making, until it lifts. */
+    private var byFinger: Turn? = null
+
+    private fun dragged(dx: Float) {
+        val turn = byFinger ?: return
+        turn.drag = dx / book.width
+        if (turn.isShowing) turnView.progress = turn.progress
+    }
+
+    private fun lifted(pixelsPerSecond: Float) {
+        val turn = byFinger ?: return
+        byFinger = null
+        val way = if (turn.forward) -1 else 1
+        val speed = pixelsPerSecond / density * way
+        release(turn, goesOver = speed > FLICK_SPEED || (speed > -FLICK_SPEED && turn.drag * way > TURN_SHARE))
     }
 
     private fun begin(forward: Boolean): Turn? {
@@ -372,12 +380,8 @@ class ReaderActivity : Activity() {
         return turn
     }
 
-    private fun follow(turn: Turn, drag: Float) {
-        turn.drag = drag
-        if (turn.isShowing) turnView.progress = turn.progress
-    }
-
     private fun release(turn: Turn, goesOver: Boolean) {
+        if (this.turn !== turn) return
         turn.goesOver = goesOver
         if (turn.isShowing) settle(turn, goesOver)
     }
@@ -451,7 +455,11 @@ class ReaderActivity : Activity() {
             cornerRadius = dp(12f)
         }
         fun add(label: String, color: Int, name: String, action: () -> Unit) = highlightBar.addView(
-            barButton(label, action).apply { setTextColor(color); contentDescription = name },
+            barButton(label, action).apply {
+                setTextColor(color)
+                contentDescription = name
+                if (label == DOT) textSize = 26f
+            },
             LinearLayout.LayoutParams(if (label == DOT) dp(48f).toInt() else WRAP, WRAP))
         for ((name, color) in HIGHLIGHT_COLORS) add(DOT, color or OPAQUE, name) {
             // Without words it's a highlight being given another colour.
@@ -503,13 +511,13 @@ class ReaderActivity : Activity() {
         const val FILL = LinearLayout.LayoutParams.MATCH_PARENT
         const val WRAP = LinearLayout.LayoutParams.WRAP_CONTENT
         const val OPAQUE = 0xFF000000.toInt()
-        const val DOT = "●"
+        const val DOT = "⬤"
         /** How far in from each side a tap turns the page. */
         const val EDGE_SHARE = 0.25
         /** How far across a page has to be pulled to go over. */
         const val TURN_SHARE = 0.3f
-        /** How fast a finger has to go to flick it over, in pixels a millisecond. */
-        const val FLICK_SPEED = 0.3
+        /** How fast a finger has to go to flick it over, in density-independent pixels a second. */
+        const val FLICK_SPEED = 300.0
         const val TURN_MS = 420f
         /** The shades the other apps give a new highlight on paper (HighlightColor.swift). */
         val HIGHLIGHT_COLORS = listOf("Yellow" to 0xF2C744, "Green" to 0x4FB36A, "Blue" to 0x3D8FD1, "Pink" to 0xE8618C)
