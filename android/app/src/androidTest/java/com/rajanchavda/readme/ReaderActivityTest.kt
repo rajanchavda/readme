@@ -11,6 +11,7 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import java.io.File
+import kotlin.math.abs
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -61,7 +62,13 @@ class ReaderActivityTest {
         SystemClock.sleep(500)
     }
 
-    private fun page() = read { it.location!!.getInt("page") }
+    /**
+     * How far through the book the page on show starts. Not its page number: an EPUB's are the same
+     * length on any screen, so on a phone two pages running can both be "page 1".
+     */
+    private fun place() = read(::placeOf)
+
+    private fun placeOf(activity: ReaderActivity) = activity.location!!.getDouble("fraction")
 
     /** A point in the book, by its share of the way across and down. */
     private fun at(x: Double, y: Double): Point = read {
@@ -97,16 +104,16 @@ class ReaderActivityTest {
     @Test fun turnsPagesByFinger() {
         report("opened")
         shoot("epub-1-opened")
-        val first = page()
+        val first = place()
         swipe(0.8, 0.2)
         settle()
-        val second = page()
+        val second = place()
         assertTrue("a swipe left goes on: $first to $second", second > first)
         report("swiped on")
         shoot("epub-2-next")
         swipe(0.2, 0.8)
         settle()
-        assertEquals("a swipe right goes back", first, page())
+        assertEquals("a swipe right goes back", first, place(), SAME)
         report("swiped back")
 
         // Pulled a little way, held, and let go.
@@ -114,13 +121,13 @@ class ReaderActivityTest {
         val b = at(0.5, 0.5)
         device.swipe(arrayOf(a, b, b, b), 30)
         settle()
-        assertEquals("a small pull falls back", first, page())
+        assertEquals("a small pull falls back", first, place(), SAME)
 
         at(0.95, 0.5).let { device.click(it.x, it.y) }
-        waitFor("a tap at the edge to turn") { it.location!!.getInt("page") == second }
+        waitFor("a tap at the edge to turn") { abs(placeOf(it) - second) < SAME }
         settle()
         at(0.05, 0.5).let { device.click(it.x, it.y) }
-        waitFor("a tap at the other edge to go back") { it.location!!.getInt("page") == first }
+        waitFor("a tap at the other edge to go back") { abs(placeOf(it) - first) < SAME }
     }
 
     @Test fun showsAPageHalfTurned() {
@@ -139,13 +146,13 @@ class ReaderActivityTest {
 
     @Test fun highlightsWordsPickedByALongPress() {
         repeat(3) { swipe(0.8, 0.2); settle() }
-        val before = page()
+        val before = place()
         val word = word()
         device.swipe(word.x, word.y, word.x, word.y, 200)
         waitFor("words to be selected", 10) { it.selection != null }
         SystemClock.sleep(500)
         shoot("epub-4-selected")
-        assertEquals("selecting doesn't turn the page", before, page())
+        assertEquals("selecting doesn't turn the page", before, place(), SAME)
         val yellow = device.wait(Until.findObject(By.desc("Yellow")), 5000)
         assertNotNull("the highlight bar", yellow)
         yellow.click()
@@ -154,7 +161,7 @@ class ReaderActivityTest {
         shoot("epub-5-highlighted")
         swipe(0.8, 0.2)
         settle()
-        assertTrue("the page still turns afterwards", page() > before)
+        assertTrue("the page still turns afterwards", place() > before)
     }
 
     @Test fun laysTheBookOutAgainWhenTurnedRound() {
@@ -165,10 +172,10 @@ class ReaderActivityTest {
         SystemClock.sleep(3000)
         report("turned round")
         shoot("epub-6-turned-round")
-        val at = page()
+        val at = place()
         swipe(0.8, 0.2)
         settle()
-        assertTrue("the page turns", page() > at)
+        assertTrue("the page turns", place() > at)
     }
 
     @Test fun readsAPdf() {
@@ -178,19 +185,21 @@ class ReaderActivityTest {
         assertEquals(null, read { it.error })
         SystemClock.sleep(1500)
         report("PDF opened")
-        val first = page()
+        val first = place()
         swipe(0.8, 0.2)
         settle()
-        assertTrue("a swipe goes on", page() > first)
+        assertTrue("a swipe goes on", place() > first)
         report("PDF swiped on")
         shoot("pdf-1-next")
         swipe(0.2, 0.8)
         settle()
-        assertEquals("and back", first, page())
+        assertEquals("and back", first, place(), SAME)
         report("PDF swiped back")
     }
 
     private companion object {
+        const val SAME = 1e-6
+
         /** The word nearest the middle of the page on show, as shares of the way across and down. */
         const val WORD = """(() => {
             const doc = readmeBridge.currentDocument()

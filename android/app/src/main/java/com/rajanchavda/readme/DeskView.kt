@@ -11,8 +11,7 @@ import kotlin.math.hypot
 /**
  * Holds the book and what lies over it, and turns its pages by the finger. The page gets every touch
  * until one goes sideways, and none of that one after. This is told here rather than in the page, as
- * a page busy with its layout can be too late to tell, and the frame that was touched may be gone
- * before the finger is.
+ * a turn can take away the frame that was touched, and the page then never hears the finger lift.
  */
 class DeskView(context: Context) : FrameLayout(context) {
     /** Whether a finger going sideways now would turn the page: not while words are selected. */
