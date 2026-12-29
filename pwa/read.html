@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The other apps' policy (BookScheme.swift). foliate needs a book's own scripts to be blocked by it. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob:; img-src 'self' blob: data:; style-src 'self' blob: 'unsafe-inline'; font-src 'self' blob: data:">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F8F5EE">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Readme">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="style.css">
+<title>Readme</title>
+<script type="module" src="reader.js"></script>
+</head>
+<body class="reader">
+<div id="desk">
+  <div id="stage"><canvas id="paper"></canvas><canvas id="shade"></canvas><div id="spine"></div></div>
+</div>
+<p id="message" role="status">Opening…</p>
+
+<header class="bar" id="top">
+  <a class="button" id="library" href="./" data-icon="back" title="Library"><span>Library</span></a>
+  <span id="title"></span>
+  <button id="show-search" data-icon="search" aria-label="Find in book" title="Find in book"></button>
+  <button id="mark" data-icon="marker" aria-label="Mark this page" title="Mark this page" aria-pressed="false"></button>
+</header>
+<footer class="bar" id="bottom">
+  <div id="where">
+    <input type="range" id="scrub" min="0" max="1" step="0.0005" value="0" aria-label="Place in the book">
+    <button id="page" title="Go to page"></button>
+  </div>
+  <div id="tools">
+    <button id="show-contents" data-icon="contents" title="Contents"><span>Contents</span></button>
+    <button id="show-highlights" data-icon="highlights" title="Highlights"><span>Highlights</span></button>
+    <button id="show-look" title="Text and theme"><b>Aa</b><span>Display</span></button>
+    <button id="fullscreen" data-icon="fullscreen" title="Full screen" hidden><span>Full screen</span></button>
+    <button id="show-keys" data-icon="keys" title="Keyboard shortcuts" class="for-mouse"><span>Keys</span></button>
+  </div>
+  <span id="left-in-chapter"></span>
+</footer>
+
+<div id="marks" role="toolbar" aria-label="Highlight" hidden></div>
+<p id="notice" role="status" hidden></p>
+
+<dialog id="look" class="sheet">
+  <h2>Display</h2>
+  <div class="choices" id="themes" role="group" aria-label="Theme">
+    <button data-value="auto">Auto</button><button data-value="paper">Paper</button><button data-value="sepia">Sepia</button><button data-value="night">Night</button>
+  </div>
+  <div class="choices" id="flows" role="group" aria-label="Moving through the book">
+    <button data-value="pages">Turn pages</button><button data-value="scroll">Scroll</button>
+  </div>
+  <div class="choices" id="sizes"><button id="smaller" aria-label="Smaller">A−</button><output id="size"></output><button id="bigger" aria-label="Bigger">A+</button></div>
+  <div class="choices" id="fits"><button id="fit-page">Fit page</button><button id="fit-width">Fit width</button></div>
+  <div class="choices" id="fonts" role="group" aria-label="Font"></div>
+  <div class="choices" id="lines" role="group" aria-label="Line width">
+    <button data-value="narrow">Narrow</button><button data-value="regular">Regular</button><button data-value="wide">Wide</button>
+  </div>
+</dialog>
+<dialog id="contents" class="sheet side"><h2>Contents</h2><nav class="list"></nav></dialog>
+<dialog id="highlights" class="sheet side"><h2>Highlights</h2><div id="colors"></div><div class="list"></div></dialog>
+<dialog id="search" class="sheet side">
+  <form id="find"><input type="search" id="query" placeholder="Find in book" aria-label="Find in book" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></form>
+  <p id="count" role="status"></p><div class="list"></div>
+</dialog>
+<dialog id="go" class="sheet small"><form method="dialog"><h2>Go to page</h2><input id="number" autocomplete="off" aria-label="Page"><div class="choices"><button value="cancel" type="button" class="close">Cancel</button><button value="go" class="main">Go</button></div></form></dialog>
+<dialog id="keys" class="sheet"><h2>Keyboard shortcuts</h2><dl></dl></dialog>
+<dialog id="quote" class="sheet wide">
+  <h2>Quote picture</h2>
+  <div id="quote-body">
+    <div id="picture"><canvas></canvas><p id="cut" hidden>This passage is too long to fit, so the picture ends early.</p></div>
+    <div>
+      <div class="choices" id="quote-themes"><button data-value="paper">Paper</button><button data-value="sepia">Sepia</button><button data-value="night">Night</button></div>
+      <div class="choices" id="quote-shapes"><button data-value="square">Square</button><button data-value="tall">Tall</button><button data-value="wide">Wide</button></div>
+      <div class="choices" id="quote-fonts"></div>
+      <label class="slide"><span>A</span><input type="range" id="quote-size" min="14" max="72" step="1" aria-label="Text size"><b>A</b></label>
+      <label class="check" id="quote-colored"><input type="checkbox"> Show the highlight’s colour</label>
+      <div class="choices"><button id="quote-copy">Copy</button><button id="quote-save" class="main">Save or share</button></div>
+    </div>
+  </div>
+</dialog>
+</body>
+</html>

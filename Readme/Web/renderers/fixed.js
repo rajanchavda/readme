@@ -28,7 +28,8 @@ const zoomAttribute = (value, factor, current) => {
 // iframe) and nothing else: highlights and the page number sit beside it, so keep their own colours.
 // Sepia tints white to the sepia page (#EFE0C4) and leaves black black. Night inverts, all but a
 // little, and turns the hues back round, so a red stays red.
-const THEME_FILTERS = Object.freeze({
+export const THEME_FILTERS = Object.freeze({
+    paper: null,
     sepia: 'brightness(0.794) sepia(0.51)',
     night: 'invert(0.92) hue-rotate(180deg)',
 })

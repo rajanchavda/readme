@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The other apps' policy (BookScheme.swift). foliate needs a book's own scripts to be blocked by it. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob:; img-src 'self' blob: data:; style-src 'self' blob: 'unsafe-inline'; font-src 'self' blob: data:">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#37302A">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Readme">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="style.css">
+<title>Readme</title>
+<script type="module" src="shelf.js"></script>
+</head>
+<body class="shelf">
+<header id="bar">
+  <nav id="chips" aria-label="Collections"></nav>
+  <form id="search-shelf" role="search"><input type="search" id="query" placeholder="Search the library" aria-label="Search the library" autocomplete="off" autocapitalize="off" spellcheck="false"></form>
+  <button id="show-search" data-icon="search" aria-label="Search the library" title="Search the library"></button>
+  <label class="button" id="add" data-icon="add" title="Add books"><span>Add books</span><input type="file" id="picker" multiple aria-label="Add books"></label>
+  <button id="show-menu" data-icon="more" aria-label="More" title="More"></button>
+</header>
+<header id="picking" hidden>
+  <button id="done-picking" data-icon="close" aria-label="Stop selecting"></button><span id="picked"></span>
+  <button id="pick-all">All</button><button id="act" class="main">Actions</button>
+</header>
+<p id="install" class="note" hidden></p>
+<main id="shelves"></main>
+<p id="notice" role="status" hidden></p>
+
+<dialog id="menu" class="sheet small"><div class="list"></div></dialog>
+<dialog id="details" class="sheet small"><form method="dialog"><h2>Edit details</h2>
+  <label>Title<input id="title" required autocomplete="off"></label><label>Author<input id="author" autocomplete="off"></label>
+  <div class="choices"><button type="button" class="close">Cancel</button><button value="save" class="main">Save</button></div></form></dialog>
+<dialog id="naming" class="sheet small"><form method="dialog"><h2></h2>
+  <label>Name<input id="name" required maxlength="40" autocomplete="off"></label><div id="suggestions"></div><p id="taken" hidden>There’s a collection with that name already.</p>
+  <div class="choices"><button type="button" class="close">Cancel</button><button value="save" class="main">Save</button></div></form></dialog>
+<dialog id="ask" class="sheet small"><h2></h2><p></p><div class="list"></div></dialog>
+</body>
+</html>
