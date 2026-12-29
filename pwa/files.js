@@ -1,5 +1,5 @@
 // Made by make_files.py. Don't edit it by hand.
-const VERSION = 'bbb4024340c8'
+const VERSION = 'a877d68d2328'
 const FILES = [
     "./",
     "../Readme/Web/bookfile.js",

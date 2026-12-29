@@ -410,7 +410,11 @@ export const makePDF = async (file, { rangeChunkSize, pageMs = PAGE_MS } = {}) =
     book.pageText = async index => {
         const page = await withTimeout(pdf.getPage(index + 1), pageMs, 'page')
         try {
-            const { items } = await page.getTextContent()
+            // Read by hand, as PDF.js's `getTextContent` loops over the stream with `for await`, which
+            // not every WebKit can do, and there no PDF had any text to search.
+            const items = []
+            const reader = page.streamTextContent().getReader()
+            for (let part = await reader.read(); !part.done; part = await reader.read()) items.push(...part.value.items)
             return items.filter(item => typeof item.str === 'string')
                 .map(({ str, hasEOL }) => ({ str, hasEOL: !!hasEOL }))
         } finally {
