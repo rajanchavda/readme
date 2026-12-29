@@ -64,3 +64,47 @@ globalThis.fetch = async (input, options) => {
         return new Response(file.slice(Number(url.searchParams.get('from')), Number(url.searchParams.get('to'))))
     return new Response(file)
 }
+
+// MARK: Which book is which
+
+// A book is known by the SHA-256 of its file, as in the Mac and Windows apps, so the same book is the
+// same wherever it came from.
+export const digestOf = async file => {
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()))
+    return [...digest].map(byte => byte.toString(16).padStart(2, '0')).join('')
+}
+export const fileOf = id => read('files', store => store.get(id))
+
+// The first version named books at random. Those take their file's name, keeping all they have, one safe
+// step at a time. Answers whether any changed.
+export const renameOldBooks = async () => {
+    const all = await allBooks()
+    let changed = false
+    for (const old of all.filter(({ id }) => !/^[0-9a-f]{64}$/.test(id))) {
+        const file = await fileOf(old.id)
+        if (!file) continue
+        const id = await digestOf(file)
+        const { finished, ...kept } = old
+        if (finished) kept.finishedAt ??= old.opened
+        await write((books, files) => {
+            const same = books.get(id)
+            same.onsuccess = () => {
+                // The same file added twice: whichever was read further stays.
+                const other = same.result
+                books.put({ ...(other && (other.fraction ?? 0) > (old.fraction ?? 0) ? other : kept), id })
+                files.put(file, id)
+                books.delete(old.id)
+                files.delete(old.id)
+            }
+        })
+        changed = true
+    }
+    return changed
+}
+
+// MARK: Collections
+
+export const loadCollections = () => {
+    try { return JSON.parse(localStorage.getItem('collections')) ?? [] } catch { return [] }
+}
+export const saveCollections = collections => localStorage.setItem('collections', JSON.stringify(collections))

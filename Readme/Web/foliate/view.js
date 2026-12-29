@@ -251,7 +251,11 @@ export class View extends HTMLElement {
         }
 
         this.isFixedLayout = this.book.rendition?.layout === 'pre-paginated'
-        if (this.isFixedLayout) {
+        // Readme: the web app's one long scroll, in place of pages (renderers/scroller.js).
+        if (book.scrolls) {
+            await import('../renderers/scroller.js')
+            this.renderer = document.createElement('readme-scroller')
+        } else if (this.isFixedLayout) {
             await import('./fixed-layout.js')
             this.renderer = document.createElement('foliate-fxl')
         } else {

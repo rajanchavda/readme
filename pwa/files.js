@@ -1,5 +1,5 @@
 // Made by make_files.py. Don't edit it by hand.
-const VERSION = '4835f22eb75e'
+const VERSION = '3e2fbdd8ed9c'
 const FILES = [
     "./",
     "../Readme/Web/bookfile.js",
@@ -207,21 +207,34 @@ const FILES = [
     "../Readme/Web/foliate/view.js",
     "../Readme/Web/fonts/EBGaramond-Italic.ttf",
     "../Readme/Web/fonts/EBGaramond.ttf",
+    "../Readme/Web/fonts/Fraunces.ttf",
+    "../Readme/Web/fonts/Literata-Italic.ttf",
+    "../Readme/Web/fonts/Literata.ttf",
     "../Readme/Web/formats/epub.js",
     "../Readme/Web/formats/index.js",
     "../Readme/Web/formats/pdf.js",
     "../Readme/Web/renderers/fixed.js",
     "../Readme/Web/renderers/reflowable.js",
+    "../Readme/Web/renderers/scroll.js",
+    "../Readme/Web/renderers/scroller.js",
     "../Readme/Web/util.js",
     "books.js",
+    "bundle.js",
+    "curl.js",
+    "frame.html",
+    "frame.js",
+    "icons.js",
     "icons/icon-180.png",
     "icons/icon-192.png",
     "icons/icon-512.png",
     "index.html",
     "look.js",
     "manifest.webmanifest",
+    "pager.js",
+    "quote.js",
     "read.html",
     "reader.js",
     "shelf.js",
-    "style.css"
+    "style.css",
+    "ui.js"
 ]

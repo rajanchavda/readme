@@ -8,6 +8,7 @@ import { collapse, compare } from './foliate/epubcfi.js'
 import { openBookFile } from './bookfile.js'
 import * as reflowable from './renderers/reflowable.js'
 import * as fixed from './renderers/fixed.js'
+import * as scroll from './renderers/scroll.js'
 import { withTimeout, finite } from './util.js'
 
 const RENDERERS = { reflowable: reflowable.makeRenderer, fixed: fixed.makeRenderer }
@@ -138,6 +139,9 @@ const forwardTouch = target => {
     const page = target.defaultView
     const isSelecting = () => target.getSelection()?.isCollapsed === false
     let touch = null
+    let lastTouch = -Infinity
+    let pinch = null
+    const spanOf = ([a, b]) => Math.hypot(a.screenX - b.screenX, a.screenY - b.screenY) || 1
     const cancel = () => {
         if (touch?.isDrag) postToApp({ type: 'drag-cancel' })
         touch = null
@@ -151,7 +155,11 @@ const forwardTouch = target => {
         listener(event, pans)
     }, { capture: true, passive: false })
     on('touchstart', event => {
-        if (event.touches.length > 1) return cancel()
+        if (event.touches.length > 1) {
+            cancel()
+            pinch = event.touches.length === 2 ? { from: spanOf(event.touches), to: 0 } : null
+            return
+        }
         // Screen points for the way it goes, as the app moves the page along with the finger.
         const { clientX, clientY, screenX, screenY } = event.changedTouches[0]
         const r = page.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 }
@@ -160,6 +168,12 @@ const forwardTouch = target => {
         touch = { x, y, screenX, screenY, spot: spotAt(x, y), start: event.timeStamp, isDrag: false, moved: false }
     })
     on('touchmove', (event, pans) => {
+        // Two fingers zoom the book's page (or its text), not the whole app.
+        if (pinch) {
+            event.preventDefault()
+            if (event.touches.length === 2) pinch.to = spanOf(event.touches)
+            return
+        }
         // Once words are selected, by a long press, the finger is choosing more of them.
         if (isSelecting()) return cancel()
         if (!pans) event.preventDefault()
@@ -170,18 +184,57 @@ const forwardTouch = target => {
             touch.moved = true
             touch.isDrag = !pans && Math.abs(dx) > Math.abs(dy)
         }
-        if (touch.isDrag) postToApp({ type: 'drag', dx })
+        if (touch.isDrag) postToApp({ type: 'drag', dx, y: touch.y })
     })
     on('touchend', event => {
+        lastTouch = event.timeStamp
+        if (pinch) {
+            if (event.touches.length) return
+            if (pinch.to) postToApp({ type: 'pinch', scale: pinch.to / pinch.from })
+            pinch = null
+        }
         if (!touch) return
         const elapsed = event.timeStamp - touch.start
         if (touch.isDrag)
-            postToApp({ type: 'drag-end', dx: event.changedTouches[0].screenX - touch.screenX, ms: elapsed })
+            postToApp({ type: 'drag-end', dx: event.changedTouches[0].screenX - touch.screenX, y: touch.y, ms: elapsed })
         else if (!touch.moved && elapsed < TAP_MS && !isSelecting())
-            postToApp({ type: 'tap', x: touch.x, y: touch.y, spot: touch.spot })
+            postToApp({ type: 'tap', x: touch.x, y: touch.y, spot: touch.spot, isTouch: true })
         touch = null
     })
     on('touchcancel', cancel)
+
+    // A mouse or a pen, and the keyboard, which the page would otherwise keep to itself. The app says
+    // whether it takes a key, so the browser doesn't act on it too (its own Find, say).
+    const inBook = event => target !== document || view?.contains(event.target)
+    let pressed = null
+    target.addEventListener('mousedown', event => {
+        if (event.button !== 0 || !inBook(event)) return
+        const r = page.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 }
+        const x = event.clientX + r.left, y = event.clientY + r.top
+        pressed = { x, y, spot: spotAt(x, y), inX: event.clientX, inY: event.clientY }
+    }, true)
+    target.addEventListener('mouseup', event => {
+        const press = pressed
+        pressed = null
+        // A tap sends mouse events after it, and was told of already.
+        if (!press || event.timeStamp - lastTouch < 1000 || isSelecting()) return
+        if (Math.hypot(event.clientX - press.inX, event.clientY - press.inY) > 4) return
+        postToApp({ type: 'tap', x: press.x, y: press.y, spot: press.spot, isTouch: false, count: event.detail })
+    }, true)
+    let lastMove = 0
+    target.addEventListener('mousemove', event => {
+        if (event.timeStamp - lastMove < 150 || event.timeStamp - lastTouch < 1000) return
+        lastMove = event.timeStamp
+        postToApp({ type: 'pointer' })
+    })
+    target.addEventListener('wheel', event => {
+        if (renderer?.pans && !event.ctrlKey) return
+        event.preventDefault()
+        postToApp({ type: 'wheel', deltaX: event.deltaX, deltaY: event.deltaY, ctrl: event.ctrlKey })
+    }, { passive: false })
+    target.addEventListener('keydown', event => {
+        if (touchHost().takesKey?.(event)) event.preventDefault()
+    })
 }
 forwardTouch(document)
 
@@ -234,7 +287,7 @@ const holdsMarker = () => {
     if (!marker || !latest?.cfi) return false
     // A format of fixed pages says by its pages (formats/pdf.js).
     if (reading.holdsMarker) return reading.holdsMarker(view, marker, {
-        indexes: renderer.contents().map(content => content.index), atEnd: renderer.atEnd,
+        indexes: renderer.indexesOnShow?.() ?? renderer.contents().map(content => content.index), atEnd: renderer.atEnd,
     })
     try {
         const start = collapse(latest.cfi)
@@ -714,7 +767,9 @@ const open = async (url, cfi, css, columns, width, theme) => {
 
     busy = true
     view = document.createElement('foliate-view')
-    renderer = RENDERERS[format.layout](view)
+    // The web app can show a book as one long scroll, and says so before the book opens.
+    book.scrolls = !!globalThis.readmeScrolls
+    renderer = (book.scrolls ? scroll.makeRenderer : RENDERERS[format.layout])(view)
     view.addEventListener('relocate', ({ detail }) => {
         latest = detail
         relocations++
@@ -765,10 +820,13 @@ const open = async (url, cfi, css, columns, width, theme) => {
         }
         let timer
         doc.addEventListener('selectionchange', () => {
-            // A selection still being made is reported when the pointer lets go.
-            if (!doc.getSelection()?.isCollapsed) return
+            // A selection still being made is reported when the pointer lets go. A phone's selection
+            // handles are the system's, whose pointer the page never sees, so in the web app it's
+            // reported once it stops changing.
+            const isCollapsed = doc.getSelection()?.isCollapsed
+            if (!isCollapsed && !touchHost()) return
             clearTimeout(timer)
-            timer = setTimeout(report, 50)
+            timer = setTimeout(report, isCollapsed ? 50 : 250)
         })
         doc.addEventListener('pointerup', () => { clearTimeout(timer); timer = setTimeout(report, 30) })
         doc.addEventListener('keyup', event => {
