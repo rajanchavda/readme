@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The other apps' policy (BookScheme.swift). foliate needs a book's own scripts to be blocked by it. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob:; img-src 'self' blob: data:; style-src 'self' blob: 'unsafe-inline'; font-src 'self' blob: data:">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F8F5EE">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Readme">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="style.css">
+<title>Readme</title>
+<script type="module" src="reader.js"></script>
+</head>
+<body class="reader">
+<p id="message" role="status">Opening…</p>
+<header class="bar" id="top">
+  <a class="button" href="./" aria-label="Back to the shelf">‹ Shelf</a>
+  <span id="title"></span>
+  <button id="show-contents" aria-label="Contents">☰</button>
+  <button id="show-look" aria-label="Text and theme">Aa</button>
+</header>
+<footer class="bar" id="bottom">
+  <input type="range" id="scrub" min="0" max="1" step="0.0005" value="0" aria-label="Place in the book">
+  <span id="page"></span>
+</footer>
+<dialog id="look">
+  <div class="row"><button id="smaller" aria-label="Smaller">A−</button><output id="size"></output><button id="bigger" aria-label="Bigger">A+</button></div>
+  <div class="row" id="themes">
+    <button data-theme="paper">Paper</button><button data-theme="sepia">Sepia</button><button data-theme="night">Night</button>
+  </div>
+</dialog>
+<dialog id="contents"><h2>Contents</h2><nav></nav></dialog>
+</body>
+</html>

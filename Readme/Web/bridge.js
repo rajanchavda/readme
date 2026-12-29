@@ -54,14 +54,16 @@ const highlightTexts = new Map()
 // The reading marker: a point CFI at the start of the spread the reader marked, or null.
 let marker = null
 
-// Sends a message to the app as a JSON string: to WKWebView's `readme` handler on Mac, or to
-// WebView2's host on Windows.
+// Sends a message to the app as a JSON string: to WKWebView's `readme` handler on Mac, to WebView2's
+// host on Windows, or to the page's own `readmeTouchHost` in the phone web app (pwa/).
 const macHandler = () => globalThis.webkit?.messageHandlers?.readme
 const isWindowsHost = () => !macHandler() && !!globalThis.chrome?.webview
+const touchHost = () => globalThis.readmeTouchHost
 const postToApp = message => {
     const json = JSON.stringify(message)
     const handler = macHandler()
-    if (handler) handler.postMessage(json)
+    if (touchHost()) touchHost().postMessage(json)
+    else if (handler) handler.postMessage(json)
     else globalThis.chrome?.webview?.postMessage(json)
 }
 
@@ -124,6 +126,64 @@ const forwardInput = target => {
     })
 }
 forwardInput(document)
+
+// The phone web app only. The app turns the page by a swipe or a tap, so it's told of both, and only a
+// long press, which selects words, is left to the page. foliate would drag its own columns along with
+// the finger, so its touch handlers never hear of it: these listen on the window, on the way down,
+// ahead of foliate's on the document.
+const TAP_SLOP = 10
+const TAP_MS = 300
+const forwardTouch = target => {
+    if (!touchHost()) return
+    const page = target.defaultView
+    const isSelecting = () => target.getSelection()?.isCollapsed === false
+    let touch = null
+    const cancel = () => {
+        if (touch?.isDrag) postToApp({ type: 'drag-cancel' })
+        touch = null
+    }
+    const on = (type, listener) => page.addEventListener(type, event => {
+        // The app's own controls are in the same document as the book.
+        if (target === document && !view?.contains(event.target)) return
+        // A zoomed page bigger than the view pans under the finger instead, and still takes a tap.
+        const pans = !!renderer?.pans
+        if (!pans) event.stopImmediatePropagation()
+        listener(event, pans)
+    }, { capture: true, passive: false })
+    on('touchstart', event => {
+        if (event.touches.length > 1) return cancel()
+        // Screen points for the way it goes, as the app moves the page along with the finger.
+        const { clientX, clientY, screenX, screenY } = event.changedTouches[0]
+        const r = page.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 }
+        const x = clientX + r.left, y = clientY + r.top
+        // What's under it is found now, before the tap can follow a link or clear a selection.
+        touch = { x, y, screenX, screenY, spot: spotAt(x, y), start: event.timeStamp, isDrag: false, moved: false }
+    })
+    on('touchmove', (event, pans) => {
+        // Once words are selected, by a long press, the finger is choosing more of them.
+        if (isSelecting()) return cancel()
+        if (!pans) event.preventDefault()
+        if (!touch) return
+        const { screenX, screenY } = event.changedTouches[0]
+        const dx = screenX - touch.screenX, dy = screenY - touch.screenY
+        if (!touch.moved && Math.hypot(dx, dy) >= TAP_SLOP) {
+            touch.moved = true
+            touch.isDrag = !pans && Math.abs(dx) > Math.abs(dy)
+        }
+        if (touch.isDrag) postToApp({ type: 'drag', dx })
+    })
+    on('touchend', event => {
+        if (!touch) return
+        const elapsed = event.timeStamp - touch.start
+        if (touch.isDrag)
+            postToApp({ type: 'drag-end', dx: event.changedTouches[0].screenX - touch.screenX, ms: elapsed })
+        else if (!touch.moved && elapsed < TAP_MS && !isSelecting())
+            postToApp({ type: 'tap', x: touch.x, y: touch.y, spot: touch.spot })
+        touch = null
+    })
+    on('touchcancel', cancel)
+}
+forwardTouch(document)
 
 // Whether the point `x`, `y` in a section's page is on a line of its text, where a double or triple
 // click selects a word or a paragraph: the empty end of a line too, as the browser selects from
@@ -688,6 +748,7 @@ const open = async (url, cfi, css, columns, width, theme) => {
     }
     view.addEventListener('load', ({ detail: { doc, index } }) => {
         forwardInput(doc)
+        forwardTouch(doc)
         const report = () => {
             const selection = doc.getSelection()
             const text = selection?.toString().trim()

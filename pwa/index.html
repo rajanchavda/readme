@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The other apps' policy (BookScheme.swift). foliate needs a book's own scripts to be blocked by it. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob:; img-src 'self' blob: data:; style-src 'self' blob: 'unsafe-inline'; font-src 'self' blob: data:">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F8F5EE">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Readme">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="style.css">
+<title>Readme</title>
+<script type="module" src="shelf.js"></script>
+</head>
+<body class="shelf">
+<header>
+  <h1>Readme</h1>
+  <label class="button" id="add">Add books<input type="file" id="picker" multiple accept=".epub,.pdf,application/epub+zip,application/pdf"></label>
+</header>
+<p id="install" class="note" hidden></p>
+<p id="status" class="note" role="status" hidden></p>
+<main id="books"></main>
+<p id="empty" hidden>Your shelf is empty.<br>Tap <b>Add books</b> and pick EPUB or PDF files from Files.</p>
+<dialog id="actions">
+  <h2></h2>
+  <button id="remove" class="danger">Remove from shelf</button>
+  <button id="cancel">Cancel</button>
+</dialog>
+</body>
+</html>
