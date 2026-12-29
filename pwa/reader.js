@@ -102,7 +102,7 @@ for (const [group, key] of [['themes', 'theme'], ['fonts', 'font'], ['lines', 'l
 $('flows').onclick = async event => {
     const { value } = event.target.dataset
     if (!value || look.flow === value) return
-    look.flow = value
+    look.chosenFlow = value
     saveLook()
     zoom = 1
     showLook()

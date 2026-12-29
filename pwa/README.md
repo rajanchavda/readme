@@ -15,7 +15,8 @@ settings stay on the device, and it works with no connection once it has been op
 - `look.js`: the reading style sheet and the book's size, after `ReadingCSS.swift`, `SpreadLayout.swift` and
   `BookFrame.swift`.
 - `quote.js`: quote pictures.
-- Scrolling is `Readme/Web/renderers/scroller.js`, which only this app turns on (`readmeScrolls`).
+- Scrolling is `Readme/Web/renderers/scroller.js`, which only this app turns on (`readmeScrolls`). It's the
+  default on a phone's screen, and turning pages is on anything bigger.
 - `sw.js`, `files.js`: offline use. **Run `python3 pwa/make_files.py` after changing anything here or in
   `Readme/Web`**, or installed copies won't get the change.
 

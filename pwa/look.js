@@ -28,15 +28,22 @@ export const SIZES = { min: 12, max: 40, step: 2 }
 const saved = (() => {
     try { return JSON.parse(localStorage.getItem('look')) ?? {} } catch { return {} }
 })()
+// A phone scrolls unless its reader has chosen pages, and anything bigger turns pages unless they've
+// chosen to scroll. By the screen, not the window, so a small window on a computer isn't a phone.
+const isPhoneScreen = Math.min(screen.width, screen.height) < 500
 export const look = {
     theme: saved.theme === 'auto' || Object.hasOwn(THEMES, saved.theme) ? saved.theme : 'auto',
     size: saved.size >= SIZES.min && saved.size <= SIZES.max ? saved.size : 20,
     font: Object.hasOwn(FONTS, saved.font) ? saved.font : 'ebGaramond',
     line: Object.hasOwn(LINES, saved.line) ? saved.line : 'regular',
-    flow: saved.flow === 'scroll' ? 'scroll' : 'pages',
+    // Null until it's chosen. `flow` is what the first versions saved, and there 'pages' says nothing, as
+    // it was saved along with any other choice.
+    chosenFlow: ['pages', 'scroll'].includes(saved.chosenFlow) ? saved.chosenFlow : saved.flow === 'scroll' ? 'scroll' : null,
+    get flow() { return this.chosenFlow ?? (isPhoneScreen ? 'scroll' : 'pages') },
 }
 export const saveLook = () => {
-    try { localStorage.setItem('look', JSON.stringify(look)) } catch (error) { console.warn(error) }
+    const { flow, ...choices } = look
+    try { localStorage.setItem('look', JSON.stringify(choices)) } catch (error) { console.warn(error) }
 }
 
 export const dark = matchMedia('(prefers-color-scheme: dark)')

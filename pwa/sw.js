@@ -2,7 +2,7 @@
 // version made from their contents, so a changed file is a new version, which replaces the old one whole.
 // The version is in the address too (make_files.py puts it there), as a browser may otherwise answer with
 // the list it kept from the last version.
-importScripts('files.js?3e2fbdd8ed9c')
+importScripts('files.js?0abab7f2c5e8')
 const CACHE = `readme-${VERSION}`
 
 self.addEventListener('install', event => event.waitUntil((async () => {
