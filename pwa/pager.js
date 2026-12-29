@@ -4,7 +4,10 @@
 import { Curl } from './curl.js'
 
 const TURN_MS = 520
-const PAGES_WAIT_MS = 1500
+// How long a turn waits for its pages before it starts without them, on blank paper that fills in.
+const BLANK_AFTER_MS = 50
+// And how long a turned page may stay blank before the book is moved the plain way.
+const PAGES_WAIT_MS = 8000
 // Turns asked for while one is under way, past which more are let go.
 const MOST_WAITING = 4
 const HURRY = 3
@@ -43,6 +46,8 @@ class Copy {
         this.#queue = result.catch(() => {})
         return result
     }
+    // Blank paper while it's on its way to a page (frame.html), as it can be on show already.
+    setBlank(isBlank) { this.window.document.body.classList.toggle('blank', isBlank) }
     close() { this.element.remove(); this.giveUp() }
 }
 
@@ -72,10 +77,13 @@ export class Pager {
 
     async open(cfi) {
         const copy = this.now = new Copy(this)
-        await copy.run(() => this.#open(copy, cfi))
+        await copy.run(async () => {
+            await this.#open(copy, cfi)
+            copy.setBlank(false)
+        })
         this.#stack()
-        // The neighbours come once the page is there to read.
-        setTimeout(() => this.sync(), 250)
+        // The neighbours come once the page is there to read, and at once, as the first turn can too.
+        requestAnimationFrame(() => setTimeout(() => this.sync()))
         return copy.location
     }
     async #open(copy, cfi) {
@@ -105,15 +113,28 @@ export class Pager {
             for (const name of ['next', 'previous', 'back']) { this[name]?.close(); this[name] = null }
             return
         }
-        const names = ['next', 'previous']
-        if (this.columns === 2) names.push('back')
-        else if (this.back) { this.back.close(); this.back = null }
-        for (const name of names) {
+        if (this.columns !== 2 && this.back) { this.back.close(); this.back = null }
+        // Those the likeliest turn needs, onward as the last one was, and then the other way's.
+        const [ahead, behind] = this.#lastForward ? ['next', 'previous'] : ['previous', 'next']
+        for (const names of [this.columns === 2 ? [ahead, 'back'] : [ahead], [behind]]) {
             if (generation !== this.#generation) return
-            this[name] ??= new Copy(this)
+            for (const name of names) this[name] ??= new Copy(this)
             this.#stack()
-            await this.#place(this[name], this.#stepOf(name)).catch(error => console.warn(error))
+            await Promise.allSettled(names.map(name => this.#place(this[name], this.#stepOf(name))))
         }
+        if (generation === this.#generation && !this.turning) this.#warmUp()
+    }
+    #geometry(fromTop = false) {
+        const box = this.stage.getBoundingClientRect()
+        return [{
+            width: box.width, height: box.height, columns: this.columns, isRightToLeft: this.now.frame.isRightToLeft(), fromTop,
+        }, { x: box.left, y: box.top }, this.colors()]
+    }
+    // Draws a curl nobody sees, so the first one that's seen doesn't wait for the canvases to be made.
+    #warmUp() {
+        if (this.isWarm) return
+        this.isWarm = true
+        this.curl.warmUp(...this.#geometry())
     }
     #stepOf(name) {
         return name === 'next' ? 1 : name === 'previous' ? -1 : this.#lastForward ? 1 : 0
@@ -126,6 +147,7 @@ export class Pager {
         copy.wanted = key
         copy.ready = copy.run(async () => {
             if (copy.wanted !== key) return false
+            copy.setBlank(true)
             const isEdge = step > 0 ? from.isAtEnd : step < 0 && from.isAtStart
             if (!copy.location) await this.#open(copy, from.cfi)
             else {
@@ -139,7 +161,9 @@ export class Pager {
             await copy.bridge.settled()
             copy.location = copy.bridge.location()
             copy.frame.showRibbon(copy.location.isMarked)
-            return copy.wanted === key
+            if (copy.wanted !== key) return false
+            copy.setBlank(false)
+            return true
         })
         copy.ready.catch(error => console.warn(error))
         return copy.ready
@@ -250,9 +274,10 @@ export class Pager {
                 this.back ??= new Copy(this)
                 waits.push(this.#place(this.back, forward ? 1 : 0))
             }
-            const [isThere] = await Promise.race([
-                Promise.all(waits), new Promise(resolve => setTimeout(resolve, PAGES_WAIT_MS, [false])),
-            ])
+            // Stands for `turn.isReady` too, once it's known.
+            turn.ready = Promise.all(waits).then(([isThere]) => { turn.isReady = isThere; return isThere })
+            turn.ready.catch(error => { console.warn(error); turn.isReady = false })
+            const isThere = await Promise.race([turn.ready, new Promise(resolve => setTimeout(resolve, BLANK_AFTER_MS, true))])
             if (isThere) target = this[name]
         }
         if (this.turning !== turn) return
@@ -263,11 +288,7 @@ export class Pager {
         turn.earlier = forward ? now : target
         turn.later = forward ? target : now
         turn.back = this.columns === 2 ? this.back : null
-        const box = this.stage.getBoundingClientRect()
-        this.curl.begin({
-            width: box.width, height: box.height, columns: this.columns,
-            isRightToLeft: now.frame.isRightToLeft(), fromTop: turn.fromTop,
-        }, { x: box.left, y: box.top }, this.colors())
+        this.curl.begin(...this.#geometry(turn.fromTop))
         this.#draw(turn, this.#progress(turn))
         turn.later.element.style.zIndex = 1
         for (const copy of this.#copies)
@@ -310,12 +331,23 @@ export class Pager {
             last = time
             this.#draw(turn, from + (to - from) * curve(share))
             if (share < 1) requestAnimationFrame(step)
-            else this.#landed(turn)
+            else this.#landed(turn).catch(error => { console.warn(error); this.#endTurn(turn) })
         }
         requestAnimationFrame(step)
     }
-    #landed(turn) {
+    async #landed(turn) {
         const { forward, goes, target } = turn
+        if (goes && !turn.isReady) {
+            // Blank paper so far: the turn ends when the page is on it.
+            const isThere = await Promise.race([turn.ready, new Promise(resolve => setTimeout(resolve, PAGES_WAIT_MS, false))])
+                .catch(() => false)
+            if (this.turning !== turn) return
+            if (!isThere) {
+                // Not this copy, then: the page being read moves itself.
+                target.wanted = null
+                return this.#turnPlainly(turn)
+            }
+        }
         if (goes) {
             // The page left is the neighbour on the other side already, so only one copy has to move.
             const [ahead, behind] = forward ? ['next', 'previous'] : ['previous', 'next']

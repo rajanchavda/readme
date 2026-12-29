@@ -137,8 +137,10 @@ dialog h2 { font-size: 21px; margin-bottom: 12px; overflow-wrap: anywhere; }
 #desk { position: absolute; inset: 0; padding: var(--top) var(--right) var(--bottom) var(--left); }
 #stage { position: absolute; background: var(--page); isolation: isolate; }
 body:not(.phone) #stage { box-shadow: 0 2px 6px #0004, 0 14px 44px #0007; }
-.copy { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--page); }
-.turning .copy { will-change: transform, clip-path; }
+.copy { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--page); color-scheme: light; }
+/* Drawn and ready under the page being read. Not on a coarse screen, where it would blur the text. */
+.turning .copy { will-change: transform; }
+@media (min-resolution: 1.5dppx) { .copy { will-change: transform; } }
 #paper, #shade { position: fixed; inset: 0; width: 100vw; height: 100%; display: none; pointer-events: none; z-index: 4; }
 #shade { z-index: 6; }
 #spine { display: none; position: absolute; top: 0; bottom: 0; left: calc(50% - 32px); width: 64px; pointer-events: none; z-index: 3;

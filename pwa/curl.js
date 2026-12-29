@@ -56,11 +56,12 @@ export class Curl {
     }
     // Lays the canvases out over the stage at `box`, with room all round for a page that rises past it.
     begin(geometry, box, colors, view = { width: innerWidth, height: innerHeight }) {
-        Object.assign(this, { geometry, box, colors })
+        Object.assign(this, { geometry, box, colors, isWarming: false })
         const scale = Math.min(devicePixelRatio, 2)
         this.#context = [this.#paper, this.#shade].map(canvas => {
-            canvas.width = Math.round(view.width * scale)
-            canvas.height = Math.round(view.height * scale)
+            // Kept from turn to turn, as making them takes long enough to see.
+            const width = Math.round(view.width * scale), height = Math.round(view.height * scale)
+            if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height })
             canvas.style.display = 'block'
             const context = canvas.getContext('2d')
             context.setTransform(scale, 0, 0, scale, box.x * scale, box.y * scale)
@@ -69,12 +70,21 @@ export class Curl {
         this.view = view
     }
     end(...pages) {
-        for (const canvas of [this.#paper, this.#shade]) {
-            canvas.style.display = 'none'
-            // Lets go of the memory.
-            canvas.width = canvas.height = 0
-        }
+        for (const canvas of [this.#paper, this.#shade]) canvas.style.display = 'none'
         for (const page of pages) if (page) page.style.clipPath = page.style.transform = page.style.transformOrigin = ''
+    }
+    // Draws one out of sight.
+    warmUp(...layout) {
+        const canvases = [this.#paper, this.#shade]
+        for (const canvas of canvases) canvas.style.opacity = 0
+        this.begin(...layout)
+        this.draw(0.3, document.createElement('div'))
+        this.isWarming = true
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            for (const canvas of canvases) canvas.style.opacity = ''
+            // Unless a turn has begun on them meanwhile.
+            if (this.isWarming) this.end()
+        }))
     }
     // `earlier` is the page turning, and `back`, on a two-page spread, a copy of the later spread, whose
     // near page is printed on its other side.

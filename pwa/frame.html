@@ -7,8 +7,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Book</title>
 <style>
-html, body { margin: 0; height: 100%; overflow: hidden; background: var(--page, #F8F5EE); overscroll-behavior: none; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--page, transparent); overscroll-behavior: none; }
 foliate-view { display: block; width: 100%; height: 100%; }
+.blank foliate-view, .blank #ribbon { opacity: 0; }
 #ribbon {
     position: fixed; top: 0; right: 34px; width: 14px; height: 36px; z-index: 1; pointer-events: none;
     background: linear-gradient(90deg, transparent 11px, #0000001f 11px), var(--ribbon, #B03A33);
@@ -18,5 +19,5 @@ foliate-view { display: block; width: 100%; height: 100%; }
 </style>
 <script type="module" src="frame.js"></script>
 </head>
-<body><div id="ribbon" role="img" aria-label="Reading marker" hidden></div></body>
+<body class="blank"><div id="ribbon" role="img" aria-label="Reading marker" hidden></div></body>
 </html>
