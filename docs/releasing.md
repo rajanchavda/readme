@@ -99,18 +99,20 @@ within a few days, and then `winget upgrade` offers it. Nothing to do per releas
 - **The first version submitted by hand, once** (step by step in `docs/winget-setup.md`). Until `manifests/r/rajanchavda/Readme` exists in
   winget-pkgs the job only warns. On Windows, after a release has its installers:
   1. `winget install Microsoft.WingetCreate`
-  2. `wingetcreate new https://github.com/rajanchavda/readme/releases/download/v1.10/Readme-Setup-1.10-x64.exe https://github.com/rajanchavda/readme/releases/download/v1.10/Readme-Setup-1.10-arm64.exe`
+  2. `wingetcreate new https://github.com/rajanchavda/readme/releases/download/v1.11/Readme-Setup-1.11-x64.exe https://github.com/rajanchavda/readme/releases/download/v1.11/Readme-Setup-1.11-arm64.exe`
   3. Answer its questions: identifier `rajanchavda.Readme`, publisher `Rajan Chavda`, name
      `Readme`, license `Proprietary` (the repo has no LICENSE file; change it if one is added), the short description from the README.
      If it asks per installer, the architectures are x64 and arm64, the type is `inno`, and the
-     scope is `user`. Let it submit; it signs in to GitHub and opens the pull request from your account.
-  4. Fix anything the winget-pkgs bots comment on. An unsigned installer is allowed, but its first
+     scope is `user`. In the optional installer fields, set `MinimumOSVersion` to `10.0.22000.0`
+     (Windows 11). Let it submit; it signs in to GitHub and opens the pull request from your account.
+  4. Fix anything the winget-pkgs bots comment on by editing the files in the fork's branch
+     (`wingetcreate update` needs a merged version). An unsigned installer is allowed, but its first
      review can take longer.
 - **The `WINGET_TOKEN` repository secret:** a classic GitHub token with the `public_repo` scope from
   the account that owns the winget-pkgs fork (Settings > Developer settings > Personal access
   tokens). Without it the job warns and the release still succeeds.
 
-If a winget pull request ever fails its checks, fix it by hand with
+If a later version's winget pull request fails its checks, fix it by hand with
 `wingetcreate update rajanchavda.Readme --version <version> --urls "<x64 url>|x64" "<arm64 url>|arm64" --submit`.
 
 To build them yourself, install Inno Setup 6 (`winget install JRSoftware.InnoSetup`) and run
