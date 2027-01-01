@@ -17,8 +17,8 @@ What to enter in Partner Center for Readme's first Windows submission. The packa
 ## Properties
 
 - **Category:** Books & reference. Subcategory: E-reader.
-- **Privacy policy URL:** required, because the app has the `runFullTrust` capability. A page with
-  the privacy text below is enough, for example a `PRIVACY.md` in the repo, linked by its GitHub URL.
+- **Privacy policy URL:** required, because the app has the `runFullTrust` capability:
+  https://github.com/rajanchavda/readme/blob/main/PRIVACY.md
 - **Website:** https://github.com/rajanchavda/readme
 - **Support contact:** the GitHub issues page, https://github.com/rajanchavda/readme/issues
 - **Display mode, system requirements:** Windows 11, 4 GB of memory; keyboard or touchpad
