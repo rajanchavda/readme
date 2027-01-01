@@ -162,6 +162,7 @@ Run the tests with `scripts/test.sh`.
 - [Installing on Windows](docs/install-windows.md)
 - [Building the Windows app](windows/README.md)
 - [The `.readmelibrary` format](docs/readmelibrary-format.md)
+- [Privacy policy](PRIVACY.md)
 
 ## Credits
 
